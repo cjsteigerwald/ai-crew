@@ -14,7 +14,8 @@ so the run produces nothing. `bind` settles the project first:
      not defined in [model_providers] (built-in openai, for one) needs nothing:
      exit 0, no output, no network call.
   2. Ask the provider's gateway (GET <origin>/api/plugins) whether the
-     session-project plugin is active. If not: exit 0, no output.
+     session-project plugin is active. Inactive, or no such API (404): exit 0,
+     no output. 401/403/5xx: exit 4, since the answer is unknown.
   3. Make a fresh child session id and send the `inherit` control naming the
      calling Claude Code session (CLAUDE_CODE_SESSION_ID, else
      CODEX_COMPANION_SESSION_ID) as parent. Bound: done.
@@ -52,6 +53,10 @@ CALL_SECONDS = 15
 DEFAULT_MODEL = 'gpt-6-astra'
 PROVIDER_ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 CONFIG_KEY = 'codex_default_project'
+# A bearer token is one printable, space-free run. Anything else (a diagnostic
+# line after the token, say) is refused before it reaches a header, because
+# urllib would quote the whole header value in its exception text.
+TOKEN_SHAPE = re.compile(r'^[\x21-\x7e]{1,16384}$')
 
 
 class Fail(Exception):
@@ -82,7 +87,9 @@ def codex_config():
     try:
         import tomllib
     except ImportError:
-        raise Fail(4, 'python 3.11+ is needed to read ' + path + ' (tomllib); ' + sys.version.split()[0] + ' found')
+        raise Fail(4, 'python 3.11+ is needed to read ' + path + ' (tomllib); ' + sys.version.split()[0] + ' found. '
+                      'Put a newer python3 first on PATH, or set CREW_CODEX_SESSION_PROJECT=off if this provider '
+                      'has no session-project plugin')
     try:
         return tomllib.loads(raw.decode('utf-8'))
     except (UnicodeError, ValueError) as error:
@@ -109,6 +116,13 @@ def active_provider(config):
 
 
 def provider_token(table):
+    token = raw_token(table)
+    if token is not None and not TOKEN_SHAPE.match(token):
+        raise Fail(4, "the provider's token is not a single printable value (withheld)")
+    return token
+
+
+def raw_token(table):
     auth = table.get('auth')
     if isinstance(auth, dict) and isinstance(auth.get('command'), str):
         args = auth.get('args') if isinstance(auth.get('args'), list) else []
@@ -160,9 +174,12 @@ class Gateway:
         try:
             body = self._open(request)
         except urllib.error.HTTPError as error:
-            if error.code >= 500:
-                raise Fail(4, 'the gateway answered HTTP ' + str(error.code) + ' to the plugin check')
-            return False   # 401/403/404: not a gateway that exposes this API to us
+            if error.code == 404:
+                return False   # no plugin API here: not a gateway with the picker
+            # 401/403 and 5xx: the answer is unknown, and guessing "inactive"
+            # would launch an unbound run that gets the picker. Fail closed.
+            raise Fail(4, 'the gateway answered HTTP ' + str(error.code) + ' to the plugin check; set '
+                          'CREW_CODEX_SESSION_PROJECT=off if this provider has no session-project plugin')
         except (urllib.error.URLError, OSError):
             raise Fail(4, 'the gateway is unreachable')
         try:
@@ -312,6 +329,9 @@ def main(argv):
     except Fail as error:
         say(str(error))
         return error.code
+    except Exception as error:   # never echo an exception text: it can quote a header
+        say('unexpected ' + type(error).__name__ + '; Codex was not started')
+        return 4
     if override:
         sys.stdout.write(override + '\n')
     return 0

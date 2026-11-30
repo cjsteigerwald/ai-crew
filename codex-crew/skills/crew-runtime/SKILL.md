@@ -75,7 +75,9 @@ relaunch therefore settle the project **before** anything is dispatched, through
    defined under `[model_providers]` (built-in `openai`) needs nothing: no
    network call.
 2. `GET <origin>/api/plugins` with the provider's token (its `auth` command,
-   `env_key` or bearer token). Plugin not active: nothing to do.
+   `env_key` or bearer token). Plugin not active, or no plugin API (404):
+   nothing to do. A 401/403 or 5xx fails closed (exit 4): an unknown answer
+   must not launch an unbound run. `CREW_CODEX_SESSION_PROJECT=off` overrides.
 3. A fresh child session `crew-codex-<uuid>` sends `inherit`, naming the
    calling Claude Code session (`CLAUDE_CODE_SESSION_ID`, else
    `CODEX_COMPANION_SESSION_ID`) as parent. A bound parent binds the child to

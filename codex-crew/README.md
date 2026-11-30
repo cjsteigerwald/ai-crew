@@ -542,7 +542,9 @@ substituting a cheaper model is an orchestrator decision, made in the open.
 
 `bin/crew-adversary-review` (on PATH beside `crew-codex`) launches an
 adversarial review whose focus text is read from a file, as ONE plain command
-that an auto-mode allow rule `Bash(crew-adversary-review:*)` can match:
+that an auto-mode allow rule `Bash(crew-adversary-review:*)` can match
+(the codex-adversary preflight also runs `crew-session-project bind`, which needs
+`Bash(crew-session-project:*)`):
 
 ```
 crew-adversary-review --cwd <dir> --focus-file <path> [--base <ref>] [--model <m>] [--effort <e>] [--background]

@@ -24,7 +24,7 @@ bad() { echo "FAIL: $1"; [[ -n "${2:-}" ]] && printf '      %s\n' "$2"; fail=$((
 if ! python3 -c 'import tomllib' 2>/dev/null; then
   echo "SKIP: python3 lacks tomllib (needs 3.11+); session-project cases not run"
   echo "0 passed, 0 failed, 1 skipped"
-  exit 0
+  exit 77   # run.sh counts this as skipped, not passed
 fi
 
 TOKEN="tok-SECRET-$$-do-not-print"
@@ -55,6 +55,8 @@ class H(http.server.BaseHTTPRequestHandler):
         self.record({'method': 'GET', 'path': self.path, 'auth': self.headers.get('Authorization')})
         if st.get('fail'):
             return self.reply(503, {})
+        if st.get('deny'):
+            return self.reply(403, {})
         status = 'active' if st.get('active') else 'disabled'
         self.reply(200, {'plugins': [{'name': 'sessionproject', 'status': {'name': 'sessionproject', 'status': status}}]})
 
@@ -202,6 +204,64 @@ set_state '{"fail":true}'
 run_helper CODEX_HOME="$TMP/codex-home" CLAUDE_CODE_SESSION_ID=parent-1
 [[ $rc -eq 4 && -z "$out" ]] && ok "gateway 5xx: exit 4" || bad "gateway error" "rc=$rc err=$err"
 no_token "gateway error"
+
+# 11b. 403 on the plugin check fails closed (exit 4), not "inactive".
+set_state "{\"active\":true,\"deny\":true,\"projects\":$PROJECTS}"
+run_helper CODEX_HOME="$TMP/codex-home" CLAUDE_CODE_SESSION_ID=parent-1
+[[ $rc -eq 4 && -z "$out" ]] && grep -q 'CREW_CODEX_SESSION_PROJECT=off' <<<"$err" && ok "plugin check 403: exit 4 (fail closed)" || bad "403 fail closed" "rc=$rc err=$err"
+
+# 11c. A token with a trailing diagnostic line is refused and never echoed.
+printf '#!/bin/sh\nprintf "%%s\\nhelper diagnostic\\n" %s\n' "$TOKEN" > "$TMP/auth.sh"
+set_state "{\"active\":true,\"bound_parents\":[\"parent-1\"],\"projects\":$PROJECTS}"
+run_helper CODEX_HOME="$TMP/codex-home" CLAUDE_CODE_SESSION_ID=parent-1
+[[ $rc -eq 4 && -z "$out" && ! -s "$LOG" ]] && ok "multi-line token: exit 4 before any request" || bad "multi-line token" "rc=$rc err=$err"
+no_token "multi-line token"
+printf '#!/bin/sh\nprintf %%s %s\n' "$TOKEN" > "$TMP/auth.sh"
+
+# 11d. A profile overrides model_provider and model; env_key supplies the token.
+mkdir -p "$TMP/prof-home"
+cat > "$TMP/prof-home/config.toml" <<EOF
+model_provider = "openai"
+profile = "gw"
+
+[profiles.gw]
+model_provider = "gw-test"
+model = "model-p"
+
+[model_providers.gw-test]
+base_url = "http://127.0.0.1:$PORT/v1"
+env_key = "CREW_TEST_GW_KEY"
+EOF
+set_state "{\"active\":true,\"bound_parents\":[\"parent-1\"],\"projects\":$PROJECTS}"
+run_helper CODEX_HOME="$TMP/prof-home" CLAUDE_CODE_SESSION_ID=parent-1 CREW_TEST_GW_KEY="$TOKEN"
+[[ $rc -eq 0 && -n "$out" ]] && grep -q '"model": "model-p"' "$LOG" && grep -qF "\"auth\": \"Bearer $TOKEN\"" "$LOG" \
+  && ok "profile selects provider and model; env_key supplies the token" || bad "profile/env_key" "rc=$rc err=$err"
+no_token "env_key"
+
+# 11e. env_key unset: exit 4 before any request.
+: > "$LOG"
+run_helper CODEX_HOME="$TMP/prof-home" CLAUDE_CODE_SESSION_ID=parent-1
+[[ $rc -eq 4 && ! -s "$LOG" ]] && grep -q 'CREW_TEST_GW_KEY, which is unset' <<<"$err" \
+  && ok "unset env_key: exit 4" || bad "unset env_key" "rc=$rc err=$err"
+
+# 11f. A profile selecting a provider config.toml does not define: no network.
+printf 'profile = "x"\n[profiles.x]\nmodel_provider = "openai"\n' > "$TMP/prof-home/config.toml"
+: > "$LOG"
+run_helper CODEX_HOME="$TMP/prof-home" CLAUDE_CODE_SESSION_ID=parent-1
+[[ $rc -eq 0 && -z "$out" && ! -s "$LOG" ]] && ok "profile with built-in provider: no requests" || bad "profile builtin" "rc=$rc"
+
+# 11g. A provider id that cannot be written in a -c path is refused.
+cat > "$TMP/prof-home/config.toml" <<EOF
+model_provider = "gw.dot"
+[model_providers."gw.dot"]
+base_url = "http://127.0.0.1:$PORT/v1"
+experimental_bearer_token = "$TOKEN"
+EOF
+set_state "{\"active\":true,\"bound_parents\":[\"parent-1\"],\"projects\":$PROJECTS}"
+run_helper CODEX_HOME="$TMP/prof-home" CLAUDE_CODE_SESSION_ID=parent-1
+[[ $rc -eq 4 && -z "$out" ]] && grep -q 'cannot be named in a codex -c override' <<<"$err" \
+  && ok "dotted provider id: exit 4" || bad "provider id" "rc=$rc err=$err"
+no_token "bearer token"
 
 # 12. Opt-out skips everything.
 set_state "{\"active\":true,\"bound_parents\":[],\"projects\":$PROJECTS}"
