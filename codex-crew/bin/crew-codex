@@ -312,6 +312,37 @@ if [[ ! -f "$COMPANION" ]]; then
   exit 1
 fi
 
+# ---- session project: settle it BEFORE any Codex turn starts ---------------
+# A gateway with a session-project plugin answers an unbound session's first
+# request with a project picker that no non-interactive Codex run can answer, so
+# the run produces nothing. crew-session-project charges a fresh child session
+# to the calling Claude Code session's project (else the configured default)
+# and prints the `-c` override that makes Codex send that session id; this
+# function routes it to every codex this launch starts. The companion spawns
+# `codex app-server` by bare name with no extra arguments (directly and through
+# the broker), so the route is a shim first on PATH. Exits the script, before
+# anything is dispatched, when the project cannot be settled.
+CREW_SHIM_DIR="$CREW_ROOT/libexec/codex-shim"
+crew_bind_session_project() {
+  local out rc=0 real
+  out="$(python3 "$CREW_ROOT/bin/crew-session-project" bind)" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    echo "crew-codex: refusing to launch: the Codex session could not be charged to a session project (crew-session-project exit $rc). No Codex job was started." >&2
+    exit "$rc"
+  fi
+  [[ -n "$out" ]] || return 0
+  real="${CREW_CODEX_REAL_BIN:-}"
+  if [[ -z "$real" ]]; then
+    real="$(command -v codex 2>/dev/null || true)"
+  fi
+  if [[ "$real" != /* || ! -x "$real" || "$real" -ef "$CREW_SHIM_DIR/codex" ]]; then
+    echo "crew-codex: refusing to launch: no real codex binary on PATH to run with the session header. No Codex job was started." >&2
+    exit 4
+  fi
+  export CREW_CODEX_REAL_BIN="$real" CREW_CODEX_SESSION_CONFIG="$out"
+  export PATH="$CREW_SHIM_DIR:$PATH"
+}
+
 # Job state must land in the codex plugin's data dir so /codex:status,
 # /codex:result and its SessionEnd cleanup see crew-launched jobs too.
 export CLAUDE_PLUGIN_DATA="${CLAUDE_PLUGIN_DATA:-$CLAUDE_DIR/plugins/data/codex-openai-codex}"
@@ -1445,6 +1476,9 @@ if [[ "${1:-}" == "redirect" ]]; then
   # happens until the successor's broker exists: allocating it afterwards meant
   # an allocation failure left the turn destroyed AND the successor on an
   # unreachable private app-server, the exact failure this release prevents.
+  # Before the successor broker exists and before anything is cancelled, so a
+  # project that cannot be settled leaves the running job untouched.
+  crew_bind_session_project
   old_ep="$(crew_job_endpoint "$JOB_ID")"
   RED_PID="" RED_DIR="" RED_EP="" RED_START=""
   if [[ -z "${CREW_CODEX_NO_JOB_BROKER:-}" ]]; then
@@ -3473,6 +3507,8 @@ crew_arm_cleanup
 CREW_SPAWNED_ENDPOINT="" CREW_SPAWNED_PID="" CREW_SPAWNED_DIR="" CREW_SPAWNED_START="" CREW_HELD_LOCK=""
 case "${1:-}" in
   task|review|adversarial-review)
+    # First, so the broker and every codex below inherit the session header.
+    crew_bind_session_project
     # The `-f $CREW_BROKER_SCRIPT` test is not redundant with the failure branch
     # below. A codex plugin without app-server-broker.mjs has no broker support
     # at all — that is a fact about the install, not a failure of this dispatch,

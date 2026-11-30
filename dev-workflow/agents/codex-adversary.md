@@ -42,6 +42,11 @@ find proportionally more.
 
 ## Dispatch procedure
 
+0. **Session-project preflight — first, before writing anything.** Some gateways answer a new session's first request with a project picker that a non-interactive Codex run cannot answer, so the review would return the picker instead of a review. Run `command -v crew-session-project` as its own plain Bash call. If it prints a path, run `crew-session-project bind` as its own plain Bash call (it needs `Bash(crew-session-project:*)` under auto mode):
+   - **Exit 0** — proceed (any stdout line is the session header for that bind; ignore it here: `crew-codex` binds its own launch, and the plain-CLI fallback binds again inline).
+   - **Exit 3 or 4** — STOP. Return `BLOCKING: session project not settled — no Codex job ran.` followed by its stderr verbatim, and tell the orchestrator to `void` this dispatch's ledger count. The count was taken when you were dispatched, before you could check; nothing else spent it. Do not retry and do not fall through to another route.
+   - Not on PATH — skip this step (codex-crew predates it, or is absent).
+
 1. **Preferred — codex-crew runtime.** If `command -v crew-codex` succeeds:
    1. **Launch — resolve the gate BEFORE dispatching, then take exactly ONE branch.**
 
@@ -116,8 +121,14 @@ find proportionally more.
    [ -n "$FOCUS" ] || { echo "focus file empty or missing — refusing to dispatch" >&2; exit 1; }
    rm "$D/focus.txt"
    rmdir "$D"
-   codex -m gpt-6-astra -c model_reasoning_effort="<level>" review "$FOCUS"
+   O=""
+   if command -v crew-session-project >/dev/null 2>&1; then
+     O="$(crew-session-project bind)" || { echo "session project not settled — no Codex job ran" >&2; exit 3; }
+   fi
+   codex -m gpt-6-astra -c model_reasoning_effort="<level>" ${O:+-c "$O"} review "$FOCUS"
    ```
+
+   - **The session bind is inline on purpose.** `crew-session-project bind` charges a fresh session to the calling session's project (or the configured default) and prints the `-c` override that makes `codex review` send that session id. `codex review` cannot answer a gateway's project picker, so without the override it returns the picker instead of a review. An empty `O` means no binding is needed and the command is unchanged. Exit 3 means no Codex job ran: report it as in step 0.
 
    - Plain `codex` has no focus-file option, so this fallback keeps the compound shape. Create the directory as in step 1 (`mktemp -d` in its own Bash call, `0700`) and use the path literally as `<dir>`; write the file into it, then read it, check non-empty, delete ONLY `$D/focus.txt` and `rmdir` the directory (never a recursive delete), and launch **in ONE Bash call** (shell variables do not survive between calls). ⚠️ This shape will NOT match a `crew-codex` prefix allow rule and may be refused under auto mode; if it is, stop and report that rather than working around it. ⚠️ **Never single-quote the focus text here.** The mandate template contains an apostrophe ("doesn't hold") which terminates the quote, leaving the rest unquoted so its backticks execute.
    - **Pin both flags.** Without `-c model_reasoning_effort` this path inherits the global config, silently running at an effort the dispatch did not choose. Without `-m` it follows whatever the CLI default becomes. Both are root-level options and must precede the `review` subcommand.
