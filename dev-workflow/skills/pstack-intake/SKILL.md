@@ -676,8 +676,8 @@ never remove this thread's own checkout.
      `git merge-base --is-ancestor <tip> <headRefOid>`:
      `git push --force-with-lease=<b>:<tip> origin :<b>`.
 7. Finish each eligible helper's T3 thread, if it has one: delete it when a delete-thread tool
-   is available, otherwise settle it with `t3_thread_organize` and tell the user it is ready to
-   delete; never archive it (the same rule as `dev-workflow:coordinate-threads` section 6).
+   is available, otherwise settle it with `t3_thread_organize` and tell the user "ready to delete now"
+   (the PR has merged and cleanup is done); never archive it (the same rule as `dev-workflow:coordinate-threads` section 6).
 8. Check each `Closes` issue with `gh issue view <N> -R <issue's owner>/<repo> --json state`.
    Report any still open (for example, when the PR merged into a branch other than the
    default); closing it is an offer with Skip.
