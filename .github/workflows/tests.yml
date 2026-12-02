@@ -1,8 +1,15 @@
 name: tests
 
+# pull_request only: main's ruleset requires a pull request for every change,
+# so each commit that lands on main was already tested on its PR. A `push:`
+# trigger as well ran the whole suite twice per PR commit.
 on:
-  push:
   pull_request:
+
+# A new commit on the same PR cancels that PR's in-flight run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   ubuntu:
@@ -39,7 +46,7 @@ jobs:
           # PRs — the guarded step below is skipped there, secrets being
           # unavailable — and a fork PR is exactly the untrusted path an
           # over-broad allow entry needs to be caught on, not waved through
-          # to fail later on the post-merge push to main.
+          # to main unchecked (there is no post-merge run: pull_request only).
           bash scripts/scrub-check.sh --check-overbroad --allow scripts/scrub-allow.txt .
           bash scripts/check-vendored-libs.sh
           bash lib/tests/test-crew-config.sh
