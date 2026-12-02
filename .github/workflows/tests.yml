@@ -1,13 +1,25 @@
 name: tests
 
+# pull_request only: main's ruleset requires a pull request for every change,
+# so every change is tested on its PR (against the merge with main as of that
+# run; the ruleset does not require the branch to be up to date, so the final
+# merged combination is not re-tested). A `push:` trigger as well ran the whole
+# suite twice per PR commit. With no push run, a fork PR's change is never
+# scanned with the private denylist (secrets are withheld from fork PRs):
+# run scripts/scrub-check.sh --require-private locally before merging one.
 on:
-  push:
   pull_request:
 
+# A new commit on the same PR cancels that PR's in-flight run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  ubuntu:
+  repo-checks:
+    name: repo-wide checks
     runs-on: ubuntu-latest
-    # HAS_DENYLIST at JOB level so the step below can test the secret's presence
+    # HAS_DENYLIST at JOB level so the private-denylist step below can test the secret's presence
     # in an `if:` — the `secrets` context does not resolve in a step-level
     # condition, but the `env` context does. The actual secret value is kept
     # in the step's own env block to prevent exposure to repository-controlled code.
@@ -20,7 +32,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y jq
           # piece-track.sh locks through perl's flock; perl ships with the runner image.
           perl -MFcntl -e 'print "perl $^V with Fcntl\n"'
-      - name: Run tests
+      - name: Run repo-wide checks
         run: |
           set -euo pipefail
           # GENERIC denylist classes only (home paths, RDP shares, UUIDs,
@@ -39,13 +51,25 @@ jobs:
           # PRs — the guarded step below is skipped there, secrets being
           # unavailable — and a fork PR is exactly the untrusted path an
           # over-broad allow entry needs to be caught on, not waved through
-          # to fail later on the post-merge push to main.
+          # to main unchecked (there is no post-merge run: pull_request only).
           bash scripts/scrub-check.sh --check-overbroad --allow scripts/scrub-allow.txt .
           bash scripts/check-vendored-libs.sh
           bash lib/tests/test-crew-config.sh
           bash scripts/tests/test-scrub-check.sh
           bash scripts/tests/test-scrub-history.sh
-          for t in */tests/run.sh; do echo "== $t"; bash "$t"; done
+
+      # A new plugin's suite cannot silently go untested: every
+      # */tests/run.sh directory must be in the `test` job's matrix, and the
+      # matrix list is read from this file so the two cannot drift apart.
+      - name: Every suite is in the matrix
+        run: |
+          set -euo pipefail
+          for f in */tests/run.sh; do echo "${f%%/*}"; done | sort > /tmp/suites-on-disk.txt
+          ruby -ryaml -e 'puts YAML.load_file(".github/workflows/tests.yml")["jobs"]["test"]["strategy"]["matrix"]["suite"].sort' > /tmp/suites-in-matrix.txt
+          if ! diff -u /tmp/suites-in-matrix.txt /tmp/suites-on-disk.txt; then
+            echo "Suites on disk (+) and the test matrix (-) differ; update the matrix in .github/workflows/tests.yml" >&2
+            exit 1
+          fi
 
       # Identity-class enforcement from the private denylist, shipped as the
       # base64 repository secret SCRUB_DENYLIST_B64. The plaintext is never
@@ -85,18 +109,56 @@ jobs:
           SCRUB_DENYLIST="$denylist" bash scripts/scrub-check.sh \
             --require-private --check-allowlist --allow scripts/scrub-allow.txt .
 
-  macos:
-    runs-on: macos-latest
+  test:
+    name: test (${{ matrix.suite }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        suite: [claude-crew, codex-crew, crew-gates, dev-workflow, harness-skills, tech-research]
     steps:
       - uses: actions/checkout@v4
+      - name: Install jq
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y jq
+          # piece-track.sh locks through perl's flock; perl ships with the runner image.
+          perl -MFcntl -e 'print "perl $^V with Fcntl\n"'
       - name: Provision jq and report bash
+        if: runner.os == 'macOS'
         run: |
           command -v jq >/dev/null || brew install jq
           jq --version
           /bin/bash --version | head -1
           # piece-track.sh locks through perl's flock; macOS ships perl.
           perl -MFcntl -e 'print "perl $^V with Fcntl\n"'
-      - name: Run tests
+      - name: Run ${{ matrix.suite }} suite
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
           set -euo pipefail
-          for t in */tests/run.sh; do /bin/bash "$t"; done
+          # macOS deliberately runs the suite under system /bin/bash (3.2).
+          if [ "$RUNNER_OS" = macOS ]; then
+            /bin/bash "$SUITE/tests/run.sh"
+          else
+            bash "$SUITE/tests/run.sh"
+          fi
+
+  # The stable single required check for main: its name (`tests`) must not
+  # change, or the ruleset's required-check entry stops matching. It fails
+  # unless every job it needs succeeded; `if: always()` makes it run (and
+  # fail) when a needed job fails or is cancelled, instead of being skipped.
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    needs: [repo-checks, test]
+    if: always()
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'to_entries | all(.value.result == "success")' > /dev/null
