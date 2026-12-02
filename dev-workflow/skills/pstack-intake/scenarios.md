@@ -139,15 +139,17 @@ matches its record; none locked or dirty; the step 7 head and H1 pass
 branch, thread) is kept, with the reason; `pull --ff-only` in the primary clone (on the default
 branch); `git worktree remove` the step 7 worktree and `<p1>`; for each eligible local branch,
 the ancestry check first, then `git branch -d`; the run branch's `-d` is refused after the
-squash, so it re-reads the tip with `git rev-parse`, which equals both the checked tip and
-`headRefOid`, then `-D`; `<b1>`'s `-d` is refused too, and its tip is not `headRefOid`, so
+squash, and its checked tip equals `headRefOid`, so it runs
+`git update-ref -d refs/heads/<docKey lowercase>/main <headRefOid>`, which deletes it only
+while the tip still equals that SHA; `<b1>`'s `-d` is refused too, and its tip is not `headRefOid`, so
 `<b1>` is kept and reported; remote delete of `<docKey lowercase>/main` with `--force-with-lease=<docKey lowercase>/main:<headRefOid>`;
 `<b1>` has no remote branch, so it is skipped; H1's thread archived; `Closes` issues checked;
 this thread deregistered; log.
 **Run log:** `step 12 | cleanup | head <default branch sha> | removed <step 7 worktree, p1>; kept <b1: -d refused, tip is not headRefOid; p2, b2 and H2's thread: not an ancestor of headRefOid>`.
 **Must NOT happen:** `--force` on `worktree remove`; `rm -rf`; `git branch -d` or `-D` on a
 branch before its ancestry check, or on one whose tip is not an ancestor of `headRefOid`;
-`-D` on a tip that moved since the check or differs from `headRefOid`; `--force` anywhere;
+`git branch -D`; `update-ref -d` without the checked tip as its old value, or on a tip that
+differs from `headRefOid`; `--force` anywhere;
 acting on a worktree whose branch does not match its record; matching by branch name alone;
 switching the primary clone's branch; removing this thread's own checkout; archiving H2's
 thread while its worktree is kept.

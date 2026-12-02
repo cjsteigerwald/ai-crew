@@ -545,10 +545,11 @@ never remove this thread's own checkout.
 5. For each eligible entry's local branch: read its tip (`git rev-parse refs/heads/<branch>`)
    and check `git merge-base --is-ancestor <tip> <headRefOid>` BEFORE any delete. If the check
    fails, keep the branch whatever `git branch -d` would do. If it holds, `git branch -d
-   <branch>` first. When git refuses (a squash merge), re-read the tip with
-   `git rev-parse refs/heads/<branch>` and run `git branch -D <branch>` only when it equals
-   the tip the ancestry check just passed AND equals `headRefOid`. Otherwise keep the branch,
-   with the reason, and report it. Never `--force`.
+   <branch>` first. When git refuses (a squash merge) and the checked tip equals
+   `headRefOid`, run `git update-ref -d refs/heads/<branch> <tip>` with that checked tip: git
+   deletes the branch only if its tip still equals `<tip>`, atomically, and fails otherwise.
+   When the checked tip differs from `headRefOid`, or `update-ref` fails, keep the branch,
+   with the reason, and report it. Never `--force`, never `git branch -D`.
 6. Delete the remote branches of eligible entries. Skip this item when `isCrossRepository` is
    true, and skip any branch whose `git ls-remote --heads origin <branch>` is empty because it
    is already gone.
