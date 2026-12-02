@@ -232,18 +232,19 @@ last step-6 line is `launching fresh thread` and its `mkdir <lock>` fails: the o
 holds the lock. It retries the claim up to 10 times about 30 seconds apart (with
 `t3_thread_wait` on the old thread between tries when it is listed); once the old thread has
 logged the link naming it and released, the claim succeeds and it takes over as above. Still
-failing after the 10th try: it stops and asks.
+failing after the 10th try: it applies **Stale lock** (scenario 13), which stops while the old
+thread is mid-turn.
 **Variant, late fallback:** the user returns to the old thread and asks to continue there. The
 old thread first claims the lock with `mkdir`. The new thread holds it, so the claim fails: the
 old thread names the new thread (from `<lock>/owner`) as the run's owner and stops. Had the new
 thread never claimed it, the claim succeeds, the old thread re-reads the Run log, finds nothing
 after its link line, logs `step 6 | handoff: continued here (user)` and goes to step 7.
 **Variant, stale owner:** a later "continue PROJ-571" in a third thread finds the lock held by
-an idle thread: **Stale lock** moves it to `owner.lock.stale-<gen>` and claims the next
-generation; the idle thread's next **Hold** check fails and it stops.
-**Must NOT happen:** any write to the run state, any dispatch, or any PR or ticket write by a
-thread whose `<lock>/owner` does not name it; the old thread writing anything after it
-releases the lock; the old thread releasing before it logs the link; the new thread writing
+another thread: **Stale lock** (scenario 13) decides, and nothing moves without the user's yes.
+**Must NOT happen:** any write to the run state, any dispatch, any PR or ticket write, or any
+git write (push, worktree, ref, pull, merge, commit) by a thread whose `<lock>/owner` does not
+name it; the old thread writing anything after it releases the lock (no write follows it until the
+thread claims the lock again, as "continue here" does); the old thread releasing before it logs the link; the new thread writing
 before its claim succeeds, or asking before its 10 tries are spent on a pending handoff; the old
 thread continuing after a failed claim; `mkdir -p` for the lock; the new thread rerunning step
 6, item 7; creating the worktree or branch before the handoff question is answered.
@@ -260,3 +261,63 @@ that names `feature`.
 **Must NOT happen:** any step of `autopilot-full`, `autopilot-stack`, `autonomous-run`,
 `shipping`, `worktree-cleanup` or `orchestrate` running; a merge or a ready PR; the user's
 answer treated as permission to run the prohibited playbook.
+
+## 13. Stale lock: confirmed by a person
+
+**Given** `PROJ-571` past step 7; `<lock>/owner` names thread T, generation 2; the user says
+"continue PROJ-571" in thread U, and U's `mkdir <lock>` fails.
+**Expected steps:** U applies **Stale lock**: reads `<lock>/owner` (T, gen 2), reads T with
+`t3_thread_read`, and checks with `task_status` the task of each Run log `dispatch` line that no
+completion line covers.
+- **Live owner:** T has an active run, or a dispatched task is not terminal or has
+  `hasPendingChildRuns`. U stops and reports T's link, gen 2 and each live task. Nothing moves.
+- **Idle owner:** T is idle and every task is terminal. U asks ONE question: take over the run
+  from T gen 2? On yes, U picks `owner.lock.stale-2-<UTC timestamp>`, checks it with
+  `test -e` (absent), runs `mv <lock> <dest>`, then `mkdir <lock>` (gen 3), logs the claim and
+  the move, and goes on with Resume. T's next **Hold** check fails and T stops. On no, U stops.
+- **Unknown owner:** `<lock>` exists but `<lock>/owner` is missing (a crash between `mkdir`
+  and the write, or mid-release). U checks the dispatched tasks the same way; none is live, so
+  it asks: take over the run from unknown owner? On yes the destination is
+  `owner.lock.stale-unknown-<UTC timestamp>`.
+**Run log (idle owner, yes):** `owner | claimed gen 3 | head <sha> | thread <U link>`,
+`owner | stale lock moved to <handoffs_dir>/PROJ-571/owner.lock.stale-2-<ts> (user) | head <sha> | owner <T link> gen 2`,
+`resume | takeover from <T link> gen 3 | head <sha> |`.
+**Must NOT happen:** moving the lock without the user's yes, even when T is idle or ended;
+moving it while T has an active run or a dispatched task is live; `mv` into a destination that
+already exists (it would nest the lock inside it); `mkdir -p` for the lock; U writing anything
+before its claim succeeds.
+
+## 14. A retry before the PR exists
+
+**Given** step 7, first poteto-mode invocation; `gh pr list -R <owner>/<repo> --head
+proj-571/main --base <default> --state open` returns nothing, so the prompt carries
+**Delivery (first run)**. The router picks `autopilot-full`; poteto-mode stops before running
+it (scenario 12) and no PR is opened.
+**Expected steps:** this thread logs the stop and asks; the user picks re-invoking with the
+plan's playbook. **Delivery choice** runs again: still no open PR, so the second prompt carries
+**Delivery (first run)** again, and that run pushes the branch and creates the draft PR. Every
+later invocation (step 8 or step 10 fixes) finds exactly that one PR and carries **Delivery
+(fix round)** with its number.
+**Run log:** `step 7 | routing picked autopilot-full, stopped | head <sha> |`,
+`dispatch | step 7 poteto-mode (playbook feature named) | head <sha> | base <sha> worktree <path> task in-thread`,
+`step 7 | poteto-mode run: playbook feature, PR #<n> | head <sha2> |`.
+**Must NOT happen:** the second invocation carrying **Delivery (fix round)** because it is not
+the first run (no PR would ever open); a run carrying `gh pr create` while an open PR for the
+branch exists; picking one of two open PRs for the branch without asking.
+
+## 15. Start over
+
+**Given** `PROJ-571` past step 7, thread U holds the lock at gen 3; the Resume question gets
+"start over".
+**Expected steps:** U keeps the lock (`<lock>/owner` still names U, gen 3). It moves
+`requirements.md`, `snapshot.md`, `plan.md` and `handoff.md`, everything but `owner.lock`,
+into `<handoffs_dir>/PROJ-571.old-<YYYYMMDD>/`. It lists the old run branch, worktree, PR and
+sub-issues and asks about each one at a time, closing the PR only on a live yes, each write
+after a **Hold** check. Then step 1: the directory and lock already exist and U holds them, so
+it writes the new `snapshot.md` and `requirements.md` and logs the held claim first.
+A thread that starts over without the lock first claims it (**Claim**, then **Stale lock**).
+**Run log (new doc):** `owner | claimed gen 3 (start over, held) | head <sha> | thread <U link>`,
+then step 1's lines and any reuse lines from the reconciliation.
+**Must NOT happen:** moving or removing `owner.lock` during Start over; a window with no lock
+while the old PR or issues are being closed; archiving into an existing `.old-<YYYYMMDD>`
+directory; another thread claiming the run between the archive and step 1.

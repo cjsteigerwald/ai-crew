@@ -72,11 +72,11 @@ skill and playbook runs as a bounded step that returns control here.
   run's one worktree.
 - **Review.** **Review tiers** here is the policy. Do not load `dev-workflow:review-policy`.
   No `fresh-verifier`, no `codex-adversary`.
-- "Opening a PR" runs once, inside the FIRST step 7 poteto-mode run, with the prompt's
-  **Delivery (first run)** (draft, and `gh pr create -R` from the worktree). Every later run
-  (fix round, replan, rerun after Resume) gets **Delivery (fix round)** instead: it pushes to
-  the recorded branch and reads back the recorded PR, and never runs `gh pr create`.
-  Delegates never run it.
+- "Opening a PR" runs inside a step 7 poteto-mode run only while the run's PR does not exist
+  yet. **Delivery choice** (step 7) looks the PR up before every invocation: with none, the
+  prompt carries **Delivery (first run)** (draft, and `gh pr create -R` from the worktree);
+  with exactly one, **Delivery (fix round)**, which pushes to the recorded branch, reads back
+  that PR and never runs `gh pr create`. Delegates never run it.
 
 ## Delegate contract
 
@@ -160,24 +160,45 @@ One thread owns a run at a time. The lock is the directory
   the Run log (1 when there is none). Then log
   `<date time> | owner | claimed gen <n> | head <sha> | thread <link>`. When `mkdir` fails,
   read `<lock>/owner`: if it names this thread and the generation it claimed, it already
-  holds the lock. Otherwise another thread owns the run; an absent `owner` file is a claim in
-  progress and counts the same. What follows depends on the caller: step 1 and "continue
-  here" (step 6, item 7) stop and say so; a pending handoff retries (**Takeover**); Resume,
-  Takeover and **Cancel** otherwise apply **Stale lock**.
+  holds the lock. Otherwise another thread owns the run; an absent `owner` file is a claim
+  or release in progress, or a crash between the two, and counts the same. What follows
+  depends on the caller: step 1 and "continue here" (step 6, item 7) stop and say so; a
+  pending handoff retries first (**Takeover**); Resume, Start over and **Cancel** then apply
+  **Stale lock**.
 - **Hold.** Before every write to the run state (any file under `<handoffs_dir>/<docKey>/`,
-  Run log lines included), every poteto-mode invocation and every delegate dispatch, and
-  every PR or ticket write (create, edit, comment, ready, merge, close), read
-  `<lock>/owner`. It must name this thread and the generation this thread claimed. If it
-  does not, write nothing more and dispatch nothing: tell the user which thread owns the run
-  (its link) and stop. This check is the ownership rule; polling and messages are not.
-- **Release.** `rm <lock>/owner`, then `rmdir <lock>`. Releasing is a thread's last act for
-  the run: no write follows it. Only the step 6 handoff (item 7) and **Cancel** release;
-  **Start over** moves the lock aside with the old directory instead.
-- **Stale lock.** The owner is another thread T. Read T with `t3_thread_read`. When T is
-  mid-turn, stop and tell the user T owns the run. When T is idle, ended or unreadable, take
-  over: `mv <lock> <handoffs_dir>/<docKey>/owner.lock.stale-<T's generation>` (an atomic
-  rename; when it fails, another thread moved it first: re-read the owner and stop), then
-  Claim. T's next **Hold** check fails and T stops.
+  Run log lines included), every poteto-mode invocation and every delegate dispatch, every
+  PR or ticket write (create, edit, comment, ready, merge, close), and every git write by
+  this thread or its poteto-mode run (push, `worktree add` or `remove`, `update-ref` and
+  other ref deletes, `pull` or `merge` on any clone, and commits in the step 7 worktree),
+  read `<lock>/owner`. It must name this thread and the generation this thread claimed. If
+  it does not, write nothing more and dispatch nothing: tell the user which thread owns the
+  run (its link) and stop. This check is the ownership rule; polling and messages are not.
+  The **Step 7 prompt** carries the same check for poteto-mode's commits, pushes and PR
+  writes.
+- **Release.** `rm <lock>/owner`, then `rmdir <lock>`. After a release, no write follows it
+  until the thread claims the lock again ("continue here", step 6, item 7, or Resume). Only
+  the step 6 handoff (item 7) and **Cancel** release; **Start over** keeps the lock.
+- **Stale lock.** Recovery is confirmed by a person; no thread takes a lock over on its own.
+  Exclusion comes from `mkdir`. When a claim still fails after the caller's retries:
+  1. Read `<lock>/owner` for the owner thread T and its generation. When the file is
+     missing, the owner is unknown.
+  2. When T is known, read it with `t3_thread_read`.
+  3. Check with `task_status` the task of every Run log `dispatch` line that no later
+     completion line covers (`in-thread` ones are T's own run).
+
+  When T has an active run, or any of those tasks is not terminal or has
+  `hasPendingChildRuns`, stop: report the owner (its link and generation) and each live
+  task. Never take over. Otherwise ask ONE question: take over the run from <T's link> gen
+  <n> ("unknown owner" when the file is missing)? On anything but yes, stop. On yes:
+  1. Pick `<dest>` = `<handoffs_dir>/<docKey>/owner.lock.stale-<n>-<UTC timestamp>`
+     (`owner.lock.stale-unknown-<UTC timestamp>` for an unknown owner). When
+     `test -e <dest>` succeeds, pick a new timestamp: never move into an existing directory.
+  2. `mv <lock> <dest>`. When it fails, another thread moved it first: re-read the owner
+     and stop.
+  3. **Claim**, and log
+     `owner | stale lock moved to <dest> (user) | head <sha> | owner <T's link or unknown> gen <n or unknown>`.
+
+  T's next **Hold** check fails and T stops.
 
 ## 0. Preflight and repo procedure
 
@@ -191,10 +212,11 @@ then `crew_config_get <key>` for `workspace_root` (default `~/repos/work`),
 `t3_worktrees_dir` (`~/.t3/worktrees`). Expand a leading `~` in each. Resolve
 `<pstack-intake path>` = `${CLAUDE_PLUGIN_ROOT}/skills/pstack-intake/SKILL.md` to an absolute
 path and check it exists. If the library, a key or the file is missing, stop and say so. Check
-each value exactly as returned, before any trimming. It is invalid when it is empty, has
-leading or trailing whitespace, is not absolute, or its last component (the text after its
-final `/`) is empty, `.` or `..`, so `/`, `/tmp/`, `/.`, `/tmp/..`, `~/` and `~/.` are all
-invalid, or it resolves to `/`. On an invalid value, stop and say which key is invalid and
+each value exactly as returned, before expanding `~` or any trimming: it is invalid when it
+is empty or has leading or trailing whitespace. Then remove any trailing `/`; the rest is
+invalid when it does not start with `/` or `~/`, its last component (the text after its
+final `/`) is `.` or `..`, or it resolves to `/`. So `/abs/path/` is valid, while `/`, `//`,
+`~/`, `/.`, `/tmp/..` and `~/.` are invalid. On an invalid value, stop and say which key is invalid and
 what it holds; never fall back to the default. Step 1 records all five values in the doc's
 Config section (**Paths**).
 
@@ -266,7 +288,10 @@ over** (Resume) already reconciled it.
 
 Done when the Fetched snapshot fields in [template.md](template.md) are all known. Then create
 `<handoffs_dir>/<docKey>/` and **Claim** the **Owner lock** (generation 1); a failed claim
-means another thread is starting this run: stop and say so. Then write `snapshot.md` there (normalized full body and comments
+means another thread is starting this run: stop and say so. After **Start over** the
+directory and lock already exist and this thread holds them: log
+`owner | claimed gen <n> (start over, held) | head <sha> | thread <link>` with the generation
+it holds as the new Run log's first line instead. Then write `snapshot.md` there (normalized full body and comments
 of the primary and each Equivalent, each with source id, timestamp and hash), and create
 `requirements.md` there from the template with Status Draft, referencing the snapshot, and its
 Config section filled with step 0's five values and the primary clone path; its Run log
@@ -425,8 +450,8 @@ reconciliation (Resume), which then checks it out in place of `-b`. Log
 - `git -C <path> remote get-url origin` names `<owner>/<repo>`.
 - `git -C <path> branch --show-current` equals the recorded branch exactly.
 
-**Implement.** Fill the **Step 7 prompt**, log the pre-dispatch line (task `in-thread`), and
-invoke `/poteto-mode` (`t3-pstack:poteto-mode`) once, with `<worktree>` as the work dir.
+**Implement.** Apply **Delivery choice**, fill the **Step 7 prompt**, log the pre-dispatch
+line (task `in-thread`), and invoke `/poteto-mode` (`t3-pstack:poteto-mode`) once, with `<worktree>` as the work dir.
 poteto-mode runs in this thread and starts its own helpers with `delegate_task`; its router
 picks the playbook. The plan's suggested playbook is a hint, not an order. A chosen playbook
 that differs from the hint is fine; a Prohibited one never runs.
@@ -439,12 +464,20 @@ before steps 8-10 touch the worktree. If it stopped for a scope or AC change, ap
 `step 7 | routing picked <playbook>, stopped | head <sha> |` and ask: re-invoke naming the
 plan's suggested playbook (Recommended), or pause.
 
-A fix round (step 8, step 10) or a replan re-invokes poteto-mode with the same prompt and
-consolidated scope: the findings or changes to make, the same worktree, branch and PR, and new
-commits only. Its Delivery line is **Delivery (fix round)** below, in place of **Delivery
-(first run)**, filled with the PR number the Run log recorded. Log a new pre-dispatch line and
-record its ledger the same way. The first run is the only one whose prompt carries
-`gh pr create`; once the Run log records `PR #<n>`, every later run is a fix round.
+A fix round (step 8, step 10), a replan or a rerun re-invokes poteto-mode with the same
+prompt and consolidated scope: the findings or changes to make, the same worktree and branch,
+and new commits only. Log a new pre-dispatch line and record its ledger the same way.
+
+**Delivery choice.** Before EVERY poteto-mode invocation, whatever its reason, look up the
+run's PR: `gh pr list -R <owner>/<repo> --head <docKey lowercase>/main --base <default> --state open --json number,url`.
+- **Exactly one:** use **Delivery (fix round)** below, in place of **Delivery (first run)**,
+  filled with its number. When the Run log records no PR or another number, first log
+  `step 7 | PR #<n> adopted | head <sha> | <url>`.
+- **None:** use **Delivery (first run)**, even when an earlier run returned without a PR
+  (a Prohibited playbook stop, a pause, a failure before `gh pr create`).
+- **More than one:** stop and ask which is the run's PR; run nothing.
+
+The PR's existence picks the Delivery line, not how many runs came before.
 
 **Step 7 prompt.** Fill every field with absolute paths and paste it as the invocation's
 argument.
@@ -485,16 +518,18 @@ Limits: never merge or mark the PR ready; never force-push; never run shipping,
 autopilot-full, autopilot-stack, autonomous-run, worktree-cleanup or orchestrate: if
 routing picks one, stop and ask before running it; each ticket or issue comment or edit
 needs the user's live yes (this overrides "just do it"); never write anything under
-<handoffs_dir>/; if scope or an AC must change, stop and return. Put these limits in every
-helper brief.
+<handoffs_dir>/; before each commit, each push and each PR write, check that
+<handoffs_dir>/<docKey>/owner.lock/owner still names thread <threadId> generation <n>, and
+if it does not, stop and return; if scope or an AC must change, stop and return. Put these
+limits in every helper brief.
 Return: PR URL; head SHA; commits; the playbook chosen; per AC, evidence (command plus one
 output line); per planned check, its result (command plus one output line, or "not run" /
 "replaced by <check>: <why>"); review rows (reviewer, verdict, head); the dispatch ledger
 with every helper's role, task id, and any worktree or branch it made; open questions.
 ```
 
-**Delivery (fix round).** Replaces the prompt's `Delivery (first run)` paragraph in every run
-after the first; the Body, docs/specs copy and Title lines stay.
+**Delivery (fix round).** Replaces the prompt's `Delivery (first run)` paragraph whenever
+**Delivery choice** finds the PR; the Body, docs/specs copy and Title lines stay.
 
 ```text
 Delivery (fix round): the PR already exists: #<n>, head <docKey lowercase>/main, base
@@ -682,7 +717,7 @@ Resume). The plan pass covers `plan.md` only while its sha256 matches the record
   Then this thread updates the doc (Status Draft until the user OKs again, step 3 for the
   affected rows), reruns **Sub-issues** (step 6, item 4) against the sub-issues that already
   exist, the plan pass and Approval, and re-invokes poteto-mode with consolidated scope (step
-  7, fix round). Commits already on the branch are amended or reverted with new commits,
+  7; **Delivery choice** picks its Delivery line). Commits already on the branch are amended or reverted with new commits,
   never force-pushed.
 
 ## Resume
@@ -701,8 +736,8 @@ Resume runs step 0 first: pin and register this thread, and check `gh`.
   after logging the link, so **Claim** it, retrying a failed `mkdir` up to 10 times about 30
   seconds apart: T3 has no sleep tool, so between tries call `t3_thread_wait` on the old
   thread when that tool is listed, otherwise retry between your own steps. Still failing
-  after the 10th try: stop and ask the user (wait longer, or apply **Stale lock**). A link
-  line naming another thread: stop and ask.
+  after the 10th try: apply **Stale lock**, which stops on a live owner and otherwise asks
+  before anything moves. A link line naming another thread: stop and ask.
 - **Otherwise:** **Claim**; on a failed claim apply **Stale lock**.
 
 Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |` when
@@ -729,23 +764,26 @@ another thread held the run before, and remove that thread's line from
    logged), that is step 7 from **Checkout**; item 7 of step 6 is not rerun. Ask ONE question:
    the suggestion (Recommended), start over, or jump to a named step.
 
-**Start over.** Holding the lock, rename `<handoffs_dir>/<docKey>` to
-`<docKey>.old-<YYYYMMDD>`; the old lock moves aside with it, so step 1's claim in the new
-directory succeeds. List what
+**Start over.** Start over holds the **Owner lock** from start to finish and never moves
+`owner.lock`. A thread that does not hold it first claims it (**Claim**, then **Stale lock**
+on a failed claim). Then archive the run files: move everything in
+`<handoffs_dir>/<docKey>/` except `owner.lock` into a new `<handoffs_dir>/<docKey>.old-<YYYYMMDD>/`
+(when that exists, add `-2`, `-3`, ... until `test -e` fails). The lock stays, so this
+thread keeps holding it through the reconciliation below and the new step 1. List what
 the old run left: the run branch, locally and on origin
 (`git -C <primary> ls-remote --heads origin '<docKey lowercase>/main'`), its worktree
 (`git -C <primary> worktree list --porcelain`), the PR
 (`gh pr list -R <owner>/<repo> --head <docKey lowercase>/main`) and the sub-issues (and a Jira
 item's GitHub parent) from the old doc's Chain artifacts. Ask about each, one question at a
 time: reuse it (a worktree only after **Worktree identity**, step 7; record it in the new
-doc's Run log once step 1 has claimed the new lock) or close it (a live yes; a worktree only with `git worktree remove`, never
+doc's Run log once step 1 has written it) or close it (a live yes; a worktree only with `git worktree remove`, never
 `--force`; a remote branch only with `--force-with-lease=<b>:<tip>`). Then start at step 1
 as a first entry.
 
 Resume only chooses where to continue; it never marks a gate passed. An interrupted
 poteto-mode run is not trusted: `task_cancel` each recorded helper that is not terminal,
-confirm with `task_status`, and re-invoke poteto-mode (step 7, fix round) with consolidated
-scope. Its commits stay on the branch as unreviewed input that the new run reviews and
+confirm with `task_status`, and re-invoke poteto-mode (step 7; **Delivery choice** picks its
+Delivery line) with consolidated scope. Its commits stay on the branch as unreviewed input that the new run reviews and
 verifies like its own.
 
 **Pausing.** When the user asks to pause, append the checkpoint line first:
