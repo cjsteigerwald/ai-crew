@@ -115,14 +115,45 @@ Keep anything that fails a check, and say why in the report to the user.
 
 The first body line of a coordinator's handoff and resume memory is `Role: coordinator. Load dev-workflow:coordinate-threads first.` Then list each worker's thread link or `taskId`, branch, worktree path, PR URL and state, so a new round can restate its brief. A worker's handoff starts with `Role: worker for <coordinator thread link>`.
 
-A coordinator resumed in a new thread registers that thread in `<handoffs_dir>/active-coordinators.md` (its ID is `currentThreadId` in any `t3_thread_list` result) and removes the old thread's line.
+**Coordinator handoff protocol.** Every coordinator handoff runs these five steps in order, every time. Each running child still holds the old coordinator's threadId from its launch brief, so without them its `OWNER QUESTION:` and `DONE:` would go to the retired thread. The `<slug>` is the resume slug your user instructions define (session name, lowercased, spaces to hyphens), or the ticket key when they define none.
 
-**Re-pointing running children.** Each running child still holds the old coordinator's threadId from its launch brief, so its `OWNER QUESTION:` and `DONE:` would go to the retired thread.
+The **old** (retiring) coordinator does steps 1-4:
 
-1. **The handoff note lists every running child** from the worker record (section 2): thread ID (or `taskId` for a `delegate_task` child), link, what it is doing, open PRs, and the last message relayed.
-2. **The new coordinator's first action**, right after registering this thread (above) and before any other action: `t3_thread_send`, mode `queue`, to each listed `t3_thread_launch` child. A `delegate_task` child cannot receive a send: its result lands in the old thread, which forwards it under item 4. Message: "Coordinator moved: send all future OWNER QUESTION:/DONE: to `<new threadId>`." This later message supersedes the ID in the launch brief.
-3. **Gap check.** `t3_thread_read` the old coordinator thread for any `OWNER QUESTION:` or `DONE:` a child sent after the handoff note was written, and relay or handle each one as section 4 and section 6 say. Skip any report already received as a forward (item 4); a forward of a report this check already handled is ignored, so each report is handled once.
-4. **The old coordinator**, if a late child message wakes it after the handoff, forwards that message to the new threadId with `t3_thread_send`, as `Forwarded from <old threadId>:` followed by the verbatim message, and takes no other action.
-5. **Fallbacks still apply.** A re-point can be missed, so the `CronCreate` check and `watch_pull_request` in section 2 stay in force for every child.
+1. **Write the handoff note** at `<handoffs_dir>/<slug>.md`, starting with the role line above, then the **Handoff checklist** (template below) with one re-point line per running child. Tick each line in the note as its step completes, so a reader of the note alone sees what has and has not happened. The note always lists:
+   - each running child, from the worker record (section 2): thread ID and link (or `taskId` for a `delegate_task` child), its task, its branch, worktree path and PR URL with state, and the last message relayed to or from it;
+   - what to do when each child reports `DONE:`, including every owner pre-approval in force (for example "owner approved merging #N after fix X");
+   - the owner rules in force, the queued work, and what is done.
+2. **Save a resume memory** so "continue <slug>" in any session points to the handoff note, as your user instructions describe when they define a handoff resume slug.
+3. **Launch the new coordinator** with `t3_thread_launch` in the coordinator home's T3 project, briefed with "continue <slug>", the handoff note's absolute path, and this skill's `SKILL.md` absolute path. Right after the launch returns, pin the new thread: `t3_thread_organize`, action `pin`, with the new threadId, as section 1 pins a coordinator. When the launch fails, nothing has moved: this thread stays coordinator, keeps its line in `active-coordinators.md`, skips step 4, and tells the owner the launch failed and whether to retry.
+4. **Re-point every running child**, right after the launch returns the new threadId: `t3_thread_send`, mode `queue`, to each listed `t3_thread_launch` child, message "Coordinator moved: report to `<new threadId>`; send all future OWNER QUESTION:/DONE: there." This later message supersedes the ID in the child's brief. A `delegate_task` child cannot receive a send; its result lands in this thread. Tick each child's re-point line in the checklist with the send's result (`sent`, or the error). Then end the turn. From now on, when a late child message or `delegate_task` result wakes this thread, forward it to the new threadId with `t3_thread_send`, as `Forwarded from <old threadId>:` followed by the verbatim message, and take no other action.
+
+The **new** coordinator does step 5 and finishes the protocol:
+
+5. **Take over.** Before any other action, and ticking each `new:` line in the note's checklist as it completes:
+   - Pin this thread if it is not already pinned (a backstop for step 3), and register it in `<handoffs_dir>/active-coordinators.md` (its ID is `currentThreadId` in any `t3_thread_list` result), and remove the old thread's line.
+   - **Gap check.** `t3_thread_read` the old coordinator thread, newest first, for any `OWNER QUESTION:`, `DONE:` or `delegate_task` result a child sent after the handoff note was written, and relay or handle each one as section 4 and section 6 say. Skip any report already received as a forward; a forward of a report this check already handled is ignored, so each report is handled once.
+   - **Re-send only on a gap.** The old coordinator already re-pointed the children. Send "Coordinator moved" again only to a child whose re-point the handoff note or the old thread shows failed or never went out.
+   - Tell the owner, briefly, that this thread has taken over and what is pending.
+   - **Close out the old thread.** Unpin it first (`t3_thread_organize`, action `unpin`, with the old threadId), so only the live coordinator stays pinned. Then settle it with `t3_thread_organize`, action `settle`, and tell the owner it is "ready to delete". Never archive it. While a child may still send to the old thread, that thread still forwards: settling does not stop forwarding, but deleting would. So delete it (unpinned first), when a delete-thread tool is available, only once every `t3_thread_launch` child has acknowledged the re-point or sent at least one message to this thread, and `task_status` shows no `delegate_task` child still running. When that cannot be confirmed, settle it and tell the owner "ready to delete once every child has reported here" with that caveat.
+
+**Handoff checklist template.** Copy it into the note right after the role line; keep its lines in step with steps 1-5 above when either changes.
+
+```markdown
+## Handoff checklist
+
+- [ ] old: note written (step 1)
+- [ ] old: resume memory saved: "continue <slug>" (step 2)
+- [ ] old: new coordinator launched: <new thread link> (step 3)
+- [ ] old: new coordinator pinned (step 3)
+- [ ] old: re-pointed <child thread link>: <sent | error> (step 4; one line per running t3_thread_launch child)
+- [ ] new: pinned (step 5 backstop) and registered in active-coordinators.md
+- [ ] new: gap check of the old thread done; anything unhandled relayed or handled
+- [ ] new: re-sent "Coordinator moved" where a re-point failed or never went out (or: none needed)
+- [ ] new: owner told of the takeover and what is pending
+- [ ] new: old thread unpinned, then settled (or deleted under the step 5 condition)
+- [ ] new: owner told the old thread is ready to delete
+```
+
+**Fallbacks still apply.** A re-point can be missed, so the `CronCreate` check and `watch_pull_request` in section 2 stay in force for every child.
 
 Run the coordinator in the coordinator home's T3 project. A coordinator resumed where `dev-workflow:coordinate-threads` is not listed reads this skill's `SKILL.md`, by the absolute path its handoff records, before its first action.

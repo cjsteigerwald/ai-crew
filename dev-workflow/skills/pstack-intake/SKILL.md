@@ -422,17 +422,22 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      then `t3_thread_launch` in the coordinator home's T3 project (`t3_project_list`) with the
      brief `continue <docKey>` and the absolute path of `handoff.md`. Before launching, list in
      `handoff.md` every helper thread that reports to this thread (threadId, link, task, open
-     PRs); the fresh thread re-points them (**Takeover**). When this run is a
+     PRs). When this run is a
      coordinator's child (its own brief names a `Coordinator threadId`), also put that line in
      `handoff.md` and the launch brief, so the fresh thread reports to the coordinator as
-     `dev-workflow:coordinate-threads` section 3 describes. When the launch fails,
-     this thread still holds the lock: ask whether to retry it or continue here. As it
-     returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`. Then **Release**
-     the **Owner lock**. The link line is this thread's last write, logged before the release,
-     so nothing is written without the lock. End the turn, still registered. If a helper's
-     late report wakes this thread afterwards, forward it to the fresh thread and do nothing
-     else, as `dev-workflow:coordinate-threads` "Resuming" item 4 describes (the
-     `Forwarded from <old threadId>:` prefix). The new thread
+     `dev-workflow:coordinate-threads` section 3 describes.
+     **Launch fails:** nothing has moved and this thread still holds the lock. Log
+     `step 6 | handoff: launch failed | head <sha> | <error>`, then ask ONE question: retry the
+     launch, or continue here (go to step 7).
+     **Launch succeeds:** log `step 6 | handoff: fresh thread <link> | head <sha> |`. Right
+     after it, re-point every helper `handoff.md` lists, as `dev-workflow:coordinate-threads`
+     "Resuming" step 4 describes: `t3_thread_send`, mode `queue`, "Coordinator moved: report to
+     `<fresh threadId>`", and append to `handoff.md` one line per helper (re-pointed, or the
+     send's error). Then **Release** the **Owner lock**. The re-point lines are this thread's
+     last writes, made before the release, so nothing is written without the lock. End the
+     turn, still registered. If a helper's late report wakes this thread afterwards, forward it
+     to the fresh thread and do nothing else (the `Forwarded from <old threadId>:` prefix of
+     "Resuming" step 4). The new thread
      runs **Resume** (step 0 first) and **Takeover**, which claims the lock and removes this
      thread's line.
    - **Continue here** (the user comes back to this thread after a release): **Claim** the
@@ -758,8 +763,11 @@ Resume runs step 0 first: pin and register this thread, and check `gh`.
 Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |` when
 another thread held the run before, and remove that thread's line from
 `<handoffs_dir>/active-coordinators.md` (step 0 registered this one). After a pending-handoff
-takeover, re-point the helpers `handoff.md` lists, as `dev-workflow:coordinate-threads`
-"Resuming" describes, before any other action.
+takeover, run the gap check that `dev-workflow:coordinate-threads` "Resuming" step 3 describes
+before any other action: the old thread already re-pointed the helpers `handoff.md` lists (step 6),
+so re-send "Coordinator moved" only to a helper whose re-point the Run log, `handoff.md` or the
+old thread shows failed or never went out. Then close out the old thread as "Resuming" step 5
+says.
 
 1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`.
    On a diff, apply **Freshness rules** and rewrite the snapshot. If the snapshot file is missing,
