@@ -1048,6 +1048,50 @@ class LayoutResolution(_LayoutBase):
         self.assertDenied(self.read(os.path.join(self.home, ".t3", "worktrees", "x", "y")))
 
 
+class SymlinkedHome(_LayoutBase):
+    """coordinator_home is a symlink whose basename and parent differ from its target's:
+    the home's name and worktree parent follow the configured path, not the target."""
+
+    def setUp(self):
+        super().setUp()
+        self.links = os.path.join(self.home, "links")
+        for d in ("links/hub-x", "src/tgt", "src/tgt-x", "wt/hub/t3-9"):
+            os.makedirs(os.path.join(self.home, d), exist_ok=True)
+        os.symlink(os.path.join(self.src, "tgt"), os.path.join(self.links, "hub"))
+        self.write_config(dict(self.CONFIG, coordinator_home="~/links/hub"))
+
+    def test_configured_sibling_is_home_worktree(self):
+        wt = os.path.join(self.links, "hub-x")
+        self.assertAllowed(self.write(wt))
+        self.assertAllowed(self.bash("git commit -m x && gh pr create --title t", cwd=wt))
+
+    def test_t3_worktree_under_configured_name(self):
+        self.assertAllowed(self.write(os.path.join(self.home, "wt", "hub", "t3-9")))
+
+    def test_target_sibling_is_not_home_worktree(self):
+        tgtx = os.path.join(self.src, "tgt-x")
+        self.assertDenied(self.write(tgtx), "would change a repo")
+        self.assertDenied(self.read(tgtx))
+        self.assertDenied(self.bash("git commit -m x", cwd=tgtx))
+
+    def test_primary_home_still_read_only(self):
+        hub = os.path.join(self.links, "hub")
+        self.assertAllowed(self.read(hub))
+        self.assertDenied(self.write(hub), "outside the coordinator's write areas")
+        self.assertDenied(self.bash("git commit -m x", cwd=hub))
+
+    def test_target_named_like_a_worktree_is_still_primary(self):
+        # ~/src/hub -> ~/src/hub-real: the target matches <name>-*, but it is the home.
+        os.makedirs(os.path.join(self.src, "hub-real"))
+        shutil.rmtree(self.hub)
+        os.symlink(os.path.join(self.src, "hub-real"), self.hub)
+        self.write_config(self.CONFIG)
+        self.assertDenied(self.write(self.hub), "outside the coordinator's write areas")
+        self.assertDenied(self.write(os.path.join(self.src, "hub-real")),
+                          "outside the coordinator's write areas")
+        self.assertAllowed(self.write(self.hubwt))
+
+
 class FailOpen(Base):
     def test_malformed_payload(self):
         for raw in ("", "not json", "[1,2]", "null"):

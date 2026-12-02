@@ -263,10 +263,15 @@ class Paths:
         self.work = _real(layout["workspace_root"])
         self.t3 = _real(layout["t3_worktrees_dir"])
         # The coordinator's own repo: its primary clone is readable but not writable, and
-        # its worktrees (<parent>/<name>-*) are the coordinator's to change.
-        self.home = _real(layout["coordinator_home"])
-        self.home_name = os.path.basename(self.home)
-        self.home_parent = os.path.dirname(self.home)
+        # its worktrees (<parent>/<name>-*) are the coordinator's to change. The name and
+        # parent come from the configured path, not its realpath, so a symlinked home keeps
+        # the name the user configured. Candidates are realpaths, so the parent is matched
+        # in both its configured and canonical forms.
+        configured = layout["coordinator_home"].rstrip(os.sep)
+        self.home = _real(configured)
+        self.home_name = os.path.basename(configured)
+        parent = os.path.dirname(configured)
+        self.home_parents = {parent, _real(parent)}
         # T3 worktrees of the home repo are home worktrees, like <parent>/<name>-*.
         self.t3_home = os.path.join(self.t3, self.home_name)
         self.handoffs = _real(layout["handoffs_dir"])
@@ -303,12 +308,18 @@ class Paths:
         return os.path.realpath(p)
 
     def home_worktree(self, p):
-        if p and _under(p, self.t3_home):
-            return True
-        if not p or not _under(p, self.home_parent) or p == self.home_parent:
+        # The primary home is never one of its worktrees, even when its target's name
+        # happens to match <name>-*.
+        if not p or _under(p, self.home):
             return False
-        first = os.path.relpath(p, self.home_parent).split(os.sep)[0]
-        return first.startswith(self.home_name + "-")
+        if _under(p, self.t3_home):
+            return True
+        for parent in self.home_parents:
+            if _under(p, parent) and p != parent:
+                first = os.path.relpath(p, parent).split(os.sep)[0]
+                if first.startswith(self.home_name + "-"):
+                    return True
+        return False
 
     def allowed_write(self, p):
         if not p:
