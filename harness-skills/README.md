@@ -67,6 +67,10 @@ The crew's shared config file is read and written via `lib/crew-config.sh` and t
 | `package_output_root` | string | `~/ai-readiness` |
 | `delivery_dir` | string | `""` (empty = disabled) |
 | `token_map` | string | `~/.claude/plugins/data/crew/token-map` |
+| `workspace_root` | string | `~/repos/work` |
+| `coordinator_home` | string | `~/repos/work/home` |
+| `handoffs_dir` | string | `~/repos/work/handoffs` |
+| `t3_worktrees_dir` | string | `~/.t3/worktrees` |
 | `org_allowlist` | array of string | `[]` |
 | `marketplaces` | array of `{name, repo}` | `[{"name":"cjs-plugins","repo":"~/repos/ai-crew"}]` |
 | `lanes.scout` | string | `claude-crew:claude-scout` |

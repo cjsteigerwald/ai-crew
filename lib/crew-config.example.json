@@ -7,6 +7,10 @@
   "delivery_dir": "",
   "token_map": "~/.claude/plugins/data/crew/token-map",
   "codex_default_project": "",
+  "workspace_root": "~/repos/work",
+  "coordinator_home": "~/repos/work/home",
+  "handoffs_dir": "~/repos/work/handoffs",
+  "t3_worktrees_dir": "~/.t3/worktrees",
   "org_allowlist": [],
   "marketplaces": [
     {

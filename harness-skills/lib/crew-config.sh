@@ -42,6 +42,10 @@
 #   package_output_root   string   ~/ai-readiness
 #   delivery_dir          string   ""            (empty = disabled)
 #   token_map             string   ~/.claude/plugins/data/crew/token-map
+#   workspace_root        string   ~/repos/work
+#   coordinator_home      string   ~/repos/work/home
+#   handoffs_dir          string   ~/repos/work/handoffs
+#   t3_worktrees_dir      string   ~/.t3/worktrees
 #   org_allowlist         array    []
 #   marketplaces          array    [{"name":"cjs-plugins","repo":"~/repos/ai-crew"}]
 #   lanes                 object   see below
@@ -77,6 +81,10 @@ _crew_config_default() {
     package_output_root) printf '%s' '~/ai-readiness' ;;
     delivery_dir) printf '%s' '' ;;
     token_map) printf '%s' '~/.claude/plugins/data/crew/token-map' ;;
+    workspace_root) printf '%s' '~/repos/work' ;;
+    coordinator_home) printf '%s' '~/repos/work/home' ;;
+    handoffs_dir) printf '%s' '~/repos/work/handoffs' ;;
+    t3_worktrees_dir) printf '%s' '~/.t3/worktrees' ;;
     lanes.scout) printf '%s' 'claude-crew:claude-scout' ;;
     lanes.reader) printf '%s' 'claude-crew:claude-reader' ;;
     lanes.implementer_haiku) printf '%s' 'claude-crew:claude-implementer-haiku' ;;

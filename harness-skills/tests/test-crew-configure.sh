@@ -161,6 +161,23 @@ else
   pass "lock directory cleaned up after a refused (malformed) run"
 fi
 
+# --- case: workspace-layout keys are settable scalars, and unsettable --------
+CFG="$TMP/c10.json"
+OUT="$(run_cc set 'workspace_root=~/src' 'coordinator_home=~/src/hub' \
+  'handoffs_dir=~/src/handoffs' t3_worktrees_dir=/tmp/t3wt 2>&1)"
+rc=$?
+assert_eq "workspace keys set exit" "0" "$rc"
+for kv in 'workspace_root=~/src' 'coordinator_home=~/src/hub' \
+  'handoffs_dir=~/src/handoffs' 't3_worktrees_dir=/tmp/t3wt'; do
+  k="${kv%%=*}"
+  assert_eq "workspace key $k stored verbatim" "${kv#*=}" "$(jq -r ".$k" "$CFG" 2>/dev/null)"
+done
+run_cc unset coordinator_home >/dev/null 2>&1
+assert_eq "workspace key unset" "null" "$(jq -r .coordinator_home "$CFG" 2>/dev/null)"
+OUT="$(run_cc set-list workspace_root a,b 2>&1)"
+rc=$?
+assert_eq "workspace key refused by set-list" "2" "$rc"
+
 if [ "$FAILED" -ne 0 ]; then
   echo "One or more tests FAILED"
   exit 1
