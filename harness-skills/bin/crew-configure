@@ -35,8 +35,9 @@ BIN_HERE="$(cd "$(dirname "$0")" && pwd)"
 
 PROG="crew-configure"
 
-VALID_SCALAR_KEYS="research_root research_state_dir audit_output_root audit_cache_dir package_output_root delivery_dir token_map codex_default_project"
+VALID_SCALAR_KEYS="research_root research_state_dir audit_output_root audit_cache_dir package_output_root delivery_dir token_map codex_default_project workspace_root coordinator_home handoffs_dir t3_worktrees_dir"
 VALID_ARRAY_KEYS="org_allowlist marketplaces"
+LAYOUT_KEYS="workspace_root coordinator_home handoffs_dir t3_worktrees_dir"
 VALID_LANE_KEYS="scout reader implementer_haiku implementer_sonnet implementer_opus writer verifier adversary"
 
 usage() {
@@ -76,6 +77,48 @@ is_lane_key() {
     *" $1 "*) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+is_layout_key() {
+  case " $LAYOUT_KEYS " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# A layout path is checked raw, before any trimming: not empty and no leading or
+# trailing whitespace. Trailing /s are then removed, and the rest must be absolute or
+# start with ~/, and its last component (the text after the final /) must be a name,
+# not empty, . or .. -- so /abs/path/ is valid, while /, //, /., /tmp/.., ~/ and ~/.
+# are refused. Finally ~ is expanded and the path resolved (symlinks followed, when it
+# exists): one that resolves to / is refused. The skills' step 0 refuses the same
+# values; coordinator-gate falls back to that key's default.
+valid_layout_value() {
+  v="$1"
+  case "$v" in
+    ""|[[:space:]]*|*[[:space:]]) return 1 ;;
+  esac
+  while :; do
+    case "$v" in
+      */) v="${v%/}" ;;
+      *) break ;;
+    esac
+  done
+  case "$v" in
+    /*|"~/"*) ;;
+    *) return 1 ;;
+  esac
+  case "${v##*/}" in
+    ""|.|..) return 1 ;;
+  esac
+  case "$v" in
+    "~/"*) v="$HOME/${v#\~/}" ;;
+  esac
+  if [ -d "$v" ]; then
+    resolved="$(cd -P -- "$v" 2>/dev/null && pwd -P)" || return 1
+    [ "$resolved" != "/" ] || return 1
+  fi
+  return 0
 }
 
 require_jq() {
@@ -189,6 +232,10 @@ cmd_set() {
         if ! is_scalar_key "$key"; then
           echo "$PROG: unknown key '$key'" >&2
           list_valid_keys
+          exit 2
+        fi
+        if is_layout_key "$key" && ! valid_layout_value "$val"; then
+          echo "$PROG: invalid $key '$val' (must be absolute or start with ~/, end in a name (not . or ..) after any trailing /, not resolve to /, no surrounding whitespace)" >&2
           exit 2
         fi
         target=".${key}"

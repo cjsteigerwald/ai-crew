@@ -210,6 +210,35 @@ else
   fail "list on non-array value error message (got: $(cat "$TMP/out9.err"))"
 fi
 
+# --- case: workspace-layout keys default when file missing -------------------
+(
+  CREW_CONFIG_FILE="$TMP/does-not-exist.json"
+  export CREW_CONFIG_FILE
+  . "$LIB"
+  for k in workspace_root coordinator_home handoffs_dir t3_worktrees_dir; do
+    crew_config_get "$k"
+  done
+) > "$TMP/out10"
+expected_ws="$(printf '%s\n' "$HOME/repos/work" "$HOME/repos/work/home" \
+  "$HOME/repos/work/handoffs" "$HOME/.t3/worktrees")"
+assert_eq "workspace-layout defaults when file missing" "$expected_ws" "$(cat "$TMP/out10")"
+
+# --- case: workspace-layout keys read and tilde-expanded --------------------
+cat > "$TMP/config7.json" <<'EOF'
+{"workspace_root": "~/src", "coordinator_home": "/opt/hub",
+ "handoffs_dir": "~/notes/handoffs", "t3_worktrees_dir": "~"}
+EOF
+(
+  CREW_CONFIG_FILE="$TMP/config7.json"
+  export CREW_CONFIG_FILE
+  . "$LIB"
+  for k in workspace_root coordinator_home handoffs_dir t3_worktrees_dir; do
+    crew_config_get "$k"
+  done
+) > "$TMP/out11"
+expected_ws="$(printf '%s\n' "$HOME/src" "/opt/hub" "$HOME/notes/handoffs" "$HOME")"
+assert_eq "workspace-layout keys read and tilde-expanded" "$expected_ws" "$(cat "$TMP/out11")"
+
 if [ "$FAILED" -ne 0 ]; then
   echo "One or more tests FAILED"
   exit 1

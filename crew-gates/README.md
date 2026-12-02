@@ -2,10 +2,11 @@
 
 PreToolUse gates that make an orchestrator delegate to cheaper lanes instead of doing
 everything itself, plus a UserPromptSubmit hook that keeps the routing policy in front
-of the model every turn. All four hooks fail open: a broken gate must never brick a
+of the model every turn. All five hooks fail open: a broken gate must never brick a
 session. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
 never fire inside a subagent, while `lane-model-gate.py` and `routing-table.py` apply to
-the main session's Agent dispatches and prompts.
+the main session's Agent dispatches and prompts. `coordinator-gate.py` also never fires
+inside a subagent, and is inert unless the session loaded `coordinate-threads`.
 
 ## Hooks
 
@@ -14,6 +15,7 @@ the main session's Agent dispatches and prompts.
 | `delegation-gate.py` | PreToolUse, `Edit\|Write\|NotebookEdit\|Bash` | Blocks an edit/write (including a file-writing Bash command) until the transcript carries a classification token since the last genuine user message. |
 | `read-budget-gate.py` | PreToolUse, `Read\|Grep\|Glob\|Bash` | Caps inline bulk reading in the main session (call count + byte total, plus a one-call overdraft) since the last task boundary — a user message, a slash command, or a `Skill` launch. |
 | `lane-model-gate.py` | PreToolUse, `Agent\|Task` | Denies dispatching the frontier-tier model to any lane except the configured verifier lane, and denies `model: opus` without an `escalate:` reason. |
+| `coordinator-gate.py` | PreToolUse, `Edit\|MultiEdit\|Write\|NotebookEdit\|Read\|Grep\|Glob\|Bash` | In a coordinator session, keeps the main session out of repo content: denies reading, searching or changing repos, cloud CLIs and CI logs, so workers do that. |
 | `routing-table.py` | UserPromptSubmit | Injects a compact routing table (lane names, disqualifiers, evidence rules) into context every turn, so the policy doesn't rely on a large doc the model has to remember to read. |
 
 ### Classification tokens (`delegation-gate.py`)
@@ -169,6 +171,80 @@ re-reads of files just edited successfully in the window (bytes still count). Ne
 gated: `git diff`/`git status`/summary-only `git log`, and live cloud CLIs
 (kubectl/az/aws/gcloud/terraform — by policy they stay in the main loop).
 
+### Coordinator (`coordinator-gate.py`)
+
+Pairs with the `dev-workflow:coordinate-threads` skill. A session becomes a coordinator
+once its main chain holds a successful `Skill` launch of `coordinate-threads` (bare or
+`<plugin>:coordinate-threads`), or a genuine user slash command for it. In any other
+session the gate allows everything, and it reads the transcript only when a call would
+be denied. The Bash checks are best-effort guard rails that keep a cooperative agent in
+the coordinator role, not a security sandbox against hostile input.
+
+When active it denies:
+
+- **Writes** (Edit, MultiEdit, Write, NotebookEdit, and Bash writes) outside the
+  coordinator's areas: memory and plans under the Claude config dir, the handoffs dir,
+  the coordinator home's worktrees, `/tmp`, `$TMPDIR` and `/dev`. The primary clone of
+  the coordinator home is read-only.
+- **Repo reads**: Read of a repo file, Grep or Glob over a repo or any ancestor of one,
+  and Bash content readers (`cat`, `grep`, `rg`, `find`, `jq`, ...), `git show/diff/blame`
+  and `git log -p` on a repo.
+- **Repo changes**: file mutators (`rm`, `mv`, `cp`, ...) and git mutators in a repo;
+  `git commit`/`push` and `gh pr create` outside a home worktree. Close-out stays allowed:
+  `fetch`, `pull --ff-only`, `worktree remove` (not forced), `branch -d`, and remote
+  branch deletion.
+- **`gh pr create -R`** unless it names the same host/owner/repo as the coordinator
+  home's `origin` (any URL form, or `owner/repo` for `$GH_HOST`, else github.com); when
+  that origin cannot be read, it is denied (the gate's only fail-closed rule). When the
+  command line sets `GH_HOST` or `GH_REPO` (`GH_HOST=x gh ...`, `env GH_REPO=x gh ...`, or
+  an earlier assignment or `export`), a hostless `-R` is denied, and so is `GH_REPO` with
+  no `-R`.
+- **Checkout changes in the primary home clone**: there git may only read, `fetch`,
+  `ls-remote`, `pull --ff-only`, `merge --ff-only`, `worktree add/remove/list/prune` (no
+  `--force`), `branch -d/-D` and listing, and delete remote branches; `checkout`, `reset`,
+  `commit`, `stash`, `update-ref`, any other merge, git aliases and the rest are denied, as
+  are options that write a file or run a program (`-c`, also attached as `-c<name>=<value>`,
+  `--config-env`, `--exec-path=`, `--upload-pack`, `--receive-pack`, `--exec`, `--output`,
+  `--output-directory`, `--ext-diff`, `--textconv`, and `-u`/`--update-head-ok` on fetch,
+  pull and ls-remote), `--open-files-in-pager` and `-O` (`git grep`), including any unique prefix that git would
+  expand to one of them (`--upload-pa=`). The primary home counts as the
+  target when the `-C` dir, `--git-dir` or `--work-tree` resolves there; relative ones
+  resolve against the `-C` dir, as git does. Home worktrees are not limited this way.
+- **`GIT_*` environment on git calls**: `GIT_DIR=x git ...`, `env GIT_...=x git ...`, and
+  `export`/`declare` of a `GIT_*` variable, wherever they point.
+- **Diagnostics**: `kubectl`, `az`, `terraform`, `tofu`, `helm`, `kubelogin`,
+  `gh run view --log`, `gh run download`, `gh pr diff`, and `gh api` for logs or
+  archives.
+
+A repo is anything under `workspace_root` except the coordinator home, its worktrees
+and the handoffs dir, plus anything under `t3_worktrees_dir` except
+`<t3_worktrees_dir>/<home name>/`. Home worktrees are the coordinator home's siblings
+named `<home name>-*` and T3 worktrees under `<t3_worktrees_dir>/<home name>/`, where
+`<home name>` is the basename of `coordinator_home`.
+
+Layout keys, read from the crew config each run (`$CREW_CONFIG_FILE`, else
+`${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/data/crew/config.json`; set them with
+`crew-configure set key=value`):
+
+| Key | Default |
+|---|---|
+| `workspace_root` | `~/repos/work` |
+| `coordinator_home` | `~/repos/work/home` |
+| `handoffs_dir` | `~/repos/work/handoffs` |
+| `t3_worktrees_dir` | `~/.t3/worktrees` |
+
+A missing or malformed file, or an invalid value, uses that key's default. A value is
+checked raw, before any trimming: it is invalid when it is empty or has leading or trailing
+whitespace. Trailing `/`s are then removed, and the rest is invalid when it does not start
+with `/` or `~/`, ends in `/.` or `/..`, or resolves to `/` (so `/abs/path/` is valid, while
+`/`, `//`, `~/`, `/.` and `/tmp/..` are invalid).
+Invalid values fall back to defaults here, while `pstack-intake`, `coordinate-threads` and
+`crew-configure set` refuse them.
+
+**Override:** a line of its own reading `coordinator: solo` in the latest genuine user
+message lifts the gate until the next genuine user message. Quoting it mid-sentence does
+not count, and neither do task notifications or T3 wake-ups.
+
 ### Model tier (`lane-model-gate.py`)
 
 No lane may run on the frontier-tier model alias except the configured verifier lane
@@ -214,6 +290,7 @@ Each gate can be disabled independently, per session:
 - `CLAUDE_DELEGATION_GATE=off`
 - `CLAUDE_READ_BUDGET=off`
 - `CLAUDE_LANE_MODEL_GATE=off`
+- `CLAUDE_COORDINATOR_GATE=off`
 
 ## Install
 

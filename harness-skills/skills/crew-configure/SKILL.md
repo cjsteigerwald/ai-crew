@@ -52,7 +52,7 @@ this plugin.
 5. **What "takes effect immediately" actually means.** Do not claim every
    hook and skill re-reads the config live — only say this for the specific
    consumers that do:
-   - `routing-table.py` (UserPromptSubmit) and `lane-model-gate.py` (PreToolUse on Agent) parse `config.json` directly each time they run; shell scripts read it via `lib/crew-config.sh` when they run. No restart is needed after a config change.
+   - `routing-table.py` (UserPromptSubmit), `lane-model-gate.py` (PreToolUse on Agent) and `coordinator-gate.py` (PreToolUse on file tools and Bash) parse `config.json` directly each time they run; shell scripts read it via `lib/crew-config.sh` when they run. No restart is needed after a config change.
    - This is unrelated to, and does not override, the separate rule that
      plugin *code* changes (new versions of scripts, skills, or hooks
      themselves) need a new session to take effect.
@@ -69,6 +69,10 @@ this plugin.
 | `delivery_dir` | string | `""` (empty = disabled) |
 | `token_map` | string | `~/.claude/plugins/data/crew/token-map` |
 | `codex_default_project` | string | `""` (none: a Codex run whose calling session has no project fails fast) |
+| `workspace_root` | string | `~/repos/work` (directory holding your repo clones) |
+| `coordinator_home` | string | `~/repos/work/home` (the repo a coordinator session runs from) |
+| `handoffs_dir` | string | `~/repos/work/handoffs` (handoff and run-state files) |
+| `t3_worktrees_dir` | string | `~/.t3/worktrees` (where T3 Code creates worktrees) |
 | `org_allowlist` | array of string | `[]` |
 | `marketplaces` | array of `{name, repo}` | `[{"name":"cjs-plugins","repo":"~/repos/ai-crew"}]` |
 | `lanes.scout` | string | `claude-crew:claude-scout` |
