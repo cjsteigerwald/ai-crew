@@ -206,6 +206,11 @@ First, check coexistence: if this session has already loaded `dev-workflow:coord
 (or `coordinate-threads`), stop and say "start a fresh session". coordinator-gate is active
 in such a session and pstack-intake does not run under it.
 
+When this run's brief names a `Coordinator threadId`, it is a coordinator's child: send each
+question this skill would ask the user, and the final result, to that thread as
+`dev-workflow:coordinate-threads` section 3 describes (`OWNER QUESTION:` or `DONE:`), then end
+the turn.
+
 Then resolve the workspace paths once: `source "${CLAUDE_PLUGIN_ROOT}/lib/crew-config.sh"`,
 then `crew_config_get <key>` for `workspace_root` (default `~/repos/work`),
 `coordinator_home` (`~/repos/work/home`), `handoffs_dir` (`~/repos/work/handoffs`) and
@@ -404,7 +409,7 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      Then the state a fresh thread needs: absolute paths of `requirements.md` (its Run log
      included), `plan.md` and `snapshot.md`; the run branch `<docKey lowercase>/main` (created
      in step 7); the sub-issues (and a Jira item's GitHub parent); the Config values; this
-     thread's link.
+     thread's link; the coordinator's threadId, when the run has one.
    - When the harness gives this session a memory directory, write a resume memory there named
      `<docKey lowercase>`: "continue <docKey>" resumes pstack-intake from `<handoff.md path>`,
      with the date and 1-2 lines of state. Add or refresh its line in that directory's
@@ -415,7 +420,10 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
    - **This thread:** log the choice and go to step 7.
    - **Fresh thread:** first log `step 6 | handoff: launching fresh thread | head <sha> |`,
      then `t3_thread_launch` in the coordinator home's T3 project (`t3_project_list`) with the
-     brief `continue <docKey>` and the absolute path of `handoff.md`. When the launch fails,
+     brief `continue <docKey>` and the absolute path of `handoff.md`. When this run is a
+     coordinator's child (its own brief names a `Coordinator threadId`), also put that line in
+     `handoff.md` and the launch brief, so the fresh thread reports to the coordinator as
+     `dev-workflow:coordinate-threads` section 3 describes. When the launch fails,
      this thread still holds the lock: ask whether to retry it or continue here. As it
      returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`, then **Release**
      the **Owner lock**. The link line is this thread's last write, logged before the release,
@@ -663,7 +671,8 @@ never remove this thread's own checkout.
      `git merge-base --is-ancestor <tip> <headRefOid>`:
      `git push --force-with-lease=<b>:<tip> origin :<b>`.
 7. Finish each eligible helper's T3 thread, if it has one: delete it when a delete-thread tool
-   is available, otherwise archive it (`t3_thread_organize`).
+   is available, otherwise archive it with `t3_thread_organize` (the same rule as
+   `dev-workflow:coordinate-threads` section 6).
 8. Check each `Closes` issue with `gh issue view <N> -R <issue's owner>/<repo> --json state`.
    Report any still open (for example, when the PR merged into a branch other than the
    default); closing it is an offer with Skip.
