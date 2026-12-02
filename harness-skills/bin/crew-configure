@@ -86,20 +86,25 @@ is_layout_key() {
   esac
 }
 
-# A layout path must be absolute or start with ~/, with no surrounding
-# whitespace, and must not be / or empty. The skills refuse anything else;
+# A layout path is checked raw, before any trimming: no leading or trailing
+# whitespace, not empty, absolute or starting with ~/, and its last component
+# (the text after the final /) is a name, not empty, . or .. -- so /, //, /tmp/,
+# /., /tmp/.., ~/ and ~/. are all refused (none of them names a directory of its
+# own; /tmp/.. and /. normalize to /). The skills' step 0 refuses the same values;
 # coordinator-gate falls back to that key's default.
 valid_layout_value() {
   v="$1"
   case "$v" in
-    [[:space:]]*|*[[:space:]]) return 1 ;;
+    ""|[[:space:]]*|*[[:space:]]) return 1 ;;
   esac
-  # Only slashes (/, //, ...) is the root.
-  [ -n "$(printf '%s' "$v" | tr -d /)" ] || return 1
   case "$v" in
-    /*|"~/"*) return 0 ;;
+    /*|"~/"*) ;;
     *) return 1 ;;
   esac
+  case "${v##*/}" in
+    ""|.|..) return 1 ;;
+  esac
+  return 0
 }
 
 require_jq() {
@@ -216,7 +221,7 @@ cmd_set() {
           exit 2
         fi
         if is_layout_key "$key" && ! valid_layout_value "$val"; then
-          echo "$PROG: invalid $key '$val' (must be absolute or start with ~/, not /, no surrounding whitespace)" >&2
+          echo "$PROG: invalid $key '$val' (must be absolute or start with ~/, end in a name (not /, . or ..), no surrounding whitespace)" >&2
           exit 2
         fi
         target=".${key}"
