@@ -55,27 +55,36 @@ Rules summary:
   * Read RUN (consecutive read-only calls): independent of the window budget, the main
     session may make at most CLAUDE_READ_BUDGET_RUN (default 2) read-shaped calls in a
     row; the next one is denied. Every read-shaped call is in the run REGARDLESS of its
-    output size, error status, or the call-count exemptions above (small file, re-read
-    after edit) -- with three exceptions that are NEUTRAL (neither counted nor
-    resetting): a memory-file Read, a call whose result is a gate denial, and a Bash
-    call delegation-gate classifies as a project-file write (that one RESETS instead).
-    The run is walked backwards over the window's main-session tool_uses and RESETS at:
+    output size, error status, the call-count exemptions above (small file, re-read
+    after edit), or any write in the same Bash command -- a Bash call with ANY read
+    segment counts as a read and never resets. Two calls are NEUTRAL (neither counted
+    nor resetting): a memory-file Read, and a call whose result is a hook denial
+    (is_error AND the harness's "PreToolUse:<tool> hook error:" envelope naming a crew
+    gate -- never a marker substring in ordinary output).
+    The run is walked backwards over the window's main-session tool_uses (only those
+    before the current call, when the harness already persisted it) and RESETS at:
       - the window start (user message, slash command, Skill launch -- the boundary
         above, so the run can never span a task boundary);
       - an Agent/Task dispatch, or an MCP delegate tool (`mcp__*__delegate_task`,
         `mcp__*__t3_thread_launch`);
-      - an Edit/Write/MultiEdit/NotebookEdit, or a Bash write as classified by
+      - an Edit/Write/MultiEdit/NotebookEdit;
+      - a PURE Bash write: no read-shaped segment, and a project-file write per
         delegation-gate._bash_needs_classification (writes under /tmp etc. do NOT
-        reset: redirecting a read to /tmp must not launder it).
-    A reset tool_use whose result is is_error or a gate denial did not happen and does
-    not reset; one with no result yet (in flight) does. Every other tool -- git diff/
-    status, cloud CLIs, the ":" marker, tests/builds, MCP reads, AskUserQuestion,
-    ToolSearch, TodoWrite -- is NEUTRAL: it neither extends nor breaks the run. That is
-    the safe default: a neutral call cannot be used to launder a run of reads, and it
-    never adds a block the user did not ask for. A `solo: D<n>` classification does NOT
-    lift the run limit (it raises only the window budget); inline work resets the run
-    by editing. Parallel calls count individually: each allowed run call is reserved in
-    the same ledger, so the 3rd of three parallel reads is denied.
+        reset). The classifier finds POTENTIAL writes (`true || touch f`), so this is
+        a heuristic: it accepts a cheap write-shaped call as a reset, but a read can
+        never ride along with one.
+    A reset tool_use whose result is is_error (Bash: a hook denial) did not happen and
+    does not reset; one with no result yet (in flight) does. A pure Bash write also
+    passes through this hook, which notes it in the ledger as a RESET NOTE so a reset
+    whose transcript record lags (a parallel sibling) still counts. Every other tool --
+    git diff/status, cloud CLIs, the ":" marker, tests/builds, MCP reads,
+    AskUserQuestion, ToolSearch, TodoWrite -- is NEUTRAL: it neither extends nor breaks
+    the run. That is the safe default: a neutral call cannot be used to launder a run of
+    reads, and it never adds a block the user did not ask for. A `solo: D<n>`
+    classification does NOT lift the run limit (it raises only the window budget);
+    inline work resets the run by editing. Parallel calls count individually: each
+    allowed run call is reserved in the same ledger, so the 3rd of three parallel reads
+    is denied.
 
 Design rules, same priority as delegation-gate.py:
   1. FAIL OPEN on unreadable input -- but VISIBLY (exit 1 + stderr line) once a valid
@@ -139,6 +148,8 @@ DEFAULT_RUN = 2
 # Set once stdin parsed into a payload; after that, an internal error is surfaced
 # (exit 1, non-blocking) instead of passing silently.
 _PARSED = False
+# Set on the best-effort reset-note path, whose errors stay silent (it never gates).
+_RESET_ONLY = False
 
 READ_COMMANDS = frozenset((
     "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "find",
@@ -187,9 +198,17 @@ WRAPPERS = {
 }
 EDIT_TOOLS = frozenset(("Edit", "Write", "MultiEdit", "NotebookEdit"))
 DENIAL_MARKERS = ("BLOCKED by read-budget-gate", "BLOCKED by delegation-gate")
-# A denied call never ran, so it neither extends nor resets the read run. coordinator-gate
-# denies through permissionDecisionReason, whose text opens with its GATE name.
-RUN_NEUTRAL_MARKERS = DENIAL_MARKERS + ("coordinator-gate: this session is a coordinator",)
+# A denied call never ran, so it neither extends nor resets the read run. Recognised only
+# by the harness's hook-denial ENVELOPE on an is_error result -- never by a marker
+# substring, which a successful read of this file (or a planted one) would carry. Shape
+# taken from local transcripts: an exit-2 hook renders as
+#   "PreToolUse:Read hook error: [python3 .../read-budget-gate.py]: BLOCKED by ..."
+# and coordinator-gate's permissionDecision deny as
+#   "PreToolUse:Bash hook error: coordinator-gate: this session is a coordinator ..."
+RE_HOOK_DENIAL = re.compile(
+    r"^PreToolUse:[\w.-]+ hook error: (?:\[[^\n]*?\]: )?"
+    r"(?:BLOCKED by read-budget-gate|BLOCKED by delegation-gate"
+    r"|coordinator-gate: this session is a coordinator)")
 # Tools that hand work to a lane; a successful (or in-flight) one resets the read run.
 DELEGATE_TOOLS = frozenset(("Agent", "Task"))
 DELEGATE_MCP_SUFFIXES = ("__delegate_task", "__t3_thread_launch")
@@ -567,13 +586,19 @@ def _bash_write(dg, inp, cwd):
     return bool(dg._bash_needs_classification(cmd, cwd if isinstance(cwd, str) else None))
 
 
-def read_run(uses, results, window, dg, skip_id):
-    """Read-shaped main-session calls since the last reset, walking backwards from the
-    newest tool_use. results[tid][4] marks a gate denial (the call never ran)."""
+def read_run(uses, results, window, dg, cur_id):
+    """Read-shaped main-session calls since the last reset, walking backwards. When the
+    current call is already persisted (parallel siblings are written together), only the
+    tool_uses BEFORE it are walked: a sibling persisted after it is not yet "before" it,
+    whether it is a read (would over-count) or a dispatch (would launder the run).
+    results[tid][4] marks a hook denial (the call never ran)."""
+    if cur_id:
+        for k, use in enumerate(uses):
+            if use[3] == cur_id:
+                uses = uses[:k]
+                break
     run = 0
     for i, name, inp, tid in reversed(uses):
-        if skip_id and tid == skip_id:
-            continue  # the current call, should the harness ever persist it first
         r = results.get(tid) if tid else None
         denied = bool(r and r[4])
         if _is_delegate(name) or name in EDIT_TOOLS:
@@ -581,15 +606,19 @@ def read_run(uses, results, window, dg, skip_id):
             if not r or not (r[1] or denied):
                 break
             continue
-        if name == "Bash" and _bash_write(dg, inp, window[i].get("cwd")):
-            # is_error on Bash is only a non-zero exit -- the write may well have run
-            # (`sed -i ... && make test` failing) -- so only a gate denial cancels it.
-            if not denied:
-                break
-            continue
-        if denied or not is_read_shaped(name, inp) or _memory_read(name, inp):
+        if denied or _memory_read(name, inp):
             continue  # neutral
-        run += 1
+        if is_read_shaped(name, inp):
+            # ANY read segment counts, even beside a write: delegation-gate's classifier
+            # finds POTENTIAL writes (`cat f; true || touch g`), which is no evidence that
+            # an edit happened, so a mixed command can never escape or reset the run.
+            run += 1
+            continue
+        if name == "Bash" and _bash_write(dg, inp, window[i].get("cwd")):
+            # A PURE write (no read segment) resets. is_error on Bash is only a non-zero
+            # exit -- the write may well have run (`sed -i ... && make test` failing) --
+            # so only a hook denial cancels it.
+            break
     return run
 
 
@@ -634,22 +663,42 @@ def main():
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         tool_input = {}
+    # A pure Bash write (not read-shaped, a project-file write per delegation-gate) is
+    # never gated here, but it RESETS the read run. Its transcript record lands only after
+    # it runs, so it is noted in the ledger now (see RESET NOTE below). That path is best
+    # effort: it never blocks and never surfaces an error -- a lost note only errs toward
+    # a false run block, which the transcript corrects once the write lands.
+    reset_only = False
     if not is_read_shaped(tool, tool_input):
-        allow(f"not read-shaped: {tool}")
+        if tool != "Bash" or not isinstance(transcript, str) or not os.path.isfile(transcript):
+            allow(f"not read-shaped: {tool}")
+        try:
+            dg = _load_sibling()
+            is_write = _bash_write(dg, tool_input, payload.get("cwd"))
+        except Exception:
+            allow("not read-shaped: Bash (write classification failed)")
+        if not is_write:
+            allow("not read-shaped: Bash")
+        reset_only = True
+        global _RESET_ONLY
+        _RESET_ONLY = True
+    # Every failure below is surfaced for a gated read; for a reset note it stays silent.
+    fail = (lambda why: allow(f"reset note skipped: {why}")) if reset_only else inactive
 
     if transcript is None or transcript == "":
         allow("no transcript_path in payload")  # harness gave none: silent
     if not isinstance(transcript, str) or not os.path.isfile(transcript):
         inactive(f"transcript missing: {transcript!r}")
 
-    dg = _load_sibling()
+    if not reset_only:
+        dg = _load_sibling()
     _content = dg._content
 
     try:
         with open(transcript, "r", errors="ignore") as fh:
             lines = fh.readlines()
     except Exception as exc:
-        inactive(f"transcript unreadable: {type(exc).__name__}: {exc}")
+        fail(f"transcript unreadable: {type(exc).__name__}: {exc}")
     records = []
     for line in lines:
         line = line.strip()
@@ -662,7 +711,7 @@ def main():
         if isinstance(obj, dict):
             records.append(obj)
     if not records:
-        inactive(f"no parseable records in {transcript}")
+        fail(f"no parseable records in {transcript}")
 
     # Window start: boundary 1 is copied from delegation-gate.py main() lines ~313-344
     # (inline there, not importable) and its semantics MUST stay identical: skip
@@ -741,7 +790,8 @@ def main():
                     text = _result_text(blk.get("content"))
                     results[tid] = (i, blk.get("is_error") is True, len(text),
                                     any(m in text for m in DENIAL_MARKERS),
-                                    any(m in text for m in RUN_NEUTRAL_MARKERS))
+                                    blk.get("is_error") is True
+                                    and bool(RE_HOOK_DENIAL.match(text.lstrip())))
 
     # Re-read after edit: only paths a SUCCESSFUL edit touched.
     edited = set()
@@ -792,9 +842,9 @@ def main():
 
     # The other call-count exemptions (small file, re-read after edit, unstatable path)
     # still take part in the read run; they skip only the call and byte checks, as before.
-    call_counted = not read_exempt(tool, tool_input, edited)
-    # A read-shaped Bash command that also writes a project file is an edit for the run.
-    run_counted = not (tool == "Bash" and _bash_write(dg, tool_input, payload.get("cwd")))
+    # A read-shaped call is always in the run, even when it also writes (see read_run).
+    call_counted = not reset_only and not read_exempt(tool, tool_input, edited)
+    run_counted = not reset_only
     max_run = _env_int("CLAUDE_READ_BUDGET_RUN", DEFAULT_RUN)
 
     cur_id = payload.get("tool_use_id")
@@ -817,7 +867,7 @@ def main():
         used_calls += 1
 
     # Reservation ledger (parallel calls): serialize the decision under an flock.
-    seen ={tid for _, _, _, tid in uses if tid}
+    seen = {tid for _, _, _, tid in uses if tid}
     sig_counts = {}
     for _, name, inp, _ in uses:
         s = _sig(name, inp)
@@ -852,12 +902,24 @@ def main():
             if not isinstance(entries, list) or data.get("window") != wkey:
                 entries = []  # prune other windows
             entries = [e for e in entries if live(e)]
+            seq = data.get("seq") if isinstance(data, dict) else None
+            seq = seq if isinstance(seq, int) and data.get("window") == wkey else 0
             # "call"/"run" say which limit a reservation holds a slot in; entries
             # written before the run existed lack both and were counted calls (reads).
             others = [e for e in entries if e["tool_use_id"] != cur_id]
-            inflight = sum(1 for e in others if e.get("call", True))
+            inflight = sum(1 for e in others if e.get("call", True) and not e.get("reset"))
             call_no = used_calls + inflight + 1
-            run_no = run_used + sum(1 for e in others if e.get("run", True)) + 1
+            # RESET NOTE (pure Bash write still in flight): everything before it -- the
+            # transcript run and older run reservations -- is discarded; only run
+            # reservations made after it count. "seq" orders reservations; one without a
+            # seq predates the note. Once the write lands, the note is released like any
+            # reservation and the transcript decides (a denied write then resets nothing).
+            notes = [e.get("seq", 0) for e in others if e.get("reset")]
+            after = max(notes) if notes else -1
+            run_no = ((0 if notes else run_used)
+                      + sum(1 for e in others if e.get("run", True) and not e.get("reset")
+                            and (not notes or e.get("seq", 0) > after))
+                      + 1)
             # One-call overdraft (DEFECT 2): charged normally, so a large overdraft
             # pushes used_calls past the cap and the next call hard-blocks.
             budget_ok = (not call_counted
@@ -866,18 +928,24 @@ def main():
             run_ok = not run_counted or run_no <= max_run
             ok = budget_ok and run_ok
             if ok and not any(e["tool_use_id"] == cur_id for e in entries):
+                seq += 1
                 entry = {"tool_use_id": cur_id, "bytes_unknown": True, "ts": now,
-                         "call": call_counted, "run": run_counted}
+                         "call": call_counted, "run": run_counted, "seq": seq}
+                if reset_only:
+                    entry["reset"] = True
                 if generated:
                     s = _sig(tool, tool_input)
                     entry.update(sig=s, seen=sig_counts.get(s, 0))
                 entries.append(entry)
             fh.seek(0)
             fh.truncate()
-            json.dump({"window": wkey, "entries": entries}, fh)
+            json.dump({"window": wkey, "entries": entries, "seq": seq}, fh)
             fh.flush()
     except OSError as exc:
-        inactive(f"ledger I/O failed: {type(exc).__name__}: {exc}")
+        fail(f"ledger I/O failed: {type(exc).__name__}: {exc}")
+
+    if reset_only:
+        allow("pure Bash write: read run reset noted")
 
     if ok:
         allow(f"within budget: call {call_no}/{max_calls}, {used_bytes}/{max_bytes} chars, "
@@ -890,8 +958,10 @@ def main():
             f"(digest), or declare solo: D<n> and edit. At most {max_run} read-only calls "
             f"may run back to back ({run_no - 1} since the last edit, dispatch or task "
             f"boundary, {run_no - 1 - run_used} of them in flight). A `solo: D<n>` "
-            f"classification does not lift this limit; an edit, an Agent/Task dispatch, a "
-            f"Skill launch or a new user message resets it. If the gate is wrong here, ask "
+            f"classification does not lift this limit; an edit (Edit/Write or a Bash "
+            f"command that only writes), an Agent/Task or MCP delegate dispatch, a Skill "
+            f"launch, a slash command or a new user message resets it. If the gate is "
+            f"wrong here, ask "
             f"the user to relaunch with CLAUDE_READ_BUDGET=off."
         )
 
@@ -912,7 +982,7 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as exc:  # Rule 1: fail open, always -- but surfaced once parsed
-        if _PARSED:
+        if _PARSED and not _RESET_ONLY:
             print(f"read-budget-gate: internal error, gate inactive: "
                   f"{type(exc).__name__}: {exc}", file=sys.stderr)
             sys.exit(1)

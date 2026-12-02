@@ -181,27 +181,38 @@ calls" rule, which the window budget cannot: small results cost it no call, so a
 
 - **Counted, whatever the output size:** every read-shaped Read/Grep/Glob/Bash call, as
   classified for the window budget — including errored reads, small results, files
-  under 4 KB and re-reads after an edit. Parallel calls count individually: each allowed
+  under 4 KB, re-reads after an edit, and a Bash command that also writes (any read
+  segment makes the whole call a read). Parallel calls count individually: each allowed
   call holds a run slot in the reservation ledger until it lands, so the 3rd of three
-  parallel reads is denied.
+  parallel reads is denied. When the harness has already persisted the current call
+  with its siblings, only the calls before it are walked.
 - **Resets the run:** the task boundary (a genuine user message, a slash command, a
   `Skill` launch); an `Agent`/`Task` dispatch or an MCP delegate tool
   (`mcp__*__delegate_task`, `mcp__*__t3_thread_launch`); an Edit/Write/MultiEdit/
-  NotebookEdit; a Bash command delegation-gate classifies as a project-file write (the
-  same classifier, so `/tmp` writes do not reset — redirecting a read to `/tmp` cannot
-  launder a run). A reset call that was denied or errored did not happen and does not
-  reset; for Bash only a gate denial cancels it, since `is_error` there is just a
-  non-zero exit. An in-flight dispatch or edit (no result yet) resets.
+  NotebookEdit; a **pure** Bash write — no read segment, and a project-file write per
+  delegation-gate's classifier (so `/tmp` writes do not reset). A reset call that errored
+  or was denied did not happen and does not reset; for Bash only a hook denial cancels
+  it, since `is_error` there is just a non-zero exit. An in-flight dispatch or edit (no
+  result yet) resets. A pure Bash write also passes through this hook, which records a
+  reset note in the ledger, so a write whose transcript record lags behind a parallel
+  read still resets it; once the write lands the transcript decides.
 - **Neutral (neither counted nor resetting):** `git diff`/`git status`/summary-only
   `git log`, live cloud CLIs, the Bash `:` marker, memory-file reads, calls denied by a
-  gate, and every other tool — tests and builds, MCP reads, `AskUserQuestion`,
-  `ToolSearch`, `TodoWrite`. Neutral is the safe default: such a call can neither launder
-  a run of reads nor add a block nobody asked for.
+  crew gate, and every other tool — tests and builds, MCP reads, `AskUserQuestion`,
+  `ToolSearch`, `TodoWrite`. A denial is recognised only as an `is_error` result carrying
+  the harness's `PreToolUse:<tool> hook error:` envelope, never by a marker string in
+  ordinary output (a read of the gate's own source would otherwise go free). Neutral is
+  the safe default: such a call can neither launder a run of reads nor add a block nobody
+  asked for.
 - **`solo: D<n>` does not lift it.** Solo raises only the window budget; inline work
   resets the run by editing.
 
-Known gap: a Bash write rejected at a permission prompt (not by a gate) still resets the
-run, because its result carries no gate marker.
+Known gaps: delegation-gate's classifier finds *potential* writes, so a write-shaped
+Bash call that writes nothing (`true || touch src/x`) still resets the run — it costs a
+call and cannot carry a read. A Bash write rejected at a permission prompt (not by a
+gate) also resets. Only pure Bash writes leave a reset note; an Edit or a dispatch never
+passes through this hook, so one in the same message as reads is not seen until it
+lands (the reads err toward a block).
 
 ### Coordinator (`coordinator-gate.py`)
 

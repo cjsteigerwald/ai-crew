@@ -541,6 +541,9 @@ MEM_IN="{\"file_path\":\"$TD/.claude/projects/p/memory/huge.md\"}"
 SMALL_IN="{\"file_path\":\"$TD/small.txt\"}"
 BIG_IN="{\"file_path\":\"$BIG\"}"
 RB_DENY='PreToolUse:Read hook error: BLOCKED by read-budget-gate: 3rd read-only call in a row'
+# The envelope the harness really writes for an exit-2 hook (shape from local transcripts).
+DG_ENV='PreToolUse:Bash hook error: [python3 /p/crew-gates/hooks/delegation-gate.py]: BLOCKED by delegation-gate: no routing'
+RB_ENV='PreToolUse:Read hook error: [python3 /p/crew-gates/hooks/read-budget-gate.py]: BLOCKED by read-budget-gate: 3rd read-only call in a row'
 
 echo "== read run: 2 in a row pass, the 3rd is denied =="
 mk_fx rn0 "[$U]"
@@ -606,13 +609,14 @@ run "reset: Bash redirect into a project file"   0 "$(readbig rs_bw_redir)"
 BW_IN=$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "sed -i 's/a/b/' /repo/src/a.py && make test")
 mk_fx rs_bw_fail "[$U,$(srd n1),$(srd n2),$(err_use w1 Bash "$BW_IN" 'Exit code 2')]"
 run "reset: Bash write whose command then failed (exit != 0)" 0 "$(readbig rs_bw_fail)"
-mk_fx rs_bw_dg "[$U,$(srd n1),$(srd n2),$(err_use w1 Bash "$BW_IN" 'BLOCKED by delegation-gate: no routing')]"
+PURE_W=$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "sed -i 's/a/b/' /repo/src/a.py")
+mk_fx rs_bw_dg "[$U,$(srd n1),$(srd n2),$(err_use w1 Bash "$PURE_W" "$DG_ENV")]"
 run "no reset: Bash write denied by delegation-gate" 2 "$(readbig rs_bw_dg)"
 mk_fx rs_tmp "[$U,$(srd n1),$(srd n2),$(sbash w1 'echo x > /tmp/scratch.txt')]"
 run "no reset: Bash write to /tmp (cannot launder a run)" 2 "$(readbig rs_tmp)"
 mk_fx rs_after "[$U,$(ok_use w1 Edit "$EDIT_IN"),$(srd n1),$(srd n2)]"
 run "reset: reads AFTER an edit still count"     2 "$(readbig rs_after)"
-run "current Bash read that writes a project file is an edit, not in the run" 0 "$(bashp rn2 "grep foo $BIG > /repo/out.txt")"
+run "current Bash read that also writes a project file still counts (A2)" 2 "$(bashp rn2 "grep foo $BIG > /repo/out.txt")"
 run "current Bash read redirected to /tmp stays in the run" 2 "$(bashp rn2 "grep foo $BIG > /tmp/out.txt")"
 
 echo "== read run: exempt calls neither count nor reset =="
@@ -634,7 +638,7 @@ mk_fx nt_other "[$U,$(srd n1),$(ok_use x1 AskUserQuestion '{"questions":[]}'),$(
 run "neutral: AskUserQuestion/ToolSearch/MCP read/TodoWrite do not reset" 2 "$(readbig nt_other)"
 mk_fx nt_deny "[$U,$(srd n1),$(err_use n2 Read "$BIG_IN" "$RB_DENY")]"
 run "neutral: a gate-denied read does not count" 0 "$(readbig nt_deny)"
-CG_DENY='coordinator-gate: this session is a coordinator (coordinate-threads is loaded). Reading a repo file'
+CG_DENY='PreToolUse:Read hook error: coordinator-gate: this session is a coordinator (coordinate-threads is loaded). Reading a repo file'
 mk_fx nt_cg "[$U,$(srd n1),$(err_use n2 Read "$BIG_IN" "$CG_DENY")]"
 run "neutral: a coordinator-gate-denied read does not count" 0 "$(readbig nt_cg)"
 
@@ -680,6 +684,93 @@ mk_fx inc2 "[$U,$(ok_use a1 Agent "$AGENT_IN"),$(sbash c1 "$GC"),$(sbash c2 "$GC
 run "incident: 3rd small grep -c after a dispatch denied" 2 "$(bashp inc2 "$GC")"
 mk_fx inc1 "[$U,$(ok_use a1 Agent "$AGENT_IN"),$(sbash c1 "$GC")]"
 run "incident: 2nd small grep -c allowed"        0 "$(bashp inc1 "$GC")"
+
+echo "== read run: denial is the hook envelope on an error, not a substring (A1) =="
+mk_fx a1_ok "[$U,$(ok_use n1 Read "$BIG_IN" "$RB_ENV"),$(ok_use n2 Grep '{"pattern":"BLOCKED"}' 'BLOCKED by delegation-gate: x')]"
+run "A1: successful reads whose OUTPUT holds the marker still count" 2 "$(readbig a1_ok)"
+mk_fx a1_cg "[$U,$(ok_use n1 Read "$BIG_IN" "$CG_DENY"),$(srd n2)]"
+run "A1: successful read holding the coordinator text still counts" 2 "$(readbig a1_cg)"
+mk_fx a1_err "[$U,$(err_use n1 Bash '{"command":"grep -r BLOCKED /repo"}' 'BLOCKED by read-budget-gate: quoted'),$(srd n2)]"
+run "A1: errored read without the hook envelope still counts" 2 "$(readbig a1_err)"
+mk_fx a1_env "[$U,$(srd n1),$(err_use n2 Read "$BIG_IN" "$RB_ENV")]"
+run "A1: errored read WITH the hook envelope is neutral" 0 "$(readbig a1_env)"
+mk_fx a1_dgenv "[$U,$(srd n1),$(err_use n2 Bash '{"command":"cat /repo/a"}' "$DG_ENV")]"
+run "A1: delegation-gate envelope is neutral" 0 "$(readbig a1_dgenv)"
+
+echo "== read run: a mixed read/write Bash call counts and never resets (A2) =="
+MIX1="cat /repo/input.txt; true || touch /repo/output.txt"
+MIX2="grep -n foo /repo/a.py && sed -i 's/a/b/' /repo/a.py"
+MIX3="sed -i 's/a/b/' /repo/a.py; cat /repo/a.py"
+mk_fx a2_or "[$U,$(srd n1),$(sbash m1 "$MIX1")]"
+run "A2: 'cat f; true || touch g' counts as a read"          2 "$(readbig a2_or)"
+mk_fx a2_or2 "[$U,$(srd n1),$(srd n2),$(sbash m1 "$MIX1")]"
+run "A2: 'cat f; true || touch g' does not reset"            2 "$(readbig a2_or2)"
+run "A2: current 'cat f; true || touch g' at run 2 denied"   2 "$(bashp rn2 "$MIX1")"
+run "A2: current 'grep && sed -i' at run 2 denied"           2 "$(bashp rn2 "$MIX2")"
+run "A2: current 'sed -i; cat' at run 2 denied"              2 "$(bashp rn2 "$MIX3")"
+mk_fx a2_and "[$U,$(srd n1),$(srd n2),$(sbash m1 "$MIX2")]"
+run "A2: prior '&&' read+write chain does not reset"         2 "$(readbig a2_and)"
+mk_fx a2_semi "[$U,$(sbash m1 "$MIX3"),$(sbash m2 "$MIX2")]"
+run "A2: two prior ';'/'&&' read+write chains count as 2 reads" 2 "$(readbig a2_semi)"
+mk_fx a2_pure "[$U,$(sbash m1 "$MIX1"),$(sbash m2 "$MIX2"),$(sbash w1 "sed -i 's/a/b/' /repo/a.py && make test")]"
+run "A2: a PURE write chain after them resets"               0 "$(readbig a2_pure)"
+run "A2: current pure write is never gated (run at 2)"       0 "$(bashp rn2 "sed -i 's/a/b/' /repo/a.py")"
+
+echo "== read run: siblings persisted with the current call (V1) =="
+P3="[$U,$(rd r1),$(rd r2),$(rd r3)]"
+mk_fx par3 "$P3"
+LP="$TD/ledger-par3"; got=""
+for k in 1 2 3; do got="$got$(pr par3 r$k "$LP") "; done
+if [ "$got" = "0 0 2 " ]; then echo "  PASS  V1: 3 persisted parallel reads: r1, r2 allowed, r3 denied ($got)"; pass=$((pass+1));
+else echo "  FAIL  V1: 3 persisted parallel reads: got $got"; fail=$((fail+1)); fi
+mk_fx launder "[$U,$(rd r1),$(rd r2),$(rd r3),$(use a1 Agent "$AGENT_IN")]"
+LL="$TD/ledger-launder"; got=""
+for k in 1 2 3; do got="$got$(pr launder r$k "$LL") "; done
+if [ "$got" = "0 0 2 " ]; then echo "  PASS  V1: a later sibling Agent does not launder r3 ($got)"; pass=$((pass+1));
+else echo "  FAIL  V1: launder: got $got"; fail=$((fail+1)); fi
+
+echo "== read run: a pure Bash write noted in the ledger before it lands (A3) =="
+pb(){ # fixture id state-dir command -> exit code (a Bash call through the shared ledger)
+  local inp; inp=$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "$4")
+  printf '{"session_id":"s1","tool_use_id":"%s","tool_name":"Bash","transcript_path":"%s/%s.jsonl","tool_input":%s}' "$2" "$TD" "$1" "$inp" \
+    | CLAUDE_READ_BUDGET_STATE_DIR="$3" python3 "$GATE" >/dev/null 2>&1; echo $?; }
+SED_W="sed -i 's/a/b/' /repo/src/a.py"
+LA="$TD/ledger-reset"
+a=$(pr rn2 x0 "$LA"); w=$(pb rn2 w9 "$LA" "$SED_W")
+b=$(pr rn2 x1 "$LA"); c=$(pr rn2 x2 "$LA"); d=$(pr rn2 x3 "$LA")
+if [ "$a$w$b$c$d" = "20002" ]; then echo "  PASS  A3: write in flight resets: before 2, write 0, after 0 0 2"; pass=$((pass+1));
+else echo "  FAIL  A3: lagging write (before $a, write $w, after $b $c $d)"; fail=$((fail+1)); fi
+LB="$TD/ledger-reset-par"
+a=$(pr rn0 y1 "$LB"); b=$(pr rn0 y2 "$LB"); w=$(pb rn0 w8 "$LB" "$SED_W"); c=$(pr rn0 y3 "$LB")
+if [ "$a$b$w$c" = "0000" ]; then echo "  PASS  A3: reads reserved BEFORE the note do not count after it"; pass=$((pass+1));
+else echo "  FAIL  A3: reservations before the note ($a $b $w $c)"; fail=$((fail+1)); fi
+# Once the write lands, the transcript decides: a write denied by delegation-gate reset nothing.
+WDENY="[$U,$(srd x1),$(srd x2),$(err_use w9 Bash "$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "$SED_W")" "$DG_ENV")]"
+mk_fx rs_landed_deny "$WDENY"
+e=$(pr rs_landed_deny x4 "$LA")
+if [ "$e" = 2 ]; then echo "  PASS  A3: the note is released when the write lands (denied: no reset)"; pass=$((pass+1));
+else echo "  FAIL  A3: released note (exit $e)"; fail=$((fail+1)); fi
+LC2="$TD/ledger-reset-mixed"
+w=$(pb rn2 m9 "$LC2" "$MIX1"); f=$(pr rn2 x5 "$LC2")
+if [ "$w$f" = "22" ]; then echo "  PASS  A3: a mixed read/write call leaves no reset note"; pass=$((pass+1));
+else echo "  FAIL  A3: mixed call note (call $w, next read $f)"; fail=$((fail+1)); fi
+run "A3: pure write with a missing transcript stays silent" 0 "{\"tool_name\":\"Bash\",\"transcript_path\":\"/nope.jsonl\",\"tool_input\":{\"command\":\"touch /repo/a\"}}"
+run "A3: pure write with a ledger I/O failure stays silent" 0 "$(bashp rn2 'touch /repo/a')" CLAUDE_READ_BUDGET_STATE_DIR="$TD/notadir/sub"
+
+echo "== read run: edits between reads let the window caps bind (V4) =="
+EDIT_OTHER=$(use wo Edit "{\"file_path\":\"$TD/other.txt\",\"old_string\":\"a\",\"new_string\":\"b\"}")
+cyc(){ # n -> n cycles of (large read, large read, successful edit of another file)
+  local s="" k; for k in $(seq 1 "$1"); do s="$s,$(rd c${k}a),$(res c${k}a false),$(rd c${k}b),$(res c${k}b false),$EDIT_OTHER,$(res_txt wo ok)"; done; printf '%s' "${s#,}"; }
+mk_fx v4_calls "[$U,$(cyc 5)]"
+vmsg=$(printf '%s' "$(readbig v4_calls)" | CLAUDE_READ_BUDGET_STATE_DIR="$(mktemp -d -p "$TD")" python3 "$GATE" 2>&1 >/dev/null); vrc=$?
+if [ "$vrc" = 2 ] && printf '%s' "$vmsg" | grep -qF 'read call 11 of 8' && ! printf '%s' "$vmsg" | grep -qF 'in a row'; then
+  echo "  PASS  V4: run never binds, window call cap does (read call 11 of 8)"; pass=$((pass+1));
+else echo "  FAIL  V4 call cap (exit $vrc): $vmsg"; fail=$((fail+1)); fi
+mk_fx v4_bytes "[$U,$(rd b1),$(res b1 false 20000),$EDIT_OTHER,$(res_txt wo ok),$(rd b2),$(res b2 false 20000)]"
+vmsg=$(printf '%s' "$(readbig v4_bytes)" | CLAUDE_READ_BUDGET_STATE_DIR="$(mktemp -d -p "$TD")" python3 "$GATE" 2>&1 >/dev/null); vrc=$?
+if [ "$vrc" = 2 ] && printf '%s' "$vmsg" | grep -qF '40000 of 35000 characters of read output already used'; then
+  echo "  PASS  V4: window byte cap binds with an edit between reads"; pass=$((pass+1));
+else echo "  FAIL  V4 byte cap (exit $vrc): $vmsg"; fail=$((fail+1)); fi
 
 msg=$(printf '%s' "$(readbig rn2)" | CLAUDE_READ_BUDGET_STATE_DIR="$(mktemp -d -p "$TD")" python3 "$GATE" 2>&1 >/dev/null)
 if printf '%s' "$msg" | grep -qF 'BLOCKED by read-budget-gate: 3rd read-only call in a row' \
