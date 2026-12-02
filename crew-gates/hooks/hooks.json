@@ -20,6 +20,15 @@
         ]
       },
       {
+        "matcher": "Edit|MultiEdit|Write|NotebookEdit|Read|Grep|Glob|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/coordinator-gate.py\""
+          }
+        ]
+      },
+      {
         "matcher": "Agent|Task",
         "hooks": [
           {

@@ -13,6 +13,20 @@ for t in test-delegation-gate.sh test-read-budget-gate.sh test-config-lanes.sh; 
   echo
 done
 
+echo "== test_coordinator_gate.py =="
+# unittest prints "OK (skipped=N)" when the fixture could not leave /tmp; a skipped
+# suite proves nothing, so treat it as a failure.
+cg_out="$(python3 -m unittest discover -s "$HERE" -p 'test_coordinator_gate.py' 2>&1)"
+rc=$?
+printf '%s\n' "$cg_out" | tail -3
+if [ "$rc" != 0 ] || printf '%s' "$cg_out" | grep -q 'skipped='; then
+  echo "  FAIL  coordinator-gate unittest suite"
+  fail=1
+else
+  echo "  PASS  coordinator-gate unittest suite"
+fi
+echo
+
 echo "== hooks.json =="
 if python3 - "$HERE/../hooks/hooks.json" "$HERE/.." <<'PY'
 import json, sys
@@ -24,7 +38,7 @@ for event in data.get("hooks", {}).values():
     for entry in event:
         for h in entry.get("hooks", []):
             cmds.append(h.get("command", ""))
-ok = len(cmds) == 4
+ok = len(cmds) == 5
 for c in cmds:
     if "${CLAUDE_PLUGIN_ROOT}/hooks/" not in c:
         ok = False
@@ -38,7 +52,7 @@ for c in cmds:
 sys.exit(0 if ok else 1)
 PY
 then
-  echo "  PASS  hooks.json valid, all 4 commands reference existing files"
+  echo "  PASS  hooks.json valid, all 5 commands reference existing files"
 else
   echo "  FAIL  hooks.json"
   fail=1
