@@ -177,7 +177,8 @@ Pairs with the `dev-workflow:coordinate-threads` skill. A session becomes a coor
 once its main chain holds a successful `Skill` launch of `coordinate-threads` (bare or
 `<plugin>:coordinate-threads`), or a genuine user slash command for it. In any other
 session the gate allows everything, and it reads the transcript only when a call would
-be denied.
+be denied. The Bash checks are best-effort guard rails that keep a cooperative agent in
+the coordinator role, not a security sandbox against hostile input.
 
 When active it denies:
 
@@ -193,13 +194,19 @@ When active it denies:
   `fetch`, `pull --ff-only`, `worktree remove` (not forced), `branch -d`, and remote
   branch deletion.
 - **`gh pr create -R`** unless it names the same host/owner/repo as the coordinator
-  home's `origin` (any URL form, or `owner/repo` for github.com); when that origin cannot
-  be read, it is denied (the gate's only fail-closed rule).
+  home's `origin` (any URL form, or `owner/repo` for `$GH_HOST`, else github.com); when
+  that origin cannot be read, it is denied (the gate's only fail-closed rule).
 - **Checkout changes in the primary home clone**: there git may only read, `fetch`,
-  `ls-remote`, `pull --ff-only`, `worktree add/remove/list/prune` (no `--force`),
-  `branch -d/-D` and listing, and delete remote branches; `checkout`, `reset`, `commit`,
-  `stash`, `update-ref`, any merge, git aliases and the rest are denied. Home worktrees are
-  not limited this way.
+  `ls-remote`, `pull --ff-only`, `merge --ff-only`, `worktree add/remove/list/prune` (no
+  `--force`), `branch -d/-D` and listing, and delete remote branches; `checkout`, `reset`,
+  `commit`, `stash`, `update-ref`, any other merge, git aliases and the rest are denied, as
+  are options that write a file or run a program (`-c`, `--config-env`, `--exec-path=`,
+  `--upload-pack`, `--receive-pack`, `--exec`, `--output`, `-o`, `--ext-diff`,
+  `--textconv`, and `-u` on fetch, pull and ls-remote). The primary home counts as the
+  target when the `-C` dir, `--git-dir` or `--work-tree` resolves there; relative ones
+  resolve against the `-C` dir, as git does. Home worktrees are not limited this way.
+- **`GIT_*` environment on git calls**: `GIT_DIR=x git ...`, `env GIT_...=x git ...`, and
+  `export`/`declare` of a `GIT_*` variable, wherever they point.
 - **Diagnostics**: `kubectl`, `az`, `terraform`, `tofu`, `helm`, `kubelogin`,
   `gh run view --log`, `gh run download`, `gh pr diff`, and `gh api` for logs or
   archives.
@@ -221,8 +228,10 @@ Layout keys, read from the crew config each run (`$CREW_CONFIG_FILE`, else
 | `handoffs_dir` | `~/repos/work/handoffs` |
 | `t3_worktrees_dir` | `~/.t3/worktrees` |
 
-A missing or malformed file, or a value that is not an absolute path after `~`
-expansion, uses that key's default.
+A missing or malformed file, or an invalid value, uses that key's default. A value is
+checked raw, before any trimming: it is invalid when it is empty, has leading or trailing
+whitespace, does not start with `/` or `~/`, ends in `/`, `/.` or `/..` (so `/tmp/..`,
+`/.`, `~/` and `~/.` are invalid), or resolves to `/`.
 Invalid values fall back to defaults here, while `pstack-intake`, `coordinate-threads` and
 `crew-configure set` refuse them.
 

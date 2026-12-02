@@ -38,21 +38,31 @@ Rules when active (paths: `~` expanded, relative against payload cwd, realpath'd
   PRIMARY HOME   the primary HOME clone is readable, and not writable by file tools or
                  shell writes. Its git commands are limited to PRIMARY_HOME_GIT: reads,
                  fetch, ls-remote, pull --ff-only, worktree add/remove (no --force)/list/
-                 prune, branch -d/-D and listing, and branch deletes by push. Anything else
-                 (checkout, switch, reset, commit, stash, update-ref, a merge, a pull without
-                 --ff-only, a git alias ...) is denied there; home worktrees keep the
-                 worktree rules.
+                 prune, branch -d/-D and listing, branch deletes by push, and merge
+                 --ff-only. Anything else (checkout, switch, reset, commit, stash,
+                 update-ref, a merge or pull without --ff-only, a git alias ...) is denied
+                 there, and so is any option that makes an allowed command write a file or
+                 run a program: -c, --config-env, --exec-path=, --upload-pack, --receive-pack,
+                 --exec, -u (fetch/pull/ls-remote), --output, -o, --ext-diff, --textconv.
+                 The primary home counts as targeted when the -C dir, the --git-dir or the
+                 --work-tree resolves there (relative ones against the -C dir, as git
+                 does). Home worktrees keep the worktree rules.
+  GIT_* ENV      a git call carrying a GIT_*= assignment (`GIT_DIR=x git ...`,
+                 `env GIT_DIR=x git ...`), or `export`/`declare`/`typeset` of a GIT_*
+                 variable, is denied wherever it points: a coordinator never needs one.
   gh pr create -R  allowed only when the value names the same host/owner/repo as the
-                 HOME clone's `origin`. That origin is read with `git remote get-url`
-                 (local, 2 s timeout); when it cannot be read or parsed, the call is DENIED
-                 -- the one fail-closed rule, since a coordinator never opens a PR elsewhere.
+                 HOME clone's `origin` (a hostless owner/repo means $GH_HOST, else
+                 github.com). That origin is read with `git remote get-url` (local, 2 s
+                 timeout, inherited GIT_DIR-style variables removed); when it cannot be read
+                 or parsed, the call is DENIED -- the one fail-closed rule, since a
+                 coordinator never opens a PR elsewhere.
 
 Layout: keys workspace_root, coordinator_home, handoffs_dir and t3_worktrees_dir of the
 crew config file, resolved like lib/crew-config.sh: $CREW_CONFIG_FILE, else
 ${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/data/crew/config.json. A leading `~` expands to
-$HOME. A missing file, malformed JSON, or a key that is absent, not a non-empty string,
-or not absolute after expansion uses that key's default (crew-gates convention: the
-gates never crash on config).
+$HOME. A missing file, malformed JSON, or an invalid value uses that key's default
+(crew-gates convention: the gates never crash on config). See _valid_layout_value; the
+same rule is in crew-configure `set` and the skills' step 0.
 
 Override: a line of its own reading `coordinator: solo` in the LATEST genuine user
 message allows everything until the next genuine user message. Quoting it mid-sentence
@@ -156,8 +166,16 @@ ALIASES = {"gsed": "sed", "gawk": "awk"}
 CLOUD_CLIS = frozenset(("kubectl", "az", "terraform", "tofu", "helm", "kubelogin"))
 GIT_CONTENT = frozenset(("show", "diff", "blame", "grep", "cat-file", "ls-files",
                          "ls-tree"))
+# `--exec-path` takes a value only as `--exec-path=<dir>`; bare, it prints the path.
 GIT_OPTS_WITH_VALUE = frozenset(("-C", "-c", "--git-dir", "--work-tree", "--namespace",
-                                 "--super-prefix", "--config-env", "--exec-path"))
+                                 "--super-prefix", "--config-env"))
+# Options that make an allowed command write a file or run a program: denied in the
+# primary home on any subcommand (name before any `=`). -u is checked per subcommand.
+PRIMARY_HOME_BAD_OPTS = frozenset(("--upload-pack", "--receive-pack", "--exec", "--output",
+                                   "--output-directory", "-o", "--ext-diff", "--textconv"))
+UPLOAD_PACK_U = frozenset(("fetch", "pull", "ls-remote"))
+RE_GIT_ENV = re.compile(r"^GIT_\w*=")
+EXPORTERS = frozenset(("export", "declare", "typeset", "local", "readonly"))
 # Commands that change files: denied when a TARGET is REPO. For cp and ln only the
 # destination is a target (the source is left untouched).
 FILE_MUTATORS = frozenset(("rm", "mv", "cp", "mkdir", "rmdir", "touch", "chmod", "chown",
@@ -171,8 +189,8 @@ GIT_MUTATORS = frozenset(("checkout", "switch", "restore", "reset", "pull", "mer
                           "clean", "rm", "mv", "add", "tag"))
 # Git subcommands allowed in the PRIMARY home clone, which a coordinator reads, prepares
 # worktrees from and cleans up, but never changes the checkout of. An allow list, so an
-# unknown subcommand or a git alias is denied there. pull, worktree, branch, push and
-# config pass this list and are then narrowed by _git_reason (pull --ff-only only; no
+# unknown subcommand or a git alias is denied there. pull, merge, worktree, branch, push
+# and config pass this list and are then narrowed by _git_reason (--ff-only only; no
 # forced or admin worktree actions; branch deletes and listing; push deletes; config
 # reads). remote and reflog are limited to PRIMARY_HOME_ACTIONS.
 PRIMARY_HOME_GIT = frozenset((
@@ -181,7 +199,7 @@ PRIMARY_HOME_GIT = frozenset((
     "name-rev", "shortlog", "whatchanged", "show-branch", "cherry", "range-diff",
     "count-objects", "check-ignore", "check-attr", "check-ref-format", "verify-commit",
     "verify-tag", "var", "version", "help", "config", "remote", "reflog", "ls-remote",
-    "fetch", "pull", "worktree", "branch", "push"))
+    "fetch", "pull", "merge", "worktree", "branch", "push"))
 # First positional allowed for these in the primary home (None: no positional).
 PRIMARY_HOME_ACTIONS = {"remote": (None, "get-url", "show"),
                         "reflog": (None, "show", "exists")}
@@ -264,6 +282,30 @@ def _expand_tilde(v):
     return v
 
 
+def _valid_layout_value(v):
+    """The expanded path for a raw config value, or None when it is invalid. Checked on the
+    RAW value, before any trimming: a string; no leading or trailing whitespace; starts
+    with `/` or `~/`; its last component (text after the final `/`) is a name, not empty,
+    `.` or `..` (so `/`, `/tmp/`, `/.`, `/tmp/..`, `~/` and `~/.` are invalid); and its
+    normpath, then realpath, is not `/`. crew-configure `set` applies the same rule."""
+    if not isinstance(v, str) or not v or v != v.strip():
+        return None
+    if not (v.startswith("/") or v.startswith("~/")):
+        return None
+    if v.rsplit("/", 1)[-1] in ("", ".", ".."):
+        return None
+    e = _expand_tilde(v)
+    n = os.path.normpath(e)
+    if not os.path.isabs(e) or n == "/" or not os.path.basename(n):
+        return None
+    try:
+        if os.path.realpath(n) == "/":
+            return None
+    except Exception:
+        return None
+    return e
+
+
 def load_layout():
     """{key: absolute path} for LAYOUT_DEFAULTS' keys. Never raises: any problem with the
     file or a value falls back to that key's default."""
@@ -277,11 +319,7 @@ def load_layout():
         pass
     out = {}
     for key, default in LAYOUT_DEFAULTS.items():
-        v = data.get(key)
-        v = _expand_tilde(v.strip()) if isinstance(v, str) else ""
-        if not os.path.isabs(v) or not os.path.basename(v.rstrip(os.sep)):
-            v = _expand_tilde(default)
-        out[key] = v
+        out[key] = _valid_layout_value(data.get(key)) or _expand_tilde(default)
     return out
 
 
@@ -440,11 +478,19 @@ def _is_opt(a):
 
 
 def _git_parse(args, cur, paths):
-    """(effective dir, subcommand, rest, split dirs) for `git <args>`. -C (separate,
-    `-C=x`, or attached `-Cx`), --work-tree and --git-dir all move the effective dir.
-    split dirs: every --work-tree and --git-dir value, since git uses both however the
-    effective dir ends up."""
-    eff, k, split = cur, 0, []
+    """(effective dir, subcommand, rest, dirs, global options) for `git <args>`.
+
+    The -C dir (separate, `-C=x` or attached `-Cx`; each relative one against the one
+    before), the git dir and the work tree are tracked separately, never one over
+    another. git chdirs on each -C as it parses and resolves a relative --git-dir or
+    --work-tree later, against the final -C dir; each is resolved there AND against the
+    -C dir in force where it appears, and both land in dirs.
+    effective dir: the work tree when given, else the git dir, else the -C dir; None when
+    a given --git-dir/--work-tree cannot be resolved.
+    dirs: the -C dir and every --git-dir/--work-tree resolution, for "does any of them
+    name the primary home (or a repo)".
+    global options: (name, has `=value`) of each option before the subcommand."""
+    cdir, k, raw, globs = cur, 0, [], []
     while k < len(args) and _is_opt(args[k]):
         a = args[k]
         k += 1
@@ -454,14 +500,22 @@ def _git_parse(args, cur, paths):
         elif not eq and name in GIT_OPTS_WITH_VALUE:
             val = args[k] if k < len(args) else ""
             k += 1
+        globs.append((name, bool(eq)))
         if name == "-C":
-            eff = paths.resolve(val, eff)
+            cdir = paths.resolve(val, cdir)
         elif name in ("--work-tree", "--git-dir"):
-            eff = paths.resolve(val, cur)
-            split.append(eff)
-    if k >= len(args):
-        return eff, None, [], split
-    return eff, args[k], args[k + 1:], split
+            raw.append((name, val, cdir))
+    given, dirs = {}, [cdir]
+    for name, val, at in raw:
+        given[name] = paths.resolve(val, cdir)  # the last one wins, as in git
+        dirs += [given[name], paths.resolve(val, at)]
+    eff = cdir
+    if given:
+        eff = given.get("--work-tree", given.get("--git-dir"))
+        if None in given.values():
+            eff = None
+    sub = args[k] if k < len(args) else None
+    return eff, sub, args[k + 1:], dirs, globs
 
 
 def _mutation_targets(cmd, args):
@@ -490,13 +544,13 @@ def _mutation_targets(cmd, args):
 
 def _git_reason(args, cur, paths):
     """Deny reason for `git <args>` in effective dir cur, or None."""
-    eff, sub, rest, split = _git_parse(args, cur, paths)
+    eff, sub, rest, dirs, globs = _git_parse(args, cur, paths)
     where = eff or "unknown dir"
     opts = [a for a in rest if _is_opt(a)]
     pos = [a for a in rest if not _is_opt(a)]
     # Reads are judged by the effective dir alone, but a change to the primary home's
     # checkout is denied whichever of the dirs git is pointed at names it.
-    primary = any(paths.primary_home(d) for d in [eff] + split)
+    primary = any(paths.primary_home(d) for d in dirs)
 
     def repo_operand(ops):
         return next((o for o in ops if paths.repo(paths.resolve(o, eff))), None)
@@ -506,10 +560,22 @@ def _git_reason(args, cur, paths):
         if primary:
             return (f"`{label}` is not allowed in the primary home clone ({paths.home}): "
                     "it may change its checkout. Change the home in a home worktree")
-        if eff is None or paths.repo(eff):
+        if eff is None or any(paths.repo(d) for d in [eff] + dirs):
             return f"`{label}` in {where} would change a repo"
         hit = repo_operand(pos)
         return f"`{label} {hit}` would change a repo" if hit else None
+
+    if primary:
+        bad = next((n + ("=" if eq else "") for n, eq in globs
+                    if n == "-c" or n == "--config-env" or (n == "--exec-path" and eq)),
+                   None)
+        if bad is None:
+            bad = next((o for o in opts if o.partition("=")[0] in PRIMARY_HOME_BAD_OPTS
+                        or (o in ("-u", "--update-head-ok") and sub in UPLOAD_PACK_U)),
+                       None)
+        if bad is not None:
+            return (f"`git ... {bad}` is not allowed in the primary home clone "
+                    f"({paths.home}): it can write files or run a program there")
 
     if primary and sub is not None:
         action = pos[0] if pos else None
@@ -601,11 +667,11 @@ _REPO_URL = re.compile(r"(?:https?|ssh)://(?:[^@/\s]*@)?([A-Za-z0-9.-]+)(?::\d*)
 _REPO_SCP = re.compile(r"(?:[^@/:\s]+@)?([A-Za-z0-9.-]+):(?!/)(.*)")
 
 
-def _repo_id(value):
+def _repo_id(value, default_host="github.com"):
     """(host, owner, repo) named by a git remote URL or a gh -R value, or None.
     Forms: https:// and ssh:// URLs, scp-style `git@host:owner/repo`, `host/owner/repo`
-    and `owner/repo` (host github.com). Host and owner are lowercased; a trailing `/` and
-    `.git` are dropped. Anything else, nested groups included, is None."""
+    and `owner/repo` (host default_host). Host and owner are lowercased; a trailing `/`
+    and `.git` are dropped. Anything else, nested groups included, is None."""
     if not isinstance(value, str):
         return None
     s = value.strip().strip("'\"")
@@ -615,7 +681,7 @@ def _repo_id(value):
         parts = path.rstrip("/").split("/")
     else:
         parts = s.rstrip("/").split("/")
-        host = "github.com" if len(parts) == 2 else parts.pop(0) if len(parts) == 3 else ""
+        host = default_host if len(parts) == 2 else parts.pop(0) if len(parts) == 3 else ""
     if len(parts) != 2 or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
         return None
     owner, repo = parts[0], parts[1].removesuffix(".git")
@@ -627,8 +693,12 @@ def _repo_id(value):
 def _home_origin(paths):
     """_repo_id of the coordinator home's `origin`, or None when it cannot be read or
     parsed. Local only: `git remote get-url` makes no network call. The ceiling stops git
-    from using a parent repo's origin when the home is not a repo itself."""
-    env = dict(os.environ, GIT_CEILING_DIRECTORIES=os.path.dirname(paths.home),
+    from using a parent repo's origin when the home is not a repo itself; inherited
+    variables that point git at another repo or config are removed."""
+    env = {k: v for k, v in os.environ.items()
+           if not (k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                         "GIT_NAMESPACE") or k.startswith("GIT_CONFIG"))}
+    env.update(GIT_CEILING_DIRECTORIES=os.path.dirname(paths.home),
                GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
     try:
         out = subprocess.run(["git", "-C", paths.home, "remote", "get-url", "origin"],
@@ -642,8 +712,9 @@ def _home_origin(paths):
 def _gh_reason(args, cur, paths):
     """Deny reason for `gh <args>`, or None. -R/--repo is lifted out first, wherever it
     sits, so its value is never mistaken for the subcommand. `gh pr create -R` must name
-    the home's origin (host/owner/repo); an unreadable origin denies it (fail closed, see
-    the module docstring)."""
+    the home's origin (host/owner/repo; a hostless value means $GH_HOST, else
+    github.com, as gh does); an unreadable origin denies it (fail closed, see the module
+    docstring)."""
     repo_flag, rest, k = None, [], 0
     while k < len(args):
         a = args[k]
@@ -654,7 +725,7 @@ def _gh_reason(args, cur, paths):
         elif a.startswith("--repo="):
             repo_flag = a.partition("=")[2]
         elif a.startswith("-R") and len(a) > 2:
-            repo_flag = a[2:]
+            repo_flag = a[2:].removeprefix("=")
         else:
             rest.append(a)
     pos = [a for a in rest if not _is_opt(a)]
@@ -666,7 +737,8 @@ def _gh_reason(args, cur, paths):
             if origin is None:
                 return (f"`gh pr create -R {repo_flag}` cannot be checked: the coordinator "
                         f"home's origin ({paths.home}) could not be read")
-            if _repo_id(repo_flag) != origin:
+            host = (os.environ.get("GH_HOST") or "").strip() or "github.com"
+            if _repo_id(repo_flag, host) != origin:
                 return (f"`gh pr create -R {repo_flag}` opens a PR outside the home repo "
                         f"({'/'.join(origin)})")
             return None
@@ -808,10 +880,16 @@ def _bash_reason(command, cwd, paths, dg, rb):
     shell = dg._REDIR.sub(strip_redirect, shell)
     for seg, piped in _segments(shell, dg):
         tokens = seg.split()
-        dg._strip_wrappers(tokens)
+        before = list(tokens)
+        dg._strip_wrappers(tokens)  # drops `VAR=x` prefixes and `env VAR=x` silently
         if not tokens:
             continue
         cmd, args = tokens[0].rsplit("/", 1)[-1], tokens[1:]
+        prefix = before[:len(before) - len(tokens)]
+        if ((cmd == "git" and any(RE_GIT_ENV.match(t) for t in prefix))
+                or (cmd in EXPORTERS and any(RE_GIT_ENV.match(a) for a in args))):
+            return (f"a GIT_* environment variable on a git call (`{seg.strip()}`) can "
+                    "point git at another repo, index or config")
         if cmd in ("cd", "pushd"):
             target = next((a for a in args if not _is_opt(a)), "~")
             cur = None if target == "-" else paths.resolve(target, cur)

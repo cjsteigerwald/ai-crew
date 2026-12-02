@@ -986,6 +986,43 @@ class HomeOriginPrCreate(Base):
                 subprocess.run(["git", "-C", self.primary, "remote", "remove", "origin"],
                                check=True)
 
+    def test_hostless_value_uses_gh_host(self):
+        self.set_origin(self.primary, "https://github.com/alice/home.git")
+        self.assertDenied(self.pr("alice/home", env={"GH_HOST": "ghe.example.com"}),
+                          "outside the home repo")
+        self.assertAllowed(self.pr("github.com/alice/home",
+                                   env={"GH_HOST": "ghe.example.com"}))
+        self.assertAllowed(self.pr("alice/home", env={"GH_HOST": ""}))
+        shutil.rmtree(os.path.join(self.primary, ".git"))
+        self.set_origin(self.primary, "git@ghe.example.com:alice/home.git")
+        self.assertAllowed(self.pr("alice/home", env={"GH_HOST": "ghe.example.com"}))
+
+    def test_dash_r_equals_normalized(self):
+        self.set_origin(self.primary, "https://github.com/o/home.git")
+        self.assertAllowed(self.bash("gh pr create -R=o/home --title t", cwd=self.repo))
+        self.assertAllowed(self.bash("gh pr create -Ro/home --title t", cwd=self.repo))
+        self.assertDenied(self.bash("gh pr create -R=o/other --title t", cwd=self.repo),
+                          "outside the home repo")
+
+    def test_inherited_git_env_does_not_change_origin_read(self):
+        self.set_origin(self.primary, "https://github.com/alice/home.git")
+        other = os.path.join(self.tmp, "other")
+        self.set_origin(other, "https://github.com/bob/home.git")
+        cfg = os.path.join(self.tmp, "gitcfg")
+        with open(cfg, "w") as fh:
+            fh.write('[remote "origin"]\n\turl = https://github.com/bob/home.git\n')
+        for env in ({"GIT_DIR": os.path.join(other, ".git")},
+                    {"GIT_DIR": os.path.join(other, ".git"), "GIT_WORK_TREE": other},
+                    {"GIT_COMMON_DIR": os.path.join(other, ".git")},
+                    {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "remote.origin.url",
+                     "GIT_CONFIG_VALUE_0": "https://github.com/bob/home.git"},
+                    {"GIT_CONFIG_PARAMETERS":
+                     "'remote.origin.url'='https://github.com/bob/home.git'"},
+                    {"GIT_CONFIG_GLOBAL": cfg}):
+            with self.subTest(env=env):
+                self.assertAllowed(self.pr("alice/home", env=env))
+                self.assertDenied(self.pr("bob/home", env=env), "outside the home repo")
+
     def test_unreadable_origin_does_not_affect_other_calls(self):
         # Only `gh pr create -R` fails closed; inactive sessions and other gh calls pass.
         self.assertAllowed(self.bash("gh pr create --title t", cwd=self.homewt))
@@ -999,6 +1036,7 @@ class PrimaryHomeGit(Base):
     delete branches, and nothing else; home worktrees keep their wider rules."""
 
     ALLOWED = ("fetch", "fetch origin", "pull --ff-only", "pull --ff-only origin main",
+               "merge --ff-only origin/main", "merge --ff-only",
                "worktree add ../home-x -b b origin/main", "worktree remove ../home-foo",
                "worktree list --porcelain", "worktree prune", "branch -d feat/a",
                "branch -D feat/a", "branch --delete feat/a", "branch --show-current",
@@ -1013,7 +1051,8 @@ class PrimaryHomeGit(Base):
     DENIED = ("reset --hard", "reset --soft HEAD~1", "checkout main", "checkout -- f",
               "switch main", "switch -c b", "commit -m x", "stash", "stash pop", "pull",
               "pull origin main", "pull --rebase", "pull --ff-only --rebase", "restore f",
-              "rebase main", "merge feat", "merge --ff-only origin/main", "cherry-pick abc",
+              "rebase main", "merge feat", "merge origin/main", "merge --no-ff x",
+              "cherry-pick abc",
               "revert abc", "add -A", "stage f", "rm f", "mv a b", "clean -fdx", "tag v1",
               "am /tmp/p.mbox", "apply /tmp/p.diff", "update-ref refs/heads/x HEAD",
               "update-ref -d refs/heads/x abc", "symbolic-ref HEAD refs/heads/x",
@@ -1220,6 +1259,35 @@ class LayoutResolution(_LayoutBase):
         self.assertDenied(self.read(os.path.join(self.home, ".t3", "worktrees", "x", "y")))
 
 
+class LayoutRawValues(_LayoutBase):
+    """A value is validated RAW, before any trimming; an invalid one uses the default."""
+
+    def test_invalid_values_fall_back(self):
+        hub = os.path.join(self.src, "hub")
+        for bad in (" " + hub + " ", hub + " ", "\t" + hub, "", "/tmp/..", "/.", "/",
+                    "//", "~/", "~/.", "~", "~/src/..", hub + "/", hub + "/.",
+                    "src/hub"):
+            with self.subTest(bad=bad):
+                self.write_config(dict(self.CONFIG, coordinator_home=bad))
+                # Default home applies: ~/repos/work/home-foo is a home worktree again,
+                # and the configured hub's worktree is not.
+                self.assertAllowed(self.write(os.path.join(self.work, "home-foo")))
+                self.assertDenied(self.write(self.hubwt))
+
+    def test_outside_hub_with_spaces_falls_back(self):
+        # The brief's case: " /outside/hub " is not trimmed into /outside/hub.
+        self.write_config(dict(self.CONFIG, coordinator_home=" /outside/hub ",
+                               workspace_root="/tmp/.."))
+        p = self.read(self.repo)  # default workspace root: ~/repos/work/org/x is a repo
+        self.assertDenied(p)
+        self.assertNotIn("internal error", p.stderr)
+        self.assertAllowed(self.write(self.homewt))
+
+    def test_valid_value_still_applies(self):
+        self.write_config(dict(self.CONFIG, coordinator_home=self.hub))
+        self.assertAllowed(self.write(self.hubwt))
+
+
 class SymlinkedHome(_LayoutBase):
     """coordinator_home is a symlink whose basename and parent differ from its target's:
     the home's name and worktree parent follow the configured path, not the target."""
@@ -1303,3 +1371,109 @@ class FailOpen(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoundThreeGit(Base):
+    """-C with relative --git-dir/--work-tree, options that write or execute in the
+    primary home, GIT_* environment on git calls, and merge --ff-only."""
+
+    def test_relative_git_dir_and_work_tree_resolve_against_dash_c(self):
+        p = self.primary
+        for c in (f"git -C {p} --git-dir=.git --work-tree=. reset --hard",
+                  f"git -C {p} --git-dir .git --work-tree . reset --hard",
+                  f"git -C {self.work} --git-dir=home/.git checkout main",
+                  f"git -C {self.work} --work-tree=home checkout .",
+                  f"git -C {self.work} -C home --git-dir=.git stash",
+                  # git resolves a relative --git-dir after every -C.
+                  f"git --git-dir=.git -C {p} reset --hard",
+                  # A later --work-tree does not hide an earlier --git-dir.
+                  f"git --git-dir={p}/.git --work-tree={self.homewt} reset --hard",
+                  f"git -C {self.homewt} --git-dir={p}/.git commit -m x"):
+            with self.subTest(c=c):
+                self.assertDenied(self.bash(c, cwd=self.homewt), "primary home clone")
+        # A relative -C still chains from the payload cwd.
+        self.assertDenied(self.bash("git -C ../home reset --hard", cwd=self.homewt),
+                          "primary home clone")
+        # Relative values inside a home worktree stay there.
+        self.assertAllowed(self.bash(
+            f"git -C {self.homewt} --git-dir=.git --work-tree=. reset --hard",
+            cwd=self.primary))
+        self.assertAllowed(self.bash(f"git -C {self.work} --git-dir=home/.git log -1",
+                                     cwd=self.homewt))
+
+    def test_relative_git_dir_into_repo_denied(self):
+        self.assertDenied(self.bash(f"git -C {self.work} --git-dir=org/x/.git reset --hard",
+                                    cwd=self.homewt), "would change a repo")
+        self.assertDenied(self.bash(f"git -C {self.work}/org --work-tree=x show HEAD",
+                                    cwd=self.homewt), "repo content")
+
+    def test_config_and_exec_options_denied_in_primary(self):
+        p = self.primary
+        for c in (f"git -c core.hooksPath=/tmp/h -C {p} pull --ff-only",
+                  f"git -C {p} -c alias.x=!sh status",
+                  f"git -C {p} --config-env=core.pager=PAGER log",
+                  f"git -C {p} --config-env core.pager=PAGER log",
+                  f"git -C {p} --exec-path=/tmp/bin fetch",
+                  f"git -C {p} fetch --upload-pack=/tmp/x origin",
+                  f"git -C {p} fetch --upload-pack /tmp/x origin",
+                  f"git -C {p} fetch -u origin main:main",
+                  f"git -C {p} pull --ff-only --upload-pack=/tmp/x",
+                  f"git -C {p} ls-remote --upload-pack=/tmp/x origin",
+                  f"git -C {p} ls-remote -u /tmp/x origin",
+                  f"git -C {p} push --receive-pack=/tmp/x origin :feat/a",
+                  f"git -C {p} push --exec=/tmp/x origin :feat/a",
+                  f"git -C {p} log --output=/tmp/o -1",
+                  f"git -C {p} log --output /tmp/o -1",
+                  f"git -C {p} diff --output=/tmp/o",
+                  f"git -C {p} push -o x origin :feat/a",
+                  f"git -C {p} diff --ext-diff",
+                  f"git -C {p} log -p --textconv -1",
+                  f"git -C {p} show --ext-diff HEAD"):
+            with self.subTest(c=c):
+                self.assertDenied(self.bash(c, cwd=self.homewt), "primary home clone")
+        # Read-only global options still pass, and so does a bare --exec-path.
+        for c in (f"git -C {p} --no-pager log -1", f"git --exec-path",
+                  f"git -C {p} --exec-path", f"git -C {p} log -u -1",
+                  f"git -C {p} diff --no-ext-diff", f"git -C {p} diff --no-textconv"):
+            with self.subTest(c=c):
+                self.assertAllowed(self.bash(c, cwd=self.homewt))
+        # The same options are fine in a home worktree.
+        for c in ("git -c user.name=x commit -m x", "git log --output=/tmp/o -1",
+                  "git diff --ext-diff"):
+            with self.subTest(c=c):
+                self.assertAllowed(self.bash(c, cwd=self.homewt))
+
+    def test_git_env_assignments_denied_everywhere(self):
+        p = self.primary
+        for c, cwd in ((f"GIT_DIR={p}/.git git reset --hard", self.homewt),
+                       (f"GIT_WORK_TREE={p} git checkout .", self.homewt),
+                       ("GIT_INDEX_FILE=/tmp/i git status", self.homewt),
+                       ("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager "
+                        "GIT_CONFIG_VALUE_0=sh git log", self.homewt),
+                       ("GIT_CONFIG_GLOBAL=/tmp/c git status", "/tmp"),
+                       (f"env GIT_DIR={p}/.git git reset --hard", self.homewt),
+                       ("env -u X GIT_DIR=/tmp/r/.git git log", "/tmp"),
+                       ("FOO=1 GIT_DIR=/tmp/r/.git git log", "/tmp"),
+                       ("cd /tmp && GIT_DIR=/tmp/r/.git git log", self.homewt),
+                       (f"sudo GIT_DIR={p}/.git git status", self.homewt),
+                       (f"export GIT_DIR={p}/.git && git reset --hard", self.homewt),
+                       ("declare -x GIT_WORK_TREE=/tmp/w", self.homewt)):
+            with self.subTest(c=c):
+                self.assertDenied(self.bash(c, cwd=cwd), "GIT_* environment")
+        # Other variables, or GIT_* on another command, are not this rule.
+        for c in ("FOO=1 git status", "LANG=C git log -1", "GIT_DIR=x make",
+                  "export FOO=1 && git status"):
+            with self.subTest(c=c):
+                self.assertAllowed(self.bash(c, cwd=self.homewt))
+        self.write_transcript([user("hello")])
+        self.assertAllowed(self.bash(f"GIT_DIR={p}/.git git reset --hard", cwd=self.homewt))
+
+    def test_merge_ff_only_in_primary(self):
+        p = self.primary
+        self.assertAllowed(self.bash(f"git -C {p} merge --ff-only origin/main",
+                                     cwd=self.homewt))
+        self.assertAllowed(self.bash("git merge --ff-only origin/main", cwd=p))
+        for c in (f"git -C {p} merge origin/main", f"git -C {p} merge --no-ff origin/main",
+                  f"git -C {p} merge --squash origin/main"):
+            with self.subTest(c=c):
+                self.assertDenied(self.bash(c, cwd=self.homewt), "primary home clone")
