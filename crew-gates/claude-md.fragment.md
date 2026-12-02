@@ -62,6 +62,15 @@ with `CLAUDE_READ_BUDGET=off`. An internal error (including a missing transcript
 ledger failure) prints `read-budget-gate: internal error` and lets the call through —
 treat that as a broken gate to fix, not a pass.
 
+**Read run (same hook):** at most 2 read-only calls in a row in the main session (Read,
+Grep, Glob, read-only Bash — any output size, parallel calls each count); the 3rd is
+denied — dispatch `claude-crew:claude-scout` (search) or `claude-crew:claude-reader`
+(digest), or declare `solo: D<n>` and edit. It resets on a genuine user message, a slash
+command or `Skill` launch, an Agent/Task or MCP delegate dispatch, or a successful edit
+(including a Bash project-file write). `solo: D<n>` does NOT lift it. Neutral (neither
+count nor reset): `git diff`/`git status`, live cloud reads, memory-file reads, the
+Bash `:` marker, and all other tools.
+
 ## Worker lane ladder
 
 | Lane | Use for |

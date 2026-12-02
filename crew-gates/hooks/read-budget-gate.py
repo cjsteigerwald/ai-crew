@@ -52,6 +52,30 @@ Rules summary:
     its tool_use_id appears in the transcript, after RESERVATION_TTL seconds, or -- for
     a generated id (payload had no tool_use_id) -- once more transcript tool_uses with
     the same (name, input) exist than did at reservation time.
+  * Read RUN (consecutive read-only calls): independent of the window budget, the main
+    session may make at most CLAUDE_READ_BUDGET_RUN (default 2) read-shaped calls in a
+    row; the next one is denied. Every read-shaped call is in the run REGARDLESS of its
+    output size, error status, or the call-count exemptions above (small file, re-read
+    after edit) -- with three exceptions that are NEUTRAL (neither counted nor
+    resetting): a memory-file Read, a call whose result is a gate denial, and a Bash
+    call delegation-gate classifies as a project-file write (that one RESETS instead).
+    The run is walked backwards over the window's main-session tool_uses and RESETS at:
+      - the window start (user message, slash command, Skill launch -- the boundary
+        above, so the run can never span a task boundary);
+      - an Agent/Task dispatch, or an MCP delegate tool (`mcp__*__delegate_task`,
+        `mcp__*__t3_thread_launch`);
+      - an Edit/Write/MultiEdit/NotebookEdit, or a Bash write as classified by
+        delegation-gate._bash_needs_classification (writes under /tmp etc. do NOT
+        reset: redirecting a read to /tmp must not launder it).
+    A reset tool_use whose result is is_error or a gate denial did not happen and does
+    not reset; one with no result yet (in flight) does. Every other tool -- git diff/
+    status, cloud CLIs, the ":" marker, tests/builds, MCP reads, AskUserQuestion,
+    ToolSearch, TodoWrite -- is NEUTRAL: it neither extends nor breaks the run. That is
+    the safe default: a neutral call cannot be used to launder a run of reads, and it
+    never adds a block the user did not ask for. A `solo: D<n>` classification does NOT
+    lift the run limit (it raises only the window budget); inline work resets the run
+    by editing. Parallel calls count individually: each allowed run call is reserved in
+    the same ledger, so the 3rd of three parallel reads is denied.
 
 Design rules, same priority as delegation-gate.py:
   1. FAIL OPEN on unreadable input -- but VISIBLY (exit 1 + stderr line) once a valid
@@ -108,6 +132,9 @@ SMALL_FILE_BYTES = 4096
 SMALL_RESULT_CHARS = 1500  # prior results at or below this do not count as a call
 CHARS_PER_LINE = 120       # estimate for Read offset/limit (lines) -> characters
 RESERVATION_TTL = 600      # seconds; a ledger reservation older than this is dropped
+# Read run: read-only calls allowed in a row before the next is denied. Mirrors the
+# routing table's "at most 2 consecutive read-only calls; the 3rd is a violation".
+DEFAULT_RUN = 2
 
 # Set once stdin parsed into a payload; after that, an internal error is surfaced
 # (exit 1, non-blocking) instead of passing silently.
@@ -160,6 +187,12 @@ WRAPPERS = {
 }
 EDIT_TOOLS = frozenset(("Edit", "Write", "MultiEdit", "NotebookEdit"))
 DENIAL_MARKERS = ("BLOCKED by read-budget-gate", "BLOCKED by delegation-gate")
+# A denied call never ran, so it neither extends nor resets the read run. coordinator-gate
+# denies through permissionDecisionReason, whose text opens with its GATE name.
+RUN_NEUTRAL_MARKERS = DENIAL_MARKERS + ("coordinator-gate: this session is a coordinator",)
+# Tools that hand work to a lane; a successful (or in-flight) one resets the read run.
+DELEGATE_TOOLS = frozenset(("Agent", "Task"))
+DELEGATE_MCP_SUFFIXES = ("__delegate_task", "__t3_thread_launch")
 RE_MEMORY = re.compile(r"/\.claude/projects/[^/]+/memory/")
 RE_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 RE_HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][\w-]*)\2")
@@ -180,7 +213,7 @@ RE_COMMAND_NAME = re.compile(r"^\s*<command-name>\s*[^<>\s][^<>]*</command-name>
 ADVICE = (
     "Bulk reading belongs in a lane: dispatch claude-crew:claude-scout (locate) or "
     "claude-crew:claude-reader (digest) and use its conclusion. If this read is genuinely "
-    "inline work, classify first with `solo: D<n>` (raises the budget to 10 calls / 80KB). "
+    "inline work, classify first with `solo: D<n>` (raises the budget to 25 calls / 100KB). "
     "Reads of files you are about to edit: dispatch the edit to a lane, or classify solo "
     "first. If the gate is wrong here, ask the user to relaunch with CLAUDE_READ_BUDGET=off."
 )
@@ -512,6 +545,59 @@ def _sig(name, inp):
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
+# --- Read run ------------------------------------------------------------------------------
+
+def _memory_read(name, inp):
+    return (name == "Read" and isinstance(inp, dict)
+            and bool(RE_MEMORY.search(_norm(inp.get("file_path")))))
+
+
+def _is_delegate(name):
+    return isinstance(name, str) and (
+        name in DELEGATE_TOOLS
+        or (name.startswith("mcp__") and name.endswith(DELEGATE_MCP_SUFFIXES)))
+
+
+def _bash_write(dg, inp, cwd):
+    """True when delegation-gate would gate this Bash command as a project-file write --
+    the same classifier, so 'a write' cannot drift between the two gates."""
+    cmd = inp.get("command") if isinstance(inp, dict) else None
+    if not isinstance(cmd, str) or cmd.strip() == dg.MARKER_COMMAND:
+        return False
+    return bool(dg._bash_needs_classification(cmd, cwd if isinstance(cwd, str) else None))
+
+
+def read_run(uses, results, window, dg, skip_id):
+    """Read-shaped main-session calls since the last reset, walking backwards from the
+    newest tool_use. results[tid][4] marks a gate denial (the call never ran)."""
+    run = 0
+    for i, name, inp, tid in reversed(uses):
+        if skip_id and tid == skip_id:
+            continue  # the current call, should the harness ever persist it first
+        r = results.get(tid) if tid else None
+        denied = bool(r and r[4])
+        if _is_delegate(name) or name in EDIT_TOOLS:
+            # An errored Edit ("String not found") or a denied dispatch did not happen.
+            if not r or not (r[1] or denied):
+                break
+            continue
+        if name == "Bash" and _bash_write(dg, inp, window[i].get("cwd")):
+            # is_error on Bash is only a non-zero exit -- the write may well have run
+            # (`sed -i ... && make test` failing) -- so only a gate denial cancels it.
+            if not denied:
+                break
+            continue
+        if denied or not is_read_shaped(name, inp) or _memory_read(name, inp):
+            continue  # neutral
+        run += 1
+    return run
+
+
+def _ordinal(n):
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
 def main():
     if os.environ.get("CLAUDE_READ_BUDGET", "").lower() == "off":
         allow("disabled via CLAUDE_READ_BUDGET=off")
@@ -654,7 +740,8 @@ def main():
                 if tid and tid not in results:
                     text = _result_text(blk.get("content"))
                     results[tid] = (i, blk.get("is_error") is True, len(text),
-                                    any(m in text for m in DENIAL_MARKERS))
+                                    any(m in text for m in DENIAL_MARKERS),
+                                    any(m in text for m in RUN_NEUTRAL_MARKERS))
 
     # Re-read after edit: only paths a SUCCESSFUL edit touched.
     edited = set()
@@ -700,8 +787,21 @@ def main():
                   f"claude-crew:claude-reader to digest it and use its conclusion.\n"
                   + ADVICE)
 
-    if read_exempt(tool, tool_input, edited):
-        allow("exempt read")
+    if _memory_read(tool, tool_input):
+        allow("memory-file read: exempt from the call count and the read run")
+
+    # The other call-count exemptions (small file, re-read after edit, unstatable path)
+    # still take part in the read run; they skip only the call and byte checks, as before.
+    call_counted = not read_exempt(tool, tool_input, edited)
+    # A read-shaped Bash command that also writes a project file is an edit for the run.
+    run_counted = not (tool == "Bash" and _bash_write(dg, tool_input, payload.get("cwd")))
+    max_run = _env_int("CLAUDE_READ_BUDGET_RUN", DEFAULT_RUN)
+
+    cur_id = payload.get("tool_use_id")
+    generated = not isinstance(cur_id, str) or not cur_id
+    if generated:
+        cur_id = "gen-" + uuid.uuid4().hex
+    run_used = read_run(uses, results, window, dg, None if generated else cur_id)
 
     used_calls, used_bytes = 0, 0
     for i, name, inp, tid in uses:
@@ -717,11 +817,7 @@ def main():
         used_calls += 1
 
     # Reservation ledger (parallel calls): serialize the decision under an flock.
-    cur_id = payload.get("tool_use_id")
-    generated = not isinstance(cur_id, str) or not cur_id
-    if generated:
-        cur_id = "gen-" + uuid.uuid4().hex
-    seen = {tid for _, _, _, tid in uses if tid}
+    seen ={tid for _, _, _, tid in uses if tid}
     sig_counts = {}
     for _, name, inp, _ in uses:
         s = _sig(name, inp)
@@ -756,13 +852,22 @@ def main():
             if not isinstance(entries, list) or data.get("window") != wkey:
                 entries = []  # prune other windows
             entries = [e for e in entries if live(e)]
-            inflight = sum(1 for e in entries if e["tool_use_id"] != cur_id)
+            # "call"/"run" say which limit a reservation holds a slot in; entries
+            # written before the run existed lack both and were counted calls (reads).
+            others = [e for e in entries if e["tool_use_id"] != cur_id]
+            inflight = sum(1 for e in others if e.get("call", True))
             call_no = used_calls + inflight + 1
+            run_no = run_used + sum(1 for e in others if e.get("run", True)) + 1
             # One-call overdraft (DEFECT 2): charged normally, so a large overdraft
             # pushes used_calls past the cap and the next call hard-blocks.
-            ok = call_no <= max_calls + OVERDRAFT_CALLS and used_bytes < max_bytes
+            budget_ok = (not call_counted
+                         or (call_no <= max_calls + OVERDRAFT_CALLS
+                             and used_bytes < max_bytes))
+            run_ok = not run_counted or run_no <= max_run
+            ok = budget_ok and run_ok
             if ok and not any(e["tool_use_id"] == cur_id for e in entries):
-                entry = {"tool_use_id": cur_id, "bytes_unknown": True, "ts": now}
+                entry = {"tool_use_id": cur_id, "bytes_unknown": True, "ts": now,
+                         "call": call_counted, "run": run_counted}
                 if generated:
                     s = _sig(tool, tool_input)
                     entry.update(sig=s, seen=sig_counts.get(s, 0))
@@ -775,7 +880,20 @@ def main():
         inactive(f"ledger I/O failed: {type(exc).__name__}: {exc}")
 
     if ok:
-        allow(f"within budget: call {call_no}/{max_calls}, {used_bytes}/{max_bytes} chars")
+        allow(f"within budget: call {call_no}/{max_calls}, {used_bytes}/{max_bytes} chars, "
+              f"run {run_no}/{max_run}")
+
+    if not run_ok:
+        block(
+            f"BLOCKED by read-budget-gate: {_ordinal(run_no)} read-only call in a row — "
+            f"dispatch claude-crew:claude-scout (search) or claude-crew:claude-reader "
+            f"(digest), or declare solo: D<n> and edit. At most {max_run} read-only calls "
+            f"may run back to back ({run_no - 1} since the last edit, dispatch or task "
+            f"boundary, {run_no - 1 - run_used} of them in flight). A `solo: D<n>` "
+            f"classification does not lift this limit; an edit, an Agent/Task dispatch, a "
+            f"Skill launch or a new user message resets it. If the gate is wrong here, ask "
+            f"the user to relaunch with CLAUDE_READ_BUDGET=off."
+        )
 
     over_bytes = used_bytes >= max_bytes
     why = (f"{used_bytes} of {max_bytes} characters of read output already used"

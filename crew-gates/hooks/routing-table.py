@@ -63,7 +63,9 @@ DISPATCH (no deliberation, no cost analysis):
 - intricate/correctness-critical within one bounded task -> {implementer_opus}
 - needs repo conventions / judgment beyond spec -> {writer}
 - full-tier review -> {verifier} + {adversary} in ONE message
-Hard budget: at most 2 consecutive read-only Bash/Grep/Glob calls. The 3rd is a violation.
+Hard budget (read-budget-gate denies the 3rd): at most 2 read-only Read/Grep/Glob/Bash
+calls in a row, any output size. An edit, a dispatch, a Skill launch or a new user
+message resets it; solo: D<n> does not.
 
 SOLO only by naming one disqualifier verbatim as "solo: D<n>":
   D1 single file, under ~40 changed lines
