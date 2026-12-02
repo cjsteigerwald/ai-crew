@@ -6,6 +6,7 @@
   "package_output_root": "~/ai-readiness",
   "delivery_dir": "",
   "token_map": "~/.claude/plugins/data/crew/token-map",
+  "codex_default_project": "",
   "org_allowlist": [],
   "marketplaces": [
     {

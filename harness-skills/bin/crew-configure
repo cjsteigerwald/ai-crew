@@ -35,7 +35,7 @@ BIN_HERE="$(cd "$(dirname "$0")" && pwd)"
 
 PROG="crew-configure"
 
-VALID_SCALAR_KEYS="research_root research_state_dir audit_output_root audit_cache_dir package_output_root delivery_dir token_map"
+VALID_SCALAR_KEYS="research_root research_state_dir audit_output_root audit_cache_dir package_output_root delivery_dir token_map codex_default_project"
 VALID_ARRAY_KEYS="org_allowlist marketplaces"
 VALID_LANE_KEYS="scout reader implementer_haiku implementer_sonnet implementer_opus writer verifier adversary"
 

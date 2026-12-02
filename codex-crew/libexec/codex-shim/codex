@@ -1,0 +1,19 @@
+#!/bin/sh
+# codex shim, put first on PATH by crew-codex for ONE launch. The codex
+# companion starts `codex app-server` by bare name with no extra arguments, so
+# PATH is the only seam through which a launch can add a config override.
+# crew-codex sets both variables below; this adds the override and execs the
+# real codex. See `crew-session-project bind`.
+real="${CREW_CODEX_REAL_BIN:-}"
+case "$real" in
+  /*) ;;
+  *) echo "crew-codex codex shim: CREW_CODEX_REAL_BIN is not an absolute path" >&2; exit 127 ;;
+esac
+if [ ! -x "$real" ] || [ "$real" -ef "$0" ]; then
+  echo "crew-codex codex shim: CREW_CODEX_REAL_BIN does not name the real codex" >&2
+  exit 127
+fi
+if [ -n "${CREW_CODEX_SESSION_CONFIG:-}" ]; then
+  exec "$real" -c "$CREW_CODEX_SESSION_CONFIG" "$@"
+fi
+exec "$real" "$@"

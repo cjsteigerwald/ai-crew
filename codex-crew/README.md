@@ -542,7 +542,9 @@ substituting a cheaper model is an orchestrator decision, made in the open.
 
 `bin/crew-adversary-review` (on PATH beside `crew-codex`) launches an
 adversarial review whose focus text is read from a file, as ONE plain command
-that an auto-mode allow rule `Bash(crew-adversary-review:*)` can match:
+that an auto-mode allow rule `Bash(crew-adversary-review:*)` can match
+(the codex-adversary preflight also runs `crew-session-project bind`, which needs
+`Bash(crew-session-project:*)`):
 
 ```
 crew-adversary-review --cwd <dir> --focus-file <path> [--base <ref>] [--model <m>] [--effort <e>] [--background]
@@ -563,6 +565,17 @@ needed after the launch returns. Note: in foreground (`--wait`) mode, crew-codex
 launch-lock and broker-teardown heuristic matches a bare `--background` token
 anywhere in argv, `--` or not, so it can misfire if the focus text contains that
 token; that is why the recipe always uses `--background`.
+
+## Session project
+
+On a gateway whose session-project plugin asks each new session to pick a
+project, every crew-codex launch first charges a fresh Codex session to the
+calling Claude Code session's project (or `codex_default_project` from the crew
+config), and refuses to launch (exit 3) when neither exists. See
+[`skills/crew-runtime/SKILL.md`](skills/crew-runtime/SKILL.md#session-project-gateways-that-ask-each-session-to-pick-a-project)
+for the order, exit codes and the PATH shim that carries the header.
+`bin/crew-session-project` needs Python 3.11+ only when the codex config sets a
+custom `model_provider`.
 
 ## Tests
 

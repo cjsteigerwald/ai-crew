@@ -42,6 +42,11 @@ find proportionally more.
 
 ## Dispatch procedure
 
+0. **Session-project preflight — first, before writing anything.** Some gateways answer a new session's first request with a project picker that a non-interactive Codex run cannot answer, so the review would return the picker instead of a review. Run `command -v crew-session-project` as its own plain Bash call. If it prints a path, run `crew-session-project bind` as its own plain Bash call (it needs `Bash(crew-session-project:*)` under auto mode):
+   - **Exit 0** — proceed (any stdout line is the session header for that bind; ignore it here: `crew-codex` binds its own launch, and the plain-CLI fallback binds again inline).
+   - **Any non-zero exit** (3: no project; 4: gateway, provider or token unreadable; anything else: the helper itself failed) — STOP. Return `BLOCKING: session project not settled — no Codex job ran.` followed by its stderr verbatim, and tell the orchestrator to `void` this dispatch's ledger count. The count was taken when you were dispatched, before you could check; nothing else spent it. Do not retry and do not fall through to another route.
+   - Not on PATH — skip this step (codex-crew predates it, or is absent).
+
 1. **Preferred — codex-crew runtime.** If `command -v crew-codex` succeeds:
    1. **Launch — resolve the gate BEFORE dispatching, then take exactly ONE branch.**
 
@@ -76,7 +81,7 @@ find proportionally more.
       3. **Launch with `crew-adversary-review`, in a Bash call of its own** (below). It reads the file, refuses (exit 2, nothing dispatched) on a missing, empty, oversize or non-regular file, a non-git `--cwd`, or any argument it does not know, runs `git fetch origin`, and passes the text to Codex as a single argv element after a `--` sentinel, which crew-codex's option parsers and the review driver treat as literal focus text. It only reads the file — it never deletes it. Exit 2 means STOP and report — do not retry with inline focus text.
       4. **Cleanup is yours, after the job has completed** (the text is already on the launch's argv, so the file is no longer needed once the launch returned; deleting after `await` is simplest): `rm <dir>/focus.txt`, then `rmdir <dir>`, each as its own plain call. Never a recursive delete.
 
-      ⚠️ **Why the launch must be a plain command.** Under Claude Code auto mode a Bash call is auto-allowed only when it matches a prefix allow rule. This route needs `Bash(crew-adversary-review:*)` (and `Bash(crew-codex task:*)` for plan reviews, plus the other `crew-codex` verbs you use). The other plain calls (`mktemp -d`, `command -v`, `grep`, `rm`, `rmdir`) also need allow rules or they will prompt under auto mode. A compound call that starts with a variable assignment, or contains `$(...)`, `rm` or `cd`, never matches a prefix rule; the classifier then judges it from scratch and refuses it, so the review never launches. The plain-CLI fallback (step 2) is the single deliberate exception: it is explicitly compound and documented as such. Keep the launch call to exactly the `crew-adversary-review ...` text below — no assignment, no `$(...)`, no pipes, no redirects, no `&&`/`;` chaining.
+      ⚠️ **Why the launch must be a plain command.** Under Claude Code auto mode a Bash call is auto-allowed only when it matches a prefix allow rule. This route needs `Bash(crew-adversary-review:*)` (and `Bash(crew-codex task:*)` for plan reviews, plus the other `crew-codex` verbs you use, plus `Bash(crew-session-project:*)` for step 0). The other plain calls (`mktemp -d`, `command -v`, `grep`, `rm`, `rmdir`) also need allow rules or they will prompt under auto mode. A compound call that starts with a variable assignment, or contains `$(...)`, `rm` or `cd`, never matches a prefix rule; the classifier then judges it from scratch and refuses it, so the review never launches. The plain-CLI fallback (step 2) is the single deliberate exception: it is explicitly compound and documented as such. Keep the launch call to exactly the `crew-adversary-review ...` text below — no assignment, no `$(...)`, no pipes, no redirects, no `&&`/`;` chaining.
 
       **Capability probe (own Bash call):** `command -v crew-adversary-review`. If it is not on PATH, codex-crew predates the wrapper: use the pinned plain-CLI route (step 2) instead and say so in the envelope's `route` line (`plain-CLI fallback (crew-adversary-review absent)`). ⚠️ Never probe with `adversarial-review --help` (see Step C).
 
@@ -116,8 +121,14 @@ find proportionally more.
    [ -n "$FOCUS" ] || { echo "focus file empty or missing — refusing to dispatch" >&2; exit 1; }
    rm "$D/focus.txt"
    rmdir "$D"
-   codex -m gpt-6-astra -c model_reasoning_effort="<level>" review "$FOCUS"
+   O=""
+   if command -v crew-session-project >/dev/null 2>&1; then
+     O="$(crew-session-project bind)" || { echo "session project not settled — no Codex job ran" >&2; exit 3; }
+   fi
+   codex -m gpt-6-astra -c model_reasoning_effort="<level>" ${O:+-c "$O"} review "$FOCUS"
    ```
+
+   - **The session bind is inline on purpose.** `crew-session-project bind` charges a fresh session to the calling session's project (or the configured default) and prints the `-c` override that makes `codex review` send that session id. `codex review` cannot answer a gateway's project picker, so without the override it returns the picker instead of a review. An empty `O` means no binding is needed and the command is unchanged. Exit 3 means no Codex job ran: report it as in step 0.
 
    - Plain `codex` has no focus-file option, so this fallback keeps the compound shape. Create the directory as in step 1 (`mktemp -d` in its own Bash call, `0700`) and use the path literally as `<dir>`; write the file into it, then read it, check non-empty, delete ONLY `$D/focus.txt` and `rmdir` the directory (never a recursive delete), and launch **in ONE Bash call** (shell variables do not survive between calls). ⚠️ This shape will NOT match a `crew-codex` prefix allow rule and may be refused under auto mode; if it is, stop and report that rather than working around it. ⚠️ **Never single-quote the focus text here.** The mandate template contains an apostrophe ("doesn't hold") which terminates the quote, leaving the rest unquoted so its backticks execute.
    - **Pin both flags.** Without `-c model_reasoning_effort` this path inherits the global config, silently running at an effort the dispatch did not choose. Without `-m` it follows whatever the CLI default becomes. Both are root-level options and must precede the `review` subcommand.

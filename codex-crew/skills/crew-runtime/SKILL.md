@@ -62,6 +62,46 @@ implementer owns the repair; the reviewer rechecks affected findings against the
 new revision. Existing findings unsupported by their attempted reproduction are
 retracted or revised, not preserved by weakening the test.
 
+## Session project (gateways that ask each session to pick a project)
+
+Some Bifrost gateways run a session-project plugin: an unbound session's first
+request gets a numbered project picker instead of a model answer. No
+non-interactive Codex run can answer it, so the run returns the picker and does
+no work. `crew-codex task`, `review`, `adversarial-review` and the `redirect`
+relaunch therefore settle the project **before** anything is dispatched, through
+`bin/crew-session-project bind`:
+
+1. Active provider from `${CODEX_HOME:-~/.codex}/config.toml`. A provider not
+   defined under `[model_providers]` (built-in `openai`) needs nothing: no
+   network call.
+2. `GET <origin>/api/plugins` with the provider's token (its `auth` command,
+   `env_key` or bearer token). Plugin not active, or no plugin API (404):
+   nothing to do. A 401/403 or 5xx fails closed (exit 4): an unknown answer
+   must not launch an unbound run. `CREW_CODEX_SESSION_PROJECT=off` overrides.
+3. A fresh child session `crew-codex-<uuid>` sends `inherit`, naming the
+   calling Claude Code session (`CLAUDE_CODE_SESSION_ID`, else
+   `CODEX_COMPANION_SESSION_ID`) as parent. A bound parent binds the child to
+   the same project.
+4. Else the default project: `CREW_CODEX_DEFAULT_PROJECT`, else
+   `codex_default_project` in the crew config
+   (`crew-configure set codex_default_project=<id or name>`), chosen from the
+   gateway's offer by id, name or capital code.
+5. Else **fail fast**: exit 3, `No Codex job was started`. A gateway or provider
+   it cannot read exits 4, also before Codex starts.
+
+On success it prints one `-c model_providers.<id>.http_headers.x-bf-session-id="<child>"`
+override. The companion starts `codex app-server` by bare name with no extra
+arguments, so `crew-codex` puts `libexec/codex-shim` first on PATH: the shim
+execs the real codex (`CREW_CODEX_REAL_BIN`) with that override
+(`CREW_CODEX_SESSION_CONFIG`). The per-job broker, the task worker and the
+companion's fallback stdio app-server all inherit it. The token is never
+printed. `CREW_CODEX_SESSION_PROJECT=off` skips the step.
+
+Not handled: a job that lands on a shared broker started **outside**
+`crew-codex` (for example by `/codex:` commands, or with
+`CREW_CODEX_NO_JOB_BROKER` set while such a broker is alive) runs on that
+broker's app-server, which never saw the override, and can still get the picker.
+
 ## Runtime
 
 Primary helper — `crew-codex`, on PATH while the plugin is enabled:

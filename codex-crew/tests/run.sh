@@ -4916,6 +4916,16 @@ for banned in 'focus-dir' 'mkdir -p -m 700' '--base main ' 'crew_focus' 'marker'
   if grep -qF -- "$banned" "$ADV_AGENT"; then echo "FAIL: codex-adversary recipe still contains '$banned'"; fail=$((fail + 1)); else echo "PASS: codex-adversary recipe has no '$banned'"; pass=$((pass + 1)); fi
 done
 
+# Session-project binding (bin/crew-session-project, the codex shim, and the
+# crew-codex launch refusal) has its own fake-gateway suite.
+echo "== session-project.sh"
+sp_rc=0; bash "$HERE/session-project.sh" || sp_rc=$?
+case "$sp_rc" in
+  0)  echo "PASS: session-project suite"; pass=$((pass + 1)) ;;
+  77) echo "SKIP: session-project suite (python3 lacks tomllib)"; skipped=$((skipped + 1)) ;;
+  *)  echo "FAIL: session-project suite"; fail=$((fail + 1)) ;;
+esac
+
 echo
 echo "$pass passed, $fail failed, $skipped skipped"
 [[ "$fail" -eq 0 ]]

@@ -68,6 +68,7 @@ this plugin.
 | `package_output_root` | string | `~/ai-readiness` |
 | `delivery_dir` | string | `""` (empty = disabled) |
 | `token_map` | string | `~/.claude/plugins/data/crew/token-map` |
+| `codex_default_project` | string | `""` (none: a Codex run whose calling session has no project fails fast) |
 | `org_allowlist` | array of string | `[]` |
 | `marketplaces` | array of `{name, repo}` | `[{"name":"cjs-plugins","repo":"~/repos/ai-crew"}]` |
 | `lanes.scout` | string | `claude-crew:claude-scout` |
