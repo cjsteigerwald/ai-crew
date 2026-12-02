@@ -206,7 +206,7 @@ When active it denies:
   are options that write a file or run a program (`-c`, also attached as `-c<name>=<value>`,
   `--config-env`, `--exec-path=`, `--upload-pack`, `--receive-pack`, `--exec`, `--output`,
   `--output-directory`, `--ext-diff`, `--textconv`, and `-u`/`--update-head-ok` on fetch,
-  pull and ls-remote), including any abbreviation of 4 or more letters that git would
+  pull and ls-remote), `--open-files-in-pager` and `-O` (`git grep`), including any unique prefix that git would
   expand to one of them (`--upload-pa=`). The primary home counts as the
   target when the `-C` dir, `--git-dir` or `--work-tree` resolves there; relative ones
   resolve against the `-C` dir, as git does. Home worktrees are not limited this way.

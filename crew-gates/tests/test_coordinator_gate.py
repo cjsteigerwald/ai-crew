@@ -1540,13 +1540,22 @@ class RoundFourGates(Base):
                   f"git -C {p} fetch --update-head origin main:main",
                   f"git -C {p} --config-en=core.pager=PAGER log",
                   f"git -C {p} --config-en core.pager=PAGER log",
-                  f"git -C {p} --exec-pa=/tmp/bin fetch"):
+                  f"git -C {p} --exec-pa=/tmp/bin fetch",
+                  f"git -C {p} fetch --upl=/tmp/x origin",
+                  f"git -C {p} ls-remote --up=/tmp/x origin",
+                  f"git -C {p} ls-remote --exe=/tmp/x origin",
+                  f"git -C {p} diff --ext",
+                  f"git -C {p} grep --open-files=/tmp/x foo"):
             with self.subTest(c=c):
                 self.assertDenied(self.bash(c, cwd=self.homewt), "primary home clone")
-        # Shorter than 4 letters, a full option of its own, or no prefix of a bad name.
-        for c in (f"git -C {p} diff --ext", f"git -C {p} diff --text",
+        # A full option of its own, or no prefix of a bad name.
+        for c in (f"git -C {p} diff --text",
                   f"git -C {p} log --oneline -1", f"git -C {p} diff --stat",
-                  f"git -C {p} --exec-pa", f"git -C {p} log --no-ext-diff -1"):
+                  f"git -C {p} --exec-pa", f"git -C {p} log --no-ext-diff -1",
+                  f"git -C {p} fetch origin", f"git -C {p} pull --ff-only",
+                  f"git -C {p} status --porcelain --ignored",
+                  f"git -C {p} worktree list --porcelain",
+                  f"git -C {p} log --oneline", f"git -C {p} log --text -1"):
             with self.subTest(c=c):
                 self.assertAllowed(self.bash(c, cwd=self.homewt))
         self.assertAllowed(self.bash("git fetch --upload-pa=/tmp/x origin", cwd=self.homewt))
@@ -1560,6 +1569,21 @@ class RoundFourGates(Base):
                 self.assertDenied(self.bash(c, cwd=p if c.startswith("git -calias") else
                                             self.homewt), "primary home clone")
         self.assertAllowed(self.bash("git -ccore.pager=cat log -1", cwd=self.homewt))
+
+    def test_git_grep_pager_denied_in_primary(self):
+        p = self.primary
+        for c in (f"git -C {p} grep -O/tmp/x foo", f"git -C {p} grep -O foo",
+                  f"git -C {p} grep -nO/tmp/x foo",
+                  f"git -C {p} grep --open-files-in-pager=/tmp/x foo",
+                  f"git -C {p} grep --open-files-in-pager /tmp/x foo",
+                  f"git -C {p} grep --open-f=/tmp/x foo"):
+            with self.subTest(c=c):
+                self.assertDenied(self.bash(c, cwd=self.homewt), "primary home clone")
+        for c in (f"git -C {p} grep foo", f"git -C {p} grep -o foo",
+                  f"git -C {p} grep -eOops", f"git -C {p} grep -n foo"):
+            with self.subTest(c=c):
+                self.assertAllowed(self.bash(c, cwd=self.homewt))
+        self.assertAllowed(self.bash("git grep -O/tmp/x foo", cwd=self.homewt))
 
     def test_dash_o_is_read_only_in_primary(self):
         p = self.primary

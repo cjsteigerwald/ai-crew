@@ -46,8 +46,8 @@ Rules when active (paths: `~` expanded, relative against payload cwd, realpath'd
                  --exec-path=, --upload-pack, --receive-pack, --exec, -u and
                  --update-head-ok (fetch/pull/ls-remote), --output, --output-directory,
                  --ext-diff, --textconv. git accepts a unique prefix of a long option
-                 (`--upload-pa=` runs as --upload-pack), so any `--` name of 4 or more
-                 characters that begins one of them is denied too (`--text`, a full
+                 (`--upload-pa=` runs as --upload-pack), so any `--` name of 3 or more
+                 characters that is a unique prefix of one of them is denied too (`--text`, a full
                  option of its own, excepted).
                  The primary home counts as targeted when the -C dir, the --git-dir or the
                  --work-tree resolves there (relative ones against the -C dir, as git
@@ -180,10 +180,11 @@ GIT_OPTS_WITH_VALUE = frozenset(("-C", "-c", "--git-dir", "--work-tree", "--name
 # Options that make an allowed command write a file or run a program: denied in the
 # primary home on any subcommand (name before any `=`), and so is any unique-prefix
 # abbreviation of one (_bad_long_opt). -u/--update-head-ok are checked per subcommand.
-# `-o` is not listed: it is read-only for ls-files and grep, and push's -o only passes
+# `git grep -O` is checked by _grep_pager_opt. `-o` is not listed: it is read-only for ls-files and grep, and push's -o only passes
 # a string to the server.
 PRIMARY_HOME_BAD_OPTS = frozenset(("--upload-pack", "--receive-pack", "--exec", "--output",
-                                   "--output-directory", "--ext-diff", "--textconv"))
+                                   "--output-directory", "--ext-diff", "--textconv",
+                                   "--open-files-in-pager"))
 UPLOAD_PACK_U = frozenset(("fetch", "pull", "ls-remote"))
 # Full options of their own that happen to begin a bad option's name.
 PREFIX_OK = frozenset(("--text",))
@@ -561,13 +562,25 @@ def _mutation_targets(cmd, args):
 
 
 def _bad_long_opt(name, bad):
-    """True when option `name` (before any `=`) is in bad, or is a `--` abbreviation of 4
-    or more characters of one of bad's long names: git runs a unique prefix as the full
-    option."""
+    """True when option `name` (before any `=`) is in bad, or is any `--` prefix of one of
+    bad's long names (a bare `--` excepted): git runs a unique prefix as the full option."""
     if name in bad:
         return True
-    return (name.startswith("--") and len(name) >= 6 and name not in PREFIX_OK
+    return (name.startswith("--") and len(name) > 2 and name not in PREFIX_OK
             and any(b.startswith("--") and b.startswith(name) for b in bad))
+
+
+def _grep_pager_opt(o):
+    """True for a `git grep` short option cluster holding -O (`-O<cmd>`, `-nO`), which runs
+    a program; the letters after a value-taking short option are its value."""
+    if o.startswith("--") or not o.startswith("-"):
+        return False
+    for ch in o[1:]:
+        if ch == "O":
+            return True
+        if ch in "efmABC":
+            return False
+    return False
 
 
 def _git_reason(args, cur, paths):
@@ -603,7 +616,8 @@ def _git_reason(args, cur, paths):
                         if _bad_long_opt(o.partition("=")[0], PRIMARY_HOME_BAD_OPTS)
                         or (sub in UPLOAD_PACK_U and (
                             o == "-u" or _bad_long_opt(o.partition("=")[0],
-                                                       ("--update-head-ok",))))),
+                                                       ("--update-head-ok",))))
+                        or (sub == "grep" and _grep_pager_opt(o))),
                        None)
         if bad is not None:
             return (f"`git ... {bad}` is not allowed in the primary home clone "
