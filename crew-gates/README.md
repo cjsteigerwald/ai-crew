@@ -215,6 +215,8 @@ Layout keys, read from the crew config each run (`$CREW_CONFIG_FILE`, else
 
 A missing or malformed file, or a value that is not an absolute path after `~`
 expansion, uses that key's default.
+Invalid values fall back to defaults here, while `pstack-intake`, `coordinate-threads` and
+`crew-configure set` refuse them.
 
 **Override:** a line of its own reading `coordinator: solo` in the latest genuine user
 message lifts the gate until the next genuine user message. Quoting it mid-sentence does

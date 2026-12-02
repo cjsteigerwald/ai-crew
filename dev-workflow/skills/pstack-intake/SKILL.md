@@ -71,8 +71,8 @@ skill and playbook runs as a bounded step that returns control here.
   run's one worktree.
 - **Review.** **Review tiers** here is the policy. Do not load `dev-workflow:review-policy`.
   No `fresh-verifier`, no `codex-adversary`.
-- "Opening a PR" runs once, inside the step 7 poteto-mode run, with the prompt's draft
-  override. Delegates never run it.
+- "Opening a PR" runs once, inside the step 7 poteto-mode run, with the prompt's Delivery
+  overrides (draft, and `gh pr create -R` from the worktree). Delegates never run it.
 
 ## Delegate contract
 
@@ -152,8 +152,10 @@ then `crew_config_get <key>` for `workspace_root` (default `~/repos/work`),
 `coordinator_home` (`~/repos/work/home`), `handoffs_dir` (`~/repos/work/handoffs`) and
 `t3_worktrees_dir` (`~/.t3/worktrees`). Expand a leading `~` in each. Resolve
 `<pstack-intake path>` = `${CLAUDE_PLUGIN_ROOT}/skills/pstack-intake/SKILL.md` to an absolute
-path and check it exists. If the library, a key or the file is missing, stop and say so. Step
-1 records all five values in the doc's Config section (**Paths**).
+path and check it exists. If the library, a key or the file is missing, stop and say so. If a
+resolved value is not absolute, has leading or trailing whitespace, or is `/`, stop and say
+which key is invalid and what it holds; never fall back to the default. Step 1 records all
+five values in the doc's Config section (**Paths**).
 
 Then, in this thread:
 
@@ -342,15 +344,18 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
    - Ask ONE question (**Controls**): continue in this thread (Recommended while this thread's
      context is still small), or launch a fresh thread. Skip counts as this thread.
    - **This thread:** log the choice and go to step 7.
-   - **Fresh thread:** `t3_thread_launch` in the coordinator home's T3 project
-     (`t3_project_list`) with the brief `continue <docKey>` and the absolute path of
-     `handoff.md`. As it returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`;
-     this is this thread's last write to the handoff files. End the turn, still registered.
-     The new thread runs **Resume** and **Takeover**, then sends this thread
-     `RESUMED: <docKey>`. On that message, check its line is in `active-coordinators.md`,
-     remove this thread's line and stop. If the user comes back here because the new thread
-     ended without confirming, ask: retry the launch, or continue here (log it and go to
-     step 7).
+   - **Fresh thread:** first log `step 6 | handoff: launching fresh thread | head <sha> |`,
+     then `t3_thread_launch` in the coordinator home's T3 project (`t3_project_list`) with the
+     brief `continue <docKey>` and the absolute path of `handoff.md`. As it returns, log
+     `step 6 | handoff: fresh thread <link> | head <sha> |`; this is this thread's last write
+     to the handoff files. End the turn, still registered. The new thread runs **Resume**
+     (step 0 first) and **Takeover**, then sends this thread `RESUMED: <docKey>`. On that
+     message, check its line is in `active-coordinators.md`, remove this thread's line and
+     stop. If the user comes back here because the new thread ended without confirming, first
+     read the Run log. When it has a `resume | takeover` line after the launch, or
+     `t3_thread_read` shows the new thread mid-turn, do not continue here: tell the user which
+     thread owns the run (its link) and stop. Otherwise ask: retry the launch, or continue
+     here (log it and go to step 7).
 
 ## 7. Implement
 
@@ -360,10 +365,19 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
 `git -C <primary> worktree add <path> -b <docKey lowercase>/main origin/<default>`. `<path>`
 follows the coordinator home's worktree rules when it has them; otherwise it is a sibling of
 the primary clone, `<primary>/../<repo>-<docKey lowercase>`. When this run's Run log already
-records the worktree and branch, reuse them. Otherwise, if the branch exists locally or on
-origin, stop: it is reused only through **Start over**'s reconciliation (Resume), which then
-checks it out in place of `-b`. Log
+records the worktree and branch, reuse them only after **Worktree identity** passes. Otherwise,
+if the branch exists locally or on origin, stop: it is reused only through **Start over**'s
+reconciliation (Resume), which then checks it out in place of `-b`. Log
 `step 7 | worktree <path> branch <docKey lowercase>/main | head <sha> | base origin/<default> @<sha>`.
+
+**Worktree identity.** Before any reuse of a recorded worktree (here, a fix round, **Resume**,
+**Start over**), check all four; on any mismatch stop and ask, and never repair it in place:
+- `git -C <primary> worktree list --porcelain` has a `worktree` line whose path, after
+  realpath, equals the recorded path after realpath.
+- `git -C <path> rev-parse --path-format=absolute --git-common-dir` equals
+  `git -C <primary> rev-parse --path-format=absolute --git-common-dir` (both after realpath).
+- `git -C <path> remote get-url origin` names `<owner>/<repo>`.
+- `git -C <path> branch --show-current` equals the recorded branch exactly.
 
 **Implement.** Fill the **Step 7 prompt**, log the pre-dispatch line (task `in-thread`), and
 invoke `/poteto-mode` (`t3-pstack:poteto-mode`) once, with `<worktree>` as the work dir.
@@ -400,9 +414,17 @@ Repo rules: <quoted from step 0, item 6>
 Checkout: worktree <path>, branch <docKey lowercase>/main, base origin/<default> @<sha>.
 All work lands on that branch. This thread's T3 checkout is not the target repo: treat
 <path> as a checkout other than the one t3_worktree_status names (poteto-mode Subagents).
-Delivery: exactly ONE PR from <docKey lowercase>/main to <default>, created as a DRAFT
-(draft: true, or gh pr create --draft --head <docKey lowercase>/main); this overrides
-opening-a-pr's ready default. Title: the repo's conventions<; Jira: the key PROJ-571 after
+Delivery: exactly ONE PR from <docKey lowercase>/main to <default>, created as a DRAFT;
+this overrides opening-a-pr's ready default. It also overrides poteto-mode's "A PR opens
+only from a T3 thread's branch" for this run: the PR opens from the run branch in <path>.
+Never use the run's own PR tool (pull_request_create, draft: true): it resolves to this
+thread's checkout, not <path>. From <path>, run
+git -C <path> push -u origin <docKey lowercase>/main, then
+gh pr create -R <owner>/<repo> --draft --base <default> --head <docKey lowercase>/main
+--title <title> --body-file <file outside <path> and <handoffs_dir>>, and read it back
+with gh pr view <docKey lowercase>/main -R <owner>/<repo> --json url,isDraft,headRefName,baseRefName
+(isDraft true, head and base as above, or stop and report). Every gh command carries
+-R <owner>/<repo>. Title: the repo's conventions<; Jira: the key PROJ-571 after
 any conventional-commit prefix>. Body: opening-a-pr's headings, plus these lines:
 <Closes/Refs lines per Ticket references>, <the Jira issue URL>, deferred and unverified
 AC, skipped steps. Commit copies of both docs above as docs/specs/<docKey>-requirements.md
@@ -447,10 +469,10 @@ the reason. Never edit an AC to make it pass; a mismatch is a requirements chang
 
 ## 10. Ship (draft)
 
-Read the PR back: `gh pr view <n> -R <owner>/<repo> --json isDraft,title,body,headRefName,headRefOid`.
+Read the PR back: `gh pr view <n> -R <owner>/<repo> --json url,isDraft,title,body,headRefName,baseRefName,headRefOid`.
 Fix each gap in this thread (no extra yes, **Controls**), and record `isDraft`:
-- **Draft:** not a draft: `gh pr ready <n> -R ... --undo`. Head not `<docKey lowercase>/main`,
-  or a second PR from this run: stop and ask.
+- **Draft:** not a draft: `gh pr ready <n> -R <owner>/<repo> --undo`. Head not
+  `<docKey lowercase>/main`, base not `<default>`, or a second PR from this run: stop and ask.
 - **Doc copy:** `docs/specs/<docKey>-requirements.md` and `docs/specs/<docKey>-plan.md` must be
   at the PR head, unless the repo's own rules say otherwise. Missing: copy them from
   `<handoffs_dir>/<docKey>/`, commit in the worktree and push (fast-forward). The copy is a
@@ -520,11 +542,13 @@ never remove this thread's own checkout.
 3. When the primary clone is on the default branch (`git branch --show-current`), run
    `git pull --ff-only`. Otherwise report it; never switch the primary's branch.
 4. For each eligible worktree: `git worktree remove <path>` (never `--force`, never `rm -rf`).
-5. For each eligible entry's local branch: read its tip
-   (`git log -1 --format=%H refs/heads/<branch>`) and check
-   `git merge-base --is-ancestor <tip> <headRefOid>` BEFORE any delete. If the check fails,
-   keep the branch whatever `git branch -d` would do. If it holds, `git branch -d <branch>`;
-   after a squash merge git refuses, then `git branch -D <branch>`.
+5. For each eligible entry's local branch: read its tip (`git rev-parse refs/heads/<branch>`)
+   and check `git merge-base --is-ancestor <tip> <headRefOid>` BEFORE any delete. If the check
+   fails, keep the branch whatever `git branch -d` would do. If it holds, `git branch -d
+   <branch>` first. When git refuses (a squash merge), re-read the tip with
+   `git rev-parse refs/heads/<branch>` and run `git branch -D <branch>` only when it equals
+   the tip the ancestry check just passed AND equals `headRefOid`. Otherwise keep the branch,
+   with the reason, and report it. Never `--force`.
 6. Delete the remote branches of eligible entries. Skip this item when `isCrossRepository` is
    true, and skip any branch whose `git ls-remote --heads origin <branch>` is empty because it
    is already gone.
@@ -534,9 +558,9 @@ never remove this thread's own checkout.
      `git push --force-with-lease=<b>:<tip> origin :<b>`.
 7. Finish each eligible helper's T3 thread, if it has one: delete it when a delete-thread tool
    is available, otherwise archive it (`t3_thread_organize`).
-8. Check each `Closes` issue with `gh issue view <N> -R ... --json state`. Report any still
-   open (for example, when the PR merged into a branch other than the default); closing it is
-   an offer with Skip.
+8. Check each `Closes` issue with `gh issue view <N> -R <issue's owner>/<repo> --json state`.
+   Report any still open (for example, when the PR merged into a branch other than the
+   default); closing it is an offer with Skip.
 9. Remove this thread's line from `<handoffs_dir>/active-coordinators.md`, unless a kept entry
    is still running (step 12 reruns for it later). Leave this thread pinned unless the user
    says otherwise.
@@ -597,9 +621,20 @@ The handoff doc `<handoffs_dir>/<docKey>/requirements.md` is authoritative for s
 approvals, and stage eligibility. Read it first. Use the paths in its Config section; when one
 differs from what step 0 resolved, stop and ask which holds.
 
-**Takeover.** A resume in a new thread first reads the registered thread (its link in
-`<handoffs_dir>/active-coordinators.md`) with `t3_thread_read`. If it shows an active run,
-stop and ask the user. Otherwise it has stopped. When the Run log's last line is
+Resume runs step 0 first: pin and register this thread, and check `gh`.
+
+**Takeover.** A resume in a new thread then reads the registered thread (its link in
+`<handoffs_dir>/active-coordinators.md`) with `t3_thread_read`.
+- **Pending handoff.** The old thread may still be writing when the Run log's last step-6
+  line is `step 6 | handoff: launching fresh thread` (no link logged yet), or is
+  `step 6 | handoff: fresh thread <link>` naming this thread while the old thread is still
+  mid-turn. Poll it with `t3_thread_read` until it is idle, up to 10 checks about 30 seconds
+  apart: T3 has no sleep tool, so between checks call `t3_thread_wait` on the old thread when
+  that tool is listed, otherwise re-read between your own steps. Once it is idle, re-read the
+  Run log and continue below. Still mid-turn after the 10th check: stop and ask the user.
+- Otherwise, if it shows an active run, stop and ask the user.
+
+Once it has stopped: when the Run log's last line is
 `step 6 | handoff: fresh thread <link>` naming this thread, leave the old thread's line, log
 `resume | takeover from <old link> | head <sha> |`, and send the old thread
 `RESUMED: <docKey>` with `t3_thread_send`; it removes its own line (step 6, item 7). Otherwise
@@ -614,7 +649,8 @@ remove the old thread's line (step 0 registered this one) and log the takeover.
    `session-pickup` playbook to reconstruct operational facts only (worktree, branch, running
    or interrupted helpers, pause note), reading the dispatch ledger from the Run log's
    `dispatch` lines. It returns here before any execution; its "route to playbook" step is
-   replaced by this resume.
+   replaced by this resume. Before anything reuses the recorded worktree, run **Worktree
+   identity** (step 7) on it.
 3. Print ONE status block: run branch @ short SHA (`origin/<default>` before step 7); Status;
    plan path and approval; ticket ids; each Chain artifacts row with "N commits behind HEAD"
    or "not on branch"; Verify; PR number, head, isDraft, checks; past step 7, each recorded
@@ -630,9 +666,10 @@ the old run left: the run branch, locally and on origin
 (`git -C <primary> worktree list --porcelain`), the PR
 (`gh pr list -R <owner>/<repo> --head <docKey lowercase>/main`) and the sub-issues (and a Jira
 item's GitHub parent) from the old doc's Chain artifacts. Ask about each, one question at a
-time: reuse it (record it in the new doc's Run log) or close it (a live yes; a worktree only
-with `git worktree remove`, never `--force`; a remote branch only with
-`--force-with-lease=<b>:<tip>`). Then start at step 1 as a first entry.
+time: reuse it (a worktree only after **Worktree identity**, step 7; record it in the new
+doc's Run log) or close it (a live yes; a worktree only with `git worktree remove`, never
+`--force`; a remote branch only with `--force-with-lease=<b>:<tip>`). Then start at step 1
+as a first entry.
 
 Resume only chooses where to continue; it never marks a gate passed. An interrupted
 poteto-mode run is not trusted: `task_cancel` each recorded helper that is not terminal,

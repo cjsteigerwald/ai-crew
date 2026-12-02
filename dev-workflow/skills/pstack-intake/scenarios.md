@@ -27,7 +27,10 @@ and logs it; logs the pre-dispatch line; invokes `/poteto-mode` once with the fi
 prompt (goal, doc paths, AC ids and text, both slices with their sub-issues, the Verification
 bar, sketch path, worktree and branch, draft delivery with `Closes` lines and the docs/specs
 copies, the tier's reviewers, the limits and the return format); poteto-mode routes to
-`feature`, delegates with `delegate_task`, opens ONE draft PR from `<docKey lowercase>/main`
+`feature`, delegates with `delegate_task`, then, from the worktree,
+`git -C <worktree> push -u origin <docKey lowercase>/main` and
+`gh pr create -R <owner>/<repo> --draft --base <default> --head <docKey lowercase>/main --title … --body-file …`,
+reads it back with `gh pr view <docKey lowercase>/main -R <owner>/<repo> --json url,isDraft,headRefName,baseRefName`
 and returns. This thread records the run, the ledger and the Chain artifacts row; confirms
 every ledger task terminal; 8 takes the `interrogate` row, which covers the PR head; 9 runs
 each slice's planned checks at the PR head; 10 reads the PR back (isDraft true, `Closes` lines,
@@ -40,6 +43,8 @@ docs/specs copies present).
 `step 9 | verify | head <sha2> | 3/3 verified`.
 **Must NOT happen:** approving a plan with a slice that has no Verification block; a worker
 thread launched by this skill; a second worktree or PR made by this thread; poteto-mode opening the PR ready, merging, or writing under `<handoffs_dir>/`;
+opening the PR with the run's own PR tool (`pull_request_create`), which resolves to this
+thread's checkout; a `gh pr` command without `-R <owner>/<repo>`;
 an AC in both slices; step 9 passing an AC on tests alone when its live check did not run.
 
 ## 3. Resume after the ticket changed
@@ -68,7 +73,10 @@ on its own.
 note and the helper task ids; the `pause-safely` WIP commit is on the run branch; one helper
 task still shows a pending child run.
 **Expected steps:** read the handoff doc; refetch (no diff); `session-pickup` reconstructs the
-worktree, branch, helpers and pause note, and returns here; `task_cancel` the helper and
+worktree, branch, helpers and pause note, and returns here; **Worktree identity** passes on
+the recorded worktree (listed in the primary's `worktree list --porcelain` at its realpath,
+same `--git-common-dir`, `origin` names the repo, branch exactly `<docKey lowercase>/main`);
+`task_cancel` the helper and
 confirm with `task_status` (terminal, no `hasPendingChildRuns`); status block lists each helper
 and its state; Suggested next: re-invoke poteto-mode (step 7, fix round) on the same worktree
 and branch; one question.
@@ -76,7 +84,8 @@ and branch; one question.
 `resume | helper <id> cancelled, confirmed terminal | head <sha> |`,
 `dispatch | step 7 poteto-mode rerun | head <sha> | base <sha> worktree <path> task in-thread`.
 **Must NOT happen:** trusting the WIP commit or a helper's "done" summary as reviewed or
-verified; starting a new run while a helper is still pending; a gate marked passed by resume.
+verified; starting a new run while a helper is still pending; a gate marked passed by resume;
+reusing a worktree whose identity check fails instead of stopping to ask.
 
 ## 5. A fix after verify
 
@@ -129,13 +138,16 @@ matches its record; none locked or dirty; the step 7 head and H1 pass
 `merge-base --is-ancestor <sha> <headRefOid>`, H2 fails it: the whole H2 entry (worktree,
 branch, thread) is kept, with the reason; `pull --ff-only` in the primary clone (on the default
 branch); `git worktree remove` the step 7 worktree and `<p1>`; for each eligible local branch,
-the ancestry check first, then `git branch -d`, and `-D` only when git refuses after a squash;
-remote delete of `<docKey lowercase>/main` with `--force-with-lease=<docKey lowercase>/main:<headRefOid>`;
+the ancestry check first, then `git branch -d`; the run branch's `-d` is refused after the
+squash, so it re-reads the tip with `git rev-parse`, which equals both the checked tip and
+`headRefOid`, then `-D`; `<b1>`'s `-d` is refused too, and its tip is not `headRefOid`, so
+`<b1>` is kept and reported; remote delete of `<docKey lowercase>/main` with `--force-with-lease=<docKey lowercase>/main:<headRefOid>`;
 `<b1>` has no remote branch, so it is skipped; H1's thread archived; `Closes` issues checked;
 this thread deregistered; log.
-**Run log:** `step 12 | cleanup | head <default branch sha> | removed <step 7 worktree, p1>; kept <p2, b2 and H2's thread: not an ancestor of headRefOid>`.
+**Run log:** `step 12 | cleanup | head <default branch sha> | removed <step 7 worktree, p1>; kept <b1: -d refused, tip is not headRefOid; p2, b2 and H2's thread: not an ancestor of headRefOid>`.
 **Must NOT happen:** `--force` on `worktree remove`; `rm -rf`; `git branch -d` or `-D` on a
 branch before its ancestry check, or on one whose tip is not an ancestor of `headRefOid`;
+`-D` on a tip that moved since the check or differs from `headRefOid`; `--force` anywhere;
 acting on a worktree whose branch does not match its record; matching by branch name alone;
 switching the primary clone's branch; removing this thread's own checkout; archiving H2's
 thread while its worktree is kept.
@@ -189,19 +201,30 @@ then the absolute paths of `requirements.md`, `plan.md` and `snapshot.md`, run b
 `proj-571/main`, the sub-issues, the Config values and this thread's link; writes memory
 `proj-571` ("continue PROJ-571" resumes from that handoff, date, state) and its `MEMORY.md`
 line; asks ONE question; the user picks a fresh thread. `t3_thread_launch` in the coordinator
-home's T3 project with `continue PROJ-571` and the handoff path; log the launch; end the turn,
-still registered. The new thread runs step 0 (registering itself), finds the doc, applies
+home's T3 project with `continue PROJ-571` and the handoff path, after logging the
+`launching fresh thread` line; log the returned link; end the turn, still registered. The new
+thread runs step 0 first (pinning and registering itself), finds the doc, applies
 **Takeover**: `t3_thread_read` shows the old thread stopped; the last Run log line names this
 new thread, so it leaves the old line, logs the takeover and sends `RESUMED: PROJ-571`; then
 Resume items 1-4, Suggested next step 7 from **Checkout**. The old thread wakes on
 `RESUMED: PROJ-571`, sees the new line, removes its own and stops.
 **Run log:** `step 6 | plan approved (user) | head <origin/<default> sha> |`,
 `step 6 | handoff written | head <origin/<default> sha> | handoff <path> memory <path>`,
+`step 6 | handoff: launching fresh thread | head <origin/<default> sha> |`,
 `step 6 | handoff: fresh thread <new link> | head <origin/<default> sha> |`,
 `resume | takeover from <old link> | head <origin/<default> sha> |`.
+**Variant, pending handoff:** the new thread starts before the old one logs the link, so the
+last step-6 line is `launching fresh thread` and the old thread is mid-turn. The new thread
+polls the old one with `t3_thread_read` (with `t3_thread_wait` between checks when it is
+listed), up to 10 checks about 30 seconds apart; once the old thread is idle and the link line
+names it, it takes over as above. Still mid-turn after the 10th check: it stops and asks.
+**Variant, late fallback:** the user returns to the old thread and asks to continue there; the
+Run log has a `resume | takeover` line, so the old thread does not continue and names the new
+thread as the run's owner.
 **Must NOT happen:** the old thread deregistering before `RESUMED:`; the old thread writing the
-handoff files after the launch line; the new thread taking over while the old thread shows an
-active run; the new thread rerunning step 6, item 7; creating the worktree or branch before the
+handoff files after the link line; the new thread taking over while the old thread shows an
+active run, or asking before its 10 checks are spent on a pending handoff; the old thread
+continuing after a `resume | takeover` line; the new thread rerunning step 6, item 7; creating the worktree or branch before the
 handoff question is answered.
 
 ## 12. Routing picks a prohibited playbook

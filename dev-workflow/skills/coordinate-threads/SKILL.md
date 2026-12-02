@@ -13,7 +13,7 @@ This session is the **coordinator**: it briefs workers, answers them, checks the
 - `start-cross-repo-task`, if your workspace provides it: picking repos, read-only gates and per-repo instructions. Run it first when workers change repos other than the coordinator home.
 - `add-repo`, if your workspace provides it: when a worker adds a repo to the workspace index.
 
-**Paths.** Resolve these once from crew config: `source "${CLAUDE_PLUGIN_ROOT}/lib/crew-config.sh"`, then `crew_config_get <key>`, and expand a leading `~`. If the library or a key is missing, stop and say so. Below, `<key>` means the resolved absolute path; put only absolute paths in briefs and handoffs, since workers may not have `CLAUDE_PLUGIN_ROOT`.
+**Paths.** Resolve these once from crew config: `source "${CLAUDE_PLUGIN_ROOT}/lib/crew-config.sh"`, then `crew_config_get <key>`, and expand a leading `~`. If the library or a key is missing, stop and say so. If a resolved value is not absolute, has leading or trailing whitespace, or is `/`, stop and say which key is invalid and what it holds; never fall back to the default. Below, `<key>` means the resolved absolute path; put only absolute paths in briefs and handoffs, since workers may not have `CLAUDE_PLUGIN_ROOT`.
 
 | Key | Default |
 |---|---|
