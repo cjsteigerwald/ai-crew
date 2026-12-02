@@ -99,7 +99,9 @@ cover the PR's `headRefOid`.
 `freshness | review, verify invalidated (row head A) | head B |`,
 `step 8 | bounded re-review A..B | head B | resolved`, `step 9 | verify | head B | 4/4 verified`.
 **Must NOT happen:** marking ready on the old rows; editing an AC so the fix passes; reporting
-"behind" for a SHA that a rebase removed (that is "not on branch").
+"behind" for a SHA that a rebase removed (that is "not on branch"); the fix round's prompt
+carrying `Delivery (first run)` or `gh pr create` instead of **Delivery (fix round)** (push to
+the recorded branch, then `gh pr view <n> -R <owner>/<repo>` on the recorded PR).
 
 ## 6. Draft PR with red CI
 
@@ -130,29 +132,35 @@ one slice to avoid sub-issues.
 ## 8. Cleanup after a squash merge
 
 **Given** PR #<n> squash-merged at `headRefOid`; the step 7 worktree is at `headRefOid`; the
-ledger records helper H1 (worktree `<p1>`, branch `<b1>`, landed) and helper H2 (worktree
-`<p2>`, branch `<b2>`, clean, one unlanded commit, never pushed); both tasks terminal.
+ledger records helper H1 (worktree `<p1>`, branch `<b1>`, landed; `<p1>` is already gone and
+the user has since checked `<b1>` out in a worktree of their own, `<p3>`) and helper H2
+(worktree `<p2>`, branch `<b2>`, clean, one unlanded commit, never pushed); both tasks
+terminal.
 **Expected steps:** 12 runs without asking: fetch; `state` is `MERGED`; build ONE eligibility
-set from the Run log (the step 7 entry, H1, H2); each task terminal; each worktree's branch
-matches its record; none locked or dirty; the step 7 head and H1 pass
+set from the Run log (the step 7 entry, H1, H2); each task terminal; the step 7 worktree's
+branch matches its record; `<p1>` has no entry and no directory, so it is already removed (not
+a mismatch); none locked or dirty; the step 7 head and `<b1>` pass
 `merge-base --is-ancestor <sha> <headRefOid>`, H2 fails it: the whole H2 entry (worktree,
 branch, thread) is kept, with the reason; `pull --ff-only` in the primary clone (on the default
-branch); `git worktree remove` the step 7 worktree and `<p1>`; for each eligible local branch,
-the ancestry check first, then `git branch -d`; the run branch's `-d` is refused after the
-squash, and its checked tip equals `headRefOid`, so it runs
-`git update-ref -d refs/heads/<docKey lowercase>/main <headRefOid>`, which deletes it only
-while the tip still equals that SHA; `<b1>`'s `-d` is refused too, and its tip is not `headRefOid`, so
-`<b1>` is kept and reported; remote delete of `<docKey lowercase>/main` with `--force-with-lease=<docKey lowercase>/main:<headRefOid>`;
-`<b1>` has no remote branch, so it is skipped; H1's thread archived; `Closes` issues checked;
-this thread deregistered; log.
-**Run log:** `step 12 | cleanup | head <default branch sha> | removed <step 7 worktree, p1>; kept <b1: -d refused, tip is not headRefOid; p2, b2 and H2's thread: not an ancestor of headRefOid>`.
-**Must NOT happen:** `--force` on `worktree remove`; `rm -rf`; `git branch -d` or `-D` on a
-branch before its ancestry check, or on one whose tip is not an ancestor of `headRefOid`;
-`git branch -D`; `update-ref -d` without the checked tip as its old value, or on a tip that
-differs from `headRefOid`; `--force` anywhere;
-acting on a worktree whose branch does not match its record; matching by branch name alone;
-switching the primary clone's branch; removing this thread's own checkout; archiving H2's
-thread while its worktree is kept.
+branch); `git worktree remove` the step 7 worktree (`<p1>` needs nothing); then item 5 for
+each eligible local branch, reading its tip once:
+the run branch's tip is `headRefOid`, an ancestor of itself, and no worktree has it checked out
+any more, so `git update-ref -d refs/heads/<docKey lowercase>/main <headRefOid>` deletes it
+only while the tip still equals that SHA; `<b1>`'s tip passes the ancestry check, but
+`git worktree list --porcelain` shows `branch refs/heads/<b1>` at `<p3>`, so `<b1>` is kept
+and reported, and by the "a later failure makes an entry kept" rule (item 2) the whole H1
+entry is kept from here on; remote delete of `<docKey lowercase>/main` with
+`--force-with-lease=<docKey lowercase>/main:<headRefOid>`; nothing for H1 or H2 in items 6-7, so
+H1's and H2's threads stay; `Closes` issues checked; no kept entry is running, so this thread
+is deregistered; log.
+**Run log:** `step 12 | cleanup | head <default branch sha> | removed <step 7 worktree, run branch>; kept <b1 and H1's thread: <b1> checked out at <p3>; p2, b2 and H2's thread: not an ancestor of headRefOid>`.
+**Must NOT happen:** a bare `--force`, `-f`, or `branch -D` anywhere (`--force-with-lease`
+on the remote delete is required, not forbidden); `git branch -d` on any branch (item 5
+deletes only with `update-ref -d`); `rm -rf`; `update-ref -d` without the tip read once as its
+old value, or before the ancestry and checkout checks pass; deleting a branch a worktree has
+checked out; archiving H1's thread while `<b1>` is kept, or H2's thread while its worktree is
+kept; acting on a worktree whose branch does not match its record; matching by branch name
+alone; switching the primary clone's branch; removing this thread's own checkout.
 
 ## 9. Requirements change during the poteto-mode run
 
@@ -195,39 +203,50 @@ closing the GitHub issues by hand before the merge.
 
 ## 11. Handoff to a fresh thread
 
-**Given** step 6, item 6 logged plan approval for `PROJ-571`; this thread's context is large;
-the session has a memory directory.
-**Expected steps:** step 6, item 7 writes `<handoffs_dir>/PROJ-571/handoff.md`, first body line
+**Given** step 6, item 6 logged plan approval for `PROJ-571`; this thread holds the **Owner
+lock** at generation 1 (claimed in step 1); its context is large; the session has a memory
+directory.
+**Expected steps:** step 6, item 7 checks the lock (**Hold**) and writes
+`<handoffs_dir>/PROJ-571/handoff.md`, first body line
 `Role: intake runner. Resume with dev-workflow:pstack-intake ("continue PROJ-571"); next step 7.`,
 then the absolute paths of `requirements.md`, `plan.md` and `snapshot.md`, run branch
 `proj-571/main`, the sub-issues, the Config values and this thread's link; writes memory
 `proj-571` ("continue PROJ-571" resumes from that handoff, date, state) and its `MEMORY.md`
-line; asks ONE question; the user picks a fresh thread. `t3_thread_launch` in the coordinator
-home's T3 project with `continue PROJ-571` and the handoff path, after logging the
-`launching fresh thread` line; log the returned link; end the turn, still registered. The new
-thread runs step 0 first (pinning and registering itself), finds the doc, applies
-**Takeover**: `t3_thread_read` shows the old thread stopped; the last Run log line names this
-new thread, so it leaves the old line, logs the takeover and sends `RESUMED: PROJ-571`; then
-Resume items 1-4, Suggested next step 7 from **Checkout**. The old thread wakes on
-`RESUMED: PROJ-571`, sees the new line, removes its own and stops.
-**Run log:** `step 6 | plan approved (user) | head <origin/<default> sha> |`,
+line; asks ONE question; the user picks a fresh thread. It logs the `launching fresh thread`
+line, runs `t3_thread_launch` in the coordinator home's T3 project with `continue PROJ-571` and
+the handoff path, logs the returned link, and only then releases the lock
+(`rm <lock>/owner`, `rmdir <lock>`); it ends the turn, still registered. The new thread runs
+step 0 first (pinning and registering itself), finds the doc, and applies **Takeover**: the
+last step-6 line is the link line naming it, so it claims the lock with `mkdir <lock>`
+(generation 2), logs the claim and the takeover, and removes the old thread's line from
+`active-coordinators.md`; then Resume items 1-4, Suggested next step 7 from **Checkout**.
+**Run log:** `owner | claimed gen 1 | head <origin/<default> sha> | thread <old link>` (step 1),
+`step 6 | plan approved (user) | head <origin/<default> sha> |`,
 `step 6 | handoff written | head <origin/<default> sha> | handoff <path> memory <path>`,
 `step 6 | handoff: launching fresh thread | head <origin/<default> sha> |`,
 `step 6 | handoff: fresh thread <new link> | head <origin/<default> sha> |`,
-`resume | takeover from <old link> | head <origin/<default> sha> |`.
+`owner | claimed gen 2 | head <origin/<default> sha> | thread <new link>`,
+`resume | takeover from <old link> gen 2 | head <origin/<default> sha> |`.
 **Variant, pending handoff:** the new thread starts before the old one logs the link, so the
-last step-6 line is `launching fresh thread` and the old thread is mid-turn. The new thread
-polls the old one with `t3_thread_read` (with `t3_thread_wait` between checks when it is
-listed), up to 10 checks about 30 seconds apart; once the old thread is idle and the link line
-names it, it takes over as above. Still mid-turn after the 10th check: it stops and asks.
-**Variant, late fallback:** the user returns to the old thread and asks to continue there; the
-Run log has a `resume | takeover` line, so the old thread does not continue and names the new
-thread as the run's owner.
-**Must NOT happen:** the old thread deregistering before `RESUMED:`; the old thread writing the
-handoff files after the link line; the new thread taking over while the old thread shows an
-active run, or asking before its 10 checks are spent on a pending handoff; the old thread
-continuing after a `resume | takeover` line; the new thread rerunning step 6, item 7; creating the worktree or branch before the
-handoff question is answered.
+last step-6 line is `launching fresh thread` and its `mkdir <lock>` fails: the old thread still
+holds the lock. It retries the claim up to 10 times about 30 seconds apart (with
+`t3_thread_wait` on the old thread between tries when it is listed); once the old thread has
+logged the link naming it and released, the claim succeeds and it takes over as above. Still
+failing after the 10th try: it stops and asks.
+**Variant, late fallback:** the user returns to the old thread and asks to continue there. The
+old thread first claims the lock with `mkdir`. The new thread holds it, so the claim fails: the
+old thread names the new thread (from `<lock>/owner`) as the run's owner and stops. Had the new
+thread never claimed it, the claim succeeds, the old thread re-reads the Run log, finds nothing
+after its link line, logs `step 6 | handoff: continued here (user)` and goes to step 7.
+**Variant, stale owner:** a later "continue PROJ-571" in a third thread finds the lock held by
+an idle thread: **Stale lock** moves it to `owner.lock.stale-<gen>` and claims the next
+generation; the idle thread's next **Hold** check fails and it stops.
+**Must NOT happen:** any write to the run state, any dispatch, or any PR or ticket write by a
+thread whose `<lock>/owner` does not name it; the old thread writing anything after it
+releases the lock; the old thread releasing before it logs the link; the new thread writing
+before its claim succeeds, or asking before its 10 tries are spent on a pending handoff; the old
+thread continuing after a failed claim; `mkdir -p` for the lock; the new thread rerunning step
+6, item 7; creating the worktree or branch before the handoff question is answered.
 
 ## 12. Routing picks a prohibited playbook
 

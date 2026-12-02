@@ -2,7 +2,7 @@
 
 Copy the block to `<handoffs_dir>/<docKey>/requirements.md`, with `<handoffs_dir>` and every
 other Config path written as an absolute path. Only the intake thread
-writes it; poteto-mode and delegates report their rows and Run log lines. Step 7 copies it into
+holding the Owner lock writes it; poteto-mode and delegates report their rows and Run log lines. Step 7 copies it into
 the target repo as `docs/specs/<docKey>-requirements.md`, a snapshot at PR time. Fill every section; a section
 with nothing to say gets "None" with a reason. No secrets or token values.
 
@@ -88,7 +88,7 @@ Repo checks: `<lint/test/build commands>` -> <pass/fail> @<sha>
 | pr | <base branch> | <sha> | #<n>, head <docKey lowercase>/main, isDraft true, checks <state> | <date> |
 
 ## Run log
-- <date time> | <step n / resume / freshness / pause / cancel / dispatch> | <event> | head <sha or -> | <note>
+- <date time> | <step n / resume / freshness / pause / cancel / dispatch / owner> | <event> | head <sha or -> | <note>
 ```
 
 ## plan.md skeleton
