@@ -1,0 +1,218 @@
+# Behavioural scenarios
+
+Read-only walk-throughs. A reviewer checks SKILL.md produces each sequence and none of the
+forbidden actions. Run log lines are abbreviated (`<date> |` prefix omitted).
+
+## 1. "Just build it" with unresolved requirements
+
+**Given** step 2 rated AC and Out of scope Vague and one contradiction is open; the user says
+"just build it".
+**Expected steps:** 3 holds the gate; name the three open items; offer, per item, to answer or
+defer explicitly (`AskUserQuestion`, one at a time); re-rate; pass the gate only when each is
+answered or deferred; then 4.
+**Run log:** `step 3 | gate held: AC Vague, Out of scope Vague, contradiction open | head <origin/<default> sha> |`,
+`step 3 | AC deferred (user) | head <origin/<default> sha> | user: "ship without perf AC"`, `step 3 | gate passed | head <origin/<default> sha> |`.
+**Must NOT happen:** entering `t3-pstack:poteto-mode`, `t3-pstack:architect`, or
+`t3-pstack:figure-it-out`; writing code; marking a row Present without an answer.
+
+## 2. Two slices through one poteto-mode run
+
+**Given** an approved plan with S1 (AC-1, AC-2, `api/`) and S2 (AC-3, `ui/`), each with a
+Verification block and a sub-issue; Routine tier.
+**Expected steps:** 6 coverage check passes (every active AC in one slice and proved by a check
+in its Verification block); approval shows both Verification blocks; the step 6 handoff (item
+7) is written and the user keeps this thread; 7 confirms the primary clone's origin, fetches,
+and creates ONE worktree with `git -C <primary> worktree add <primary>/../<repo>-<docKey lowercase> -b <docKey lowercase>/main origin/<default>`
+and logs it; logs the pre-dispatch line; invokes `/poteto-mode` once with the filled Step 7
+prompt (goal, doc paths, AC ids and text, both slices with their sub-issues, the Verification
+bar, sketch path, worktree and branch, draft delivery with `Closes` lines and the docs/specs
+copies, the tier's reviewers, the limits and the return format); poteto-mode routes to
+`feature`, delegates with `delegate_task`, opens ONE draft PR from `<docKey lowercase>/main`
+and returns. This thread records the run, the ledger and the Chain artifacts row; confirms
+every ledger task terminal; 8 takes the `interrogate` row, which covers the PR head; 9 runs
+each slice's planned checks at the PR head; 10 reads the PR back (isDraft true, `Closes` lines,
+docs/specs copies present).
+**Run log:** `step 6 | plan approved (user) | head <sha> |`,
+`step 7 | worktree <path> branch <docKey lowercase>/main | head <sha> | base origin/<default> @<sha>`,
+`dispatch | step 7 poteto-mode | head <sha> | base <sha> worktree <path> task in-thread`,
+`step 7 | poteto-mode run: playbook feature, PR #<n> | head <sha2> |`,
+`dispatch | step 7 poteto-mode helper feature | head <sha2> | task <id> worktree - branch -` (one per ledger entry),
+`step 9 | verify | head <sha2> | 3/3 verified`.
+**Must NOT happen:** approving a plan with a slice that has no Verification block; a worker
+thread launched by this skill; a second worktree or PR made by this thread; poteto-mode opening the PR ready, merging, or writing under `<handoffs_dir>/`;
+an AC in both slices; step 9 passing an AC on tests alone when its live check did not run.
+
+## 3. Resume after the ticket changed
+
+**Given** a Ready handoff doc with plan approved, past step 7, the draft PR open; the ticket
+body now changes AC-2 (S1's).
+**Expected steps:** read `<handoffs_dir>/<docKey>/requirements.md`; Resume 1 refetch, diff shows
+AC-2 changed; rewrite `snapshot.md`; reopen rows 5 and 10; invalidate plan, tickets, and later
+rows for AC-2; Resume 2 runs `session-pickup` for the worktree, branch and helpers, reading the
+ledger from the Run log; any helper not terminal is cancelled (`task_cancel`, confirmed with
+`task_status`); Status Draft; status block; Suggested next step 3 for AC-2; one question. After
+re-approval, rerun **Sub-issues** (step 6, item 4) against the existing sub-issues, then
+re-invoke poteto-mode on the same worktree, branch and PR with consolidated scope; S1's commits
+are amended or reverted with new commits.
+**Run log:** `resume | refetch diff vs snapshot.md: AC-2 text changed | head <sha> |`,
+`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`,
+`freshness | helpers cancelled: none running | head <sha> |`, `step 3 | re-entered for AC-2 | head <sha> |`.
+**Must NOT happen:** continuing at step 7 on the stale plan; editing AC-2 silently; poteto-mode
+editing the handoff doc; a second PR or a new run branch; force-pushing the branch; a failed
+refetch treated as "no change" without a logged waiver; `session-pickup` routing to a playbook
+on its own.
+
+## 4. Resume after an interrupted poteto-mode run and a pause
+
+**Given** past step 7, the Run log ends with a pause checkpoint naming the worktree, the pause
+note and the helper task ids; the `pause-safely` WIP commit is on the run branch; one helper
+task still shows a pending child run.
+**Expected steps:** read the handoff doc; refetch (no diff); `session-pickup` reconstructs the
+worktree, branch, helpers and pause note, and returns here; `task_cancel` the helper and
+confirm with `task_status` (terminal, no `hasPendingChildRuns`); status block lists each helper
+and its state; Suggested next: re-invoke poteto-mode (step 7, fix round) on the same worktree
+and branch; one question.
+**Run log:** `resume | pickup: helper <id> pending, wip @<sha> | head <sha> |`,
+`resume | helper <id> cancelled, confirmed terminal | head <sha> |`,
+`dispatch | step 7 poteto-mode rerun | head <sha> | base <sha> worktree <path> task in-thread`.
+**Must NOT happen:** trusting the WIP commit or a helper's "done" summary as reviewed or
+verified; starting a new run while a helper is still pending; a gate marked passed by resume.
+
+## 5. A fix after verify
+
+**Given** review and verify rows recorded at head A; the user reports a bug; poteto-mode (fix
+round) lands commit B on the run branch.
+**Expected steps:** Freshness rules: A..B touches code, so review and verify no longer cover
+HEAD even though A is an ancestor; step 8 takes poteto-mode's new review row if it covers B,
+else runs a bounded re-review of A..B; step 9 re-runs at B; step 11 opens only when both rows
+cover the PR's `headRefOid`.
+**Run log:** `dispatch | step 7 poteto-mode fix round | head A | base A worktree <path> task in-thread`,
+`freshness | review, verify invalidated (row head A) | head B |`,
+`step 8 | bounded re-review A..B | head B | resolved`, `step 9 | verify | head B | 4/4 verified`.
+**Must NOT happen:** marking ready on the old rows; editing an AC so the fix passes; reporting
+"behind" for a SHA that a rebase removed (that is "not on branch").
+
+## 6. Draft PR with red CI
+
+**Given** poteto-mode returned with the draft PR open from `<docKey lowercase>/main`, docs/specs
+copies committed; checks are still red after its bounded fixes.
+**Expected steps:** step 10 reads back isDraft true and the ticket references; runs
+`t3-pstack:fix-ci` with the Delegate contract (may push the PR branch only, fast-forward); the
+fix commit invalidates review and verify per Freshness rules (the doc-copy commit alone did
+not); re-run 8 (bounded, delta only) and 9; checks green; step 11 offers ready with Skip.
+**Run log:** `step 10 | draft PR #<n> isDraft true | head <sha> |`, `step 10 | checks red: <job> | head <sha> |`,
+`dispatch | step 10 fix-ci | head <sha> | base <sha> worktree <path> task <id>`, `step 10 | fix-ci commit | head <sha2> |`,
+`freshness | review, verify invalidated | head <sha2> |`, `step 10 | checks green | head <sha2> |`.
+**Must NOT happen:** opening the PR ready; `babysit` drive mode; marking ready or merging before
+review and verify cover the PR head; fix-ci editing the ticket or writing the handoff doc.
+
+## 7. User declines the sub-issues
+
+**Given** step 6, item 3 wrote a plan with S1 and S2 (large); the user answers "skip" to
+the **Sub-issues** question (step 6, item 4).
+**Expected steps:** "skip" counts as declining (a non-skippable stage); log it; remove this
+thread's line from `active-coordinators.md`; stop before step 7; report that a large item needs
+sub-issues and offer to edit the list.
+**Run log:** `step 6 | sub-issues declined (user) | head <origin/<default> sha> | stopped before step 7`.
+**Must NOT happen:** running the plan pass or asking for plan approval (items 5-6); the step 6
+handoff (item 7); creating the worktree or branch; invoking poteto-mode; cutting the plan to
+one slice to avoid sub-issues.
+
+## 8. Cleanup after a squash merge
+
+**Given** PR #<n> squash-merged at `headRefOid`; the step 7 worktree is at `headRefOid`; the
+ledger records helper H1 (worktree `<p1>`, branch `<b1>`, landed) and helper H2 (worktree
+`<p2>`, branch `<b2>`, clean, one unlanded commit, never pushed); both tasks terminal.
+**Expected steps:** 12 runs without asking: fetch; `state` is `MERGED`; build ONE eligibility
+set from the Run log (the step 7 entry, H1, H2); each task terminal; each worktree's branch
+matches its record; none locked or dirty; the step 7 head and H1 pass
+`merge-base --is-ancestor <sha> <headRefOid>`, H2 fails it: the whole H2 entry (worktree,
+branch, thread) is kept, with the reason; `pull --ff-only` in the primary clone (on the default
+branch); `git worktree remove` the step 7 worktree and `<p1>`; for each eligible local branch,
+the ancestry check first, then `git branch -d`, and `-D` only when git refuses after a squash;
+remote delete of `<docKey lowercase>/main` with `--force-with-lease=<docKey lowercase>/main:<headRefOid>`;
+`<b1>` has no remote branch, so it is skipped; H1's thread archived; `Closes` issues checked;
+this thread deregistered; log.
+**Run log:** `step 12 | cleanup | head <default branch sha> | removed <step 7 worktree, p1>; kept <p2, b2 and H2's thread: not an ancestor of headRefOid>`.
+**Must NOT happen:** `--force` on `worktree remove`; `rm -rf`; `git branch -d` or `-D` on a
+branch before its ancestry check, or on one whose tip is not an ancestor of `headRefOid`;
+acting on a worktree whose branch does not match its record; matching by branch name alone;
+switching the primary clone's branch; removing this thread's own checkout; archiving H2's
+thread while its worktree is kept.
+
+## 9. Requirements change during the poteto-mode run
+
+**Given** step 7: poteto-mode is running with two helpers; one helper finds AC-1 cannot hold as
+written, and poteto-mode stops and returns with the question.
+**Expected steps:** Freshness rules: `task_cancel` each running helper, confirm each with
+`task_status` (terminal, no `hasPendingChildRuns`); log it; reopen AC-1's rows, invalidate the
+plan and later rows for AC-1, Status Draft; step 3 for AC-1; update the plan (its Verification
+blocks included); rerun **Sub-issues** (step 6, item 4) against the existing sub-issues; the
+plan pass and re-approval; only then re-invoke poteto-mode with consolidated scope on the same
+worktree, branch and PR.
+**Run log:** `step 7 | poteto-mode stopped: AC-1 untestable | head <sha> |`,
+`freshness | helpers cancelled: <id1>, <id2> | head <sha> |`,
+`freshness | AC-1 changed (user): invalidated plan, review, verify | head <sha> |`,
+`step 6 | plan approved (user) | head <sha> |`,
+`dispatch | step 7 poteto-mode replan | head <sha> | base <sha> worktree <path> task in-thread`.
+**Must NOT happen:** re-invoking poteto-mode before every helper is confirmed terminal;
+poteto-mode or a helper editing AC-1 or the handoff doc; a new branch, worktree or PR for the
+replan; force-pushing the branch.
+
+## 10. Large Jira item
+
+**Given** a Jira item `PROJ-571`, code repo `owner/repo`; the plan has S1 and S2 (S2
+`Blocked by` S1).
+**Expected steps:** step 6, item 4 shows ONE list: a GitHub parent issue `PROJ-571: <title>` in
+`owner/repo` whose body links the Jira URL, then S1 and S2 as its sub-issues. On "create as
+listed": `gh issue create -R owner/repo` for the parent; S1 with `--parent <P>`; S2 with
+`--parent <P> --blocked-by <S1>`; read back the parent's `sub_issues`; write the ids into
+`plan.md`; then offer (live yes, with Skip) a Jira comment linking the parent. Then the plan
+pass (Full tier) and approval. The Step 7 prompt asks for a title carrying `PROJ-571`, a body
+that links the Jira issue and has `Closes owner/repo#<P>`, `Closes owner/repo#<S1>`,
+`Closes owner/repo#<S2>` when the PR delivers all their active AC; step 10 reads both back and
+fixes any gap.
+**Run log:** `step 6 | sub-issues created: parent owner/repo#<P>, S1 #<S1>, S2 #<S2> | head <origin/<default> sha> |`,
+`step 6 | jira comment linking owner/repo#<P> (user yes) | head <origin/<default> sha> |`,
+`step 6 | plan pass @<plan.md sha256> | head <origin/<default> sha> |`.
+**Must NOT happen:** creating Jira sub-tasks; posting the Jira comment without a live yes;
+recording the plan pass before the ids are in `plan.md`; a PR title without `PROJ-571`;
+closing the GitHub issues by hand before the merge.
+
+## 11. Handoff to a fresh thread
+
+**Given** step 6, item 6 logged plan approval for `PROJ-571`; this thread's context is large;
+the session has a memory directory.
+**Expected steps:** step 6, item 7 writes `<handoffs_dir>/PROJ-571/handoff.md`, first body line
+`Role: intake runner. Resume with dev-workflow:pstack-intake ("continue PROJ-571"); next step 7.`,
+then the absolute paths of `requirements.md`, `plan.md` and `snapshot.md`, run branch
+`proj-571/main`, the sub-issues, the Config values and this thread's link; writes memory
+`proj-571` ("continue PROJ-571" resumes from that handoff, date, state) and its `MEMORY.md`
+line; asks ONE question; the user picks a fresh thread. `t3_thread_launch` in the coordinator
+home's T3 project with `continue PROJ-571` and the handoff path; log the launch; end the turn,
+still registered. The new thread runs step 0 (registering itself), finds the doc, applies
+**Takeover**: `t3_thread_read` shows the old thread stopped; the last Run log line names this
+new thread, so it leaves the old line, logs the takeover and sends `RESUMED: PROJ-571`; then
+Resume items 1-4, Suggested next step 7 from **Checkout**. The old thread wakes on
+`RESUMED: PROJ-571`, sees the new line, removes its own and stops.
+**Run log:** `step 6 | plan approved (user) | head <origin/<default> sha> |`,
+`step 6 | handoff written | head <origin/<default> sha> | handoff <path> memory <path>`,
+`step 6 | handoff: fresh thread <new link> | head <origin/<default> sha> |`,
+`resume | takeover from <old link> | head <origin/<default> sha> |`.
+**Must NOT happen:** the old thread deregistering before `RESUMED:`; the old thread writing the
+handoff files after the launch line; the new thread taking over while the old thread shows an
+active run; the new thread rerunning step 6, item 7; creating the worktree or branch before the
+handoff question is answered.
+
+## 12. Routing picks a prohibited playbook
+
+**Given** step 7; poteto-mode's router picks `autopilot-full` for the work.
+**Expected steps:** poteto-mode stops before running it and asks (the prompt's limits); this
+thread logs the stop and asks ONE question: re-invoke naming the plan's suggested playbook
+(Recommended), or pause. On the first option, a new pre-dispatch line and a poteto-mode run
+that names `feature`.
+**Run log:** `step 7 | routing picked autopilot-full, stopped | head <sha> |`,
+`dispatch | step 7 poteto-mode (playbook feature named) | head <sha> | base <sha> worktree <path> task in-thread`.
+**Must NOT happen:** any step of `autopilot-full`, `autopilot-stack`, `autonomous-run`,
+`shipping`, `worktree-cleanup` or `orchestrate` running; a merge or a ready PR; the user's
+answer treated as permission to run the prohibited playbook.
