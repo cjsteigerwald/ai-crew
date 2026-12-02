@@ -42,8 +42,13 @@ Rules when active (paths: `~` expanded, relative against payload cwd, realpath'd
                  --ff-only. Anything else (checkout, switch, reset, commit, stash,
                  update-ref, a merge or pull without --ff-only, a git alias ...) is denied
                  there, and so is any option that makes an allowed command write a file or
-                 run a program: -c, --config-env, --exec-path=, --upload-pack, --receive-pack,
-                 --exec, -u (fetch/pull/ls-remote), --output, -o, --ext-diff, --textconv.
+                 run a program: -c (also attached, -c<name>=<value>), --config-env,
+                 --exec-path=, --upload-pack, --receive-pack, --exec, -u and
+                 --update-head-ok (fetch/pull/ls-remote), --output, --output-directory,
+                 --ext-diff, --textconv. git accepts a unique prefix of a long option
+                 (`--upload-pa=` runs as --upload-pack), so any `--` name of 4 or more
+                 characters that begins one of them is denied too (`--text`, a full
+                 option of its own, excepted).
                  The primary home counts as targeted when the -C dir, the --git-dir or the
                  --work-tree resolves there (relative ones against the -C dir, as git
                  does). Home worktrees keep the worktree rules.
@@ -55,7 +60,10 @@ Rules when active (paths: `~` expanded, relative against payload cwd, realpath'd
                  github.com). That origin is read with `git remote get-url` (local, 2 s
                  timeout, inherited GIT_DIR-style variables removed); when it cannot be read
                  or parsed, the call is DENIED -- the one fail-closed rule, since a
-                 coordinator never opens a PR elsewhere.
+                 coordinator never opens a PR elsewhere. When the same command line sets
+                 GH_HOST or GH_REPO (`GH_HOST=x gh ...`, `env GH_REPO=x gh ...`, or an
+                 earlier assignment or export), a hostless -R is denied (the gate cannot
+                 know the host gh will use), and so is `gh pr create` with GH_REPO and no -R.
 
 Layout: keys workspace_root, coordinator_home, handoffs_dir and t3_worktrees_dir of the
 crew config file, resolved like lib/crew-config.sh: $CREW_CONFIG_FILE, else
@@ -170,10 +178,16 @@ GIT_CONTENT = frozenset(("show", "diff", "blame", "grep", "cat-file", "ls-files"
 GIT_OPTS_WITH_VALUE = frozenset(("-C", "-c", "--git-dir", "--work-tree", "--namespace",
                                  "--super-prefix", "--config-env"))
 # Options that make an allowed command write a file or run a program: denied in the
-# primary home on any subcommand (name before any `=`). -u is checked per subcommand.
+# primary home on any subcommand (name before any `=`), and so is any unique-prefix
+# abbreviation of one (_bad_long_opt). -u/--update-head-ok are checked per subcommand.
+# `-o` is not listed: it is read-only for ls-files and grep, and push's -o only passes
+# a string to the server.
 PRIMARY_HOME_BAD_OPTS = frozenset(("--upload-pack", "--receive-pack", "--exec", "--output",
-                                   "--output-directory", "-o", "--ext-diff", "--textconv"))
+                                   "--output-directory", "--ext-diff", "--textconv"))
 UPLOAD_PACK_U = frozenset(("fetch", "pull", "ls-remote"))
+# Full options of their own that happen to begin a bad option's name.
+PREFIX_OK = frozenset(("--text",))
+GH_ENV = ("GH_HOST", "GH_REPO")
 RE_GIT_ENV = re.compile(r"^GIT_\w*=")
 EXPORTERS = frozenset(("export", "declare", "typeset", "local", "readonly"))
 # Commands that change files: denied when a TARGET is REPO. For cp and ln only the
@@ -284,12 +298,14 @@ def _expand_tilde(v):
 
 def _valid_layout_value(v):
     """The expanded path for a raw config value, or None when it is invalid. Checked on the
-    RAW value, before any trimming: a string; no leading or trailing whitespace; starts
-    with `/` or `~/`; its last component (text after the final `/`) is a name, not empty,
-    `.` or `..` (so `/`, `/tmp/`, `/.`, `/tmp/..`, `~/` and `~/.` are invalid); and its
-    normpath, then realpath, is not `/`. crew-configure `set` applies the same rule."""
+    RAW value, before any trimming: a string; no leading or trailing whitespace. Then
+    trailing `/`s are removed and the rest must start with `/` or `~/` and end in a name,
+    not `.` or `..` (so `/abs/path/` is valid, while `/`, `//`, `/.`, `/tmp/..`, `~/` and
+    `~/.` are invalid); and its normpath, then realpath, is not `/`. crew-configure `set`
+    applies the same rule."""
     if not isinstance(v, str) or not v or v != v.strip():
         return None
+    v = v.rstrip("/")
     if not (v.startswith("/") or v.startswith("~/")):
         return None
     if v.rsplit("/", 1)[-1] in ("", ".", ".."):
@@ -495,7 +511,9 @@ def _git_parse(args, cur, paths):
         a = args[k]
         k += 1
         name, eq, val = a.partition("=")
-        if name.startswith("-C") and len(name) > 2 and not eq:
+        if a.startswith("-c") and len(a) > 2:
+            name, eq, val = "-c", "=", a[2:]  # attached: -ccore.worktree=/x
+        elif name.startswith("-C") and len(name) > 2 and not eq:
             name, val = "-C", name[2:]
         elif not eq and name in GIT_OPTS_WITH_VALUE:
             val = args[k] if k < len(args) else ""
@@ -542,6 +560,16 @@ def _mutation_targets(cmd, args):
     return targets + operands
 
 
+def _bad_long_opt(name, bad):
+    """True when option `name` (before any `=`) is in bad, or is a `--` abbreviation of 4
+    or more characters of one of bad's long names: git runs a unique prefix as the full
+    option."""
+    if name in bad:
+        return True
+    return (name.startswith("--") and len(name) >= 6 and name not in PREFIX_OK
+            and any(b.startswith("--") and b.startswith(name) for b in bad))
+
+
 def _git_reason(args, cur, paths):
     """Deny reason for `git <args>` in effective dir cur, or None."""
     eff, sub, rest, dirs, globs = _git_parse(args, cur, paths)
@@ -567,11 +595,15 @@ def _git_reason(args, cur, paths):
 
     if primary:
         bad = next((n + ("=" if eq else "") for n, eq in globs
-                    if n == "-c" or n == "--config-env" or (n == "--exec-path" and eq)),
+                    if n == "-c" or _bad_long_opt(n, ("--config-env",))
+                    or (eq and _bad_long_opt(n, ("--exec-path",)))),
                    None)
         if bad is None:
-            bad = next((o for o in opts if o.partition("=")[0] in PRIMARY_HOME_BAD_OPTS
-                        or (o in ("-u", "--update-head-ok") and sub in UPLOAD_PACK_U)),
+            bad = next((o for o in opts
+                        if _bad_long_opt(o.partition("=")[0], PRIMARY_HOME_BAD_OPTS)
+                        or (sub in UPLOAD_PACK_U and (
+                            o == "-u" or _bad_long_opt(o.partition("=")[0],
+                                                       ("--update-head-ok",))))),
                        None)
         if bad is not None:
             return (f"`git ... {bad}` is not allowed in the primary home clone "
@@ -670,8 +702,9 @@ _REPO_SCP = re.compile(r"(?:[^@/:\s]+@)?([A-Za-z0-9.-]+):(?!/)(.*)")
 def _repo_id(value, default_host="github.com"):
     """(host, owner, repo) named by a git remote URL or a gh -R value, or None.
     Forms: https:// and ssh:// URLs, scp-style `git@host:owner/repo`, `host/owner/repo`
-    and `owner/repo` (host default_host). Host and owner are lowercased; a trailing `/`
-    and `.git` are dropped. Anything else, nested groups included, is None."""
+    and `owner/repo` (host default_host; with default_host None, a hostless value is
+    None). Host and owner are lowercased; a trailing `/` and `.git` are dropped. Anything
+    else, nested groups included, is None."""
     if not isinstance(value, str):
         return None
     s = value.strip().strip("'\"")
@@ -682,7 +715,7 @@ def _repo_id(value, default_host="github.com"):
     else:
         parts = s.rstrip("/").split("/")
         host = default_host if len(parts) == 2 else parts.pop(0) if len(parts) == 3 else ""
-    if len(parts) != 2 or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+    if len(parts) != 2 or not host or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
         return None
     owner, repo = parts[0], parts[1].removesuffix(".git")
     if not all(re.fullmatch(_REPO_PART, x) and x.strip(".") for x in (owner, repo)):
@@ -709,12 +742,13 @@ def _home_origin(paths):
     return _repo_id(out.stdout) if out.returncode == 0 else None
 
 
-def _gh_reason(args, cur, paths):
+def _gh_reason(args, cur, paths, env_set=()):
     """Deny reason for `gh <args>`, or None. -R/--repo is lifted out first, wherever it
     sits, so its value is never mistaken for the subcommand. `gh pr create -R` must name
     the home's origin (host/owner/repo; a hostless value means $GH_HOST, else
     github.com, as gh does); an unreadable origin denies it (fail closed, see the module
-    docstring)."""
+    docstring). env_set: the GH_ENV names the command line sets for this call; with one,
+    a hostless -R is denied, and with GH_REPO, so is a missing -R."""
     repo_flag, rest, k = None, [], 0
     while k < len(args):
         a = args[k]
@@ -732,6 +766,14 @@ def _gh_reason(args, cur, paths):
     group, action = (pos + [None, None])[:2]
 
     if group == "pr" and action == "create":
+        if repo_flag is None and "GH_REPO" in env_set:
+            return ("`gh pr create` with GH_REPO set on the command line and no -R cannot "
+                    "be checked: pass -R <host>/<owner>/<repo> instead")
+        if (repo_flag is not None and env_set and _repo_id(repo_flag, None) is None
+                and _repo_id(repo_flag) is not None):
+            return (f"`gh pr create -R {repo_flag}` with {'/'.join(sorted(env_set))} set on "
+                    "the command line cannot be checked: name the host in -R "
+                    "(<host>/<owner>/<repo>)")
         if repo_flag is not None:
             origin = _home_origin(paths)
             if origin is None:
@@ -823,15 +865,16 @@ def _reader_reason(cmd, args, cur, piped, paths, rb):
     return None
 
 
-def _segment_reason(cmd, args, cur, piped, paths, rb):
+def _segment_reason(cmd, args, cur, piped, paths, rb, gh_env=()):
     """Deny reason for one simple command running in effective dir `cur`, or None.
-    piped: the command reads the previous pipeline stage on stdin."""
+    piped: the command reads the previous pipeline stage on stdin. gh_env: the GH_ENV
+    names set for this command (see _gh_reason)."""
     if cmd in CLOUD_CLIS:
         return f"`{cmd}` output is diagnostic content that belongs in a worker"
     if cmd == "git":
         return _git_reason(args, cur, paths)
     if cmd == "gh":
-        return _gh_reason(args, cur, paths)
+        return _gh_reason(args, cur, paths, gh_env)
     if cmd in FILE_MUTATORS:
         for a in _mutation_targets(cmd, args):
             if paths.repo(paths.resolve(a, cur)):
@@ -878,14 +921,24 @@ def _bash_reason(command, cwd, paths, dg, rb):
         return " "
 
     shell = dg._REDIR.sub(strip_redirect, shell)
+    # GH_ENV names assigned or exported by an earlier segment stay set for later gh calls
+    # (over-approx: subshell scope is not restored, as for cd).
+    gh_sticky = set()
+
+    def gh_names(words):
+        return {n for w in words for n in GH_ENV if w.startswith(n + "=")}
+
     for seg, piped in _segments(shell, dg):
         tokens = seg.split()
         before = list(tokens)
         dg._strip_wrappers(tokens)  # drops `VAR=x` prefixes and `env VAR=x` silently
         if not tokens:
+            gh_sticky |= gh_names(before)  # a bare `GH_HOST=x` assignment
             continue
         cmd, args = tokens[0].rsplit("/", 1)[-1], tokens[1:]
         prefix = before[:len(before) - len(tokens)]
+        if cmd in EXPORTERS:
+            gh_sticky |= gh_names(args)
         if ((cmd == "git" and any(RE_GIT_ENV.match(t) for t in prefix))
                 or (cmd in EXPORTERS and any(RE_GIT_ENV.match(a) for a in args))):
             return (f"a GIT_* environment variable on a git call (`{seg.strip()}`) can "
@@ -895,7 +948,8 @@ def _bash_reason(command, cwd, paths, dg, rb):
             cur = None if target == "-" else paths.resolve(target, cur)
             dirs.append(cur)
             continue
-        why = _segment_reason(cmd, args, cur, piped, paths, rb)
+        why = _segment_reason(cmd, args, cur, piped, paths, rb,
+                              gh_sticky | gh_names(prefix))
         if why:
             return why
 

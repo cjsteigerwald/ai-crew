@@ -195,14 +195,19 @@ When active it denies:
   branch deletion.
 - **`gh pr create -R`** unless it names the same host/owner/repo as the coordinator
   home's `origin` (any URL form, or `owner/repo` for `$GH_HOST`, else github.com); when
-  that origin cannot be read, it is denied (the gate's only fail-closed rule).
+  that origin cannot be read, it is denied (the gate's only fail-closed rule). When the
+  command line sets `GH_HOST` or `GH_REPO` (`GH_HOST=x gh ...`, `env GH_REPO=x gh ...`, or
+  an earlier assignment or `export`), a hostless `-R` is denied, and so is `GH_REPO` with
+  no `-R`.
 - **Checkout changes in the primary home clone**: there git may only read, `fetch`,
   `ls-remote`, `pull --ff-only`, `merge --ff-only`, `worktree add/remove/list/prune` (no
   `--force`), `branch -d/-D` and listing, and delete remote branches; `checkout`, `reset`,
   `commit`, `stash`, `update-ref`, any other merge, git aliases and the rest are denied, as
-  are options that write a file or run a program (`-c`, `--config-env`, `--exec-path=`,
-  `--upload-pack`, `--receive-pack`, `--exec`, `--output`, `-o`, `--ext-diff`,
-  `--textconv`, and `-u` on fetch, pull and ls-remote). The primary home counts as the
+  are options that write a file or run a program (`-c`, also attached as `-c<name>=<value>`,
+  `--config-env`, `--exec-path=`, `--upload-pack`, `--receive-pack`, `--exec`, `--output`,
+  `--output-directory`, `--ext-diff`, `--textconv`, and `-u`/`--update-head-ok` on fetch,
+  pull and ls-remote), including any abbreviation of 4 or more letters that git would
+  expand to one of them (`--upload-pa=`). The primary home counts as the
   target when the `-C` dir, `--git-dir` or `--work-tree` resolves there; relative ones
   resolve against the `-C` dir, as git does. Home worktrees are not limited this way.
 - **`GIT_*` environment on git calls**: `GIT_DIR=x git ...`, `env GIT_...=x git ...`, and
@@ -229,9 +234,10 @@ Layout keys, read from the crew config each run (`$CREW_CONFIG_FILE`, else
 | `t3_worktrees_dir` | `~/.t3/worktrees` |
 
 A missing or malformed file, or an invalid value, uses that key's default. A value is
-checked raw, before any trimming: it is invalid when it is empty, has leading or trailing
-whitespace, does not start with `/` or `~/`, ends in `/`, `/.` or `/..` (so `/tmp/..`,
-`/.`, `~/` and `~/.` are invalid), or resolves to `/`.
+checked raw, before any trimming: it is invalid when it is empty or has leading or trailing
+whitespace. Trailing `/`s are then removed, and the rest is invalid when it does not start
+with `/` or `~/`, ends in `/.` or `/..`, or resolves to `/` (so `/abs/path/` is valid, while
+`/`, `//`, `~/`, `/.` and `/tmp/..` are invalid).
 Invalid values fall back to defaults here, while `pstack-intake`, `coordinate-threads` and
 `crew-configure set` refuse them.
 

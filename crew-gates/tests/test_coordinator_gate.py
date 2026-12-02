@@ -1265,8 +1265,8 @@ class LayoutRawValues(_LayoutBase):
     def test_invalid_values_fall_back(self):
         hub = os.path.join(self.src, "hub")
         for bad in (" " + hub + " ", hub + " ", "\t" + hub, "", "/tmp/..", "/.", "/",
-                    "//", "~/", "~/.", "~", "~/src/..", hub + "/", hub + "/.",
-                    "src/hub"):
+                    "//", "~/", "~//", "~/.", "~", "~/src/..", "/tmp/../", hub + "/.",
+                    hub + "/./", "src/hub"):
             with self.subTest(bad=bad):
                 self.write_config(dict(self.CONFIG, coordinator_home=bad))
                 # Default home applies: ~/repos/work/home-foo is a home worktree again,
@@ -1286,6 +1286,13 @@ class LayoutRawValues(_LayoutBase):
     def test_valid_value_still_applies(self):
         self.write_config(dict(self.CONFIG, coordinator_home=self.hub))
         self.assertAllowed(self.write(self.hubwt))
+
+    def test_trailing_slashes_are_removed_first(self):
+        for good in (self.hub + "/", self.hub + "//"):
+            with self.subTest(good=good):
+                self.write_config(dict(self.CONFIG, coordinator_home=good))
+                self.assertAllowed(self.write(self.hubwt))
+                self.assertDenied(self.write(os.path.join(self.work, "home-foo")))
 
 
 class SymlinkedHome(_LayoutBase):
@@ -1369,10 +1376,6 @@ class FailOpen(Base):
         self.assertIn("coordinator-gate: internal error", p.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RoundThreeGit(Base):
     """-C with relative --git-dir/--work-tree, options that write or execute in the
     primary home, GIT_* environment on git calls, and merge --ff-only."""
@@ -1425,7 +1428,6 @@ class RoundThreeGit(Base):
                   f"git -C {p} log --output=/tmp/o -1",
                   f"git -C {p} log --output /tmp/o -1",
                   f"git -C {p} diff --output=/tmp/o",
-                  f"git -C {p} push -o x origin :feat/a",
                   f"git -C {p} diff --ext-diff",
                   f"git -C {p} log -p --textconv -1",
                   f"git -C {p} show --ext-diff HEAD"):
@@ -1477,3 +1479,97 @@ class RoundThreeGit(Base):
                   f"git -C {p} merge --squash origin/main"):
             with self.subTest(c=c):
                 self.assertDenied(self.bash(c, cwd=self.homewt), "primary home clone")
+
+
+class RoundFourGates(Base):
+    """Command-local GH_HOST/GH_REPO on gh pr create, abbreviated and attached git options
+    in the primary home, read-only -o, and an inherited GIT_DIR on the origin read."""
+
+    def pr(self, prefix, value=None, **kw):
+        flag = f" -R {value}" if value is not None else ""
+        return self.bash(f"{prefix}gh pr create{flag} --head b --title t", cwd=self.repo, **kw)
+
+    def test_command_local_gh_host_or_repo_needs_a_host_in_dash_r(self):
+        self.set_origin(self.primary, "https://github.com/alice/home.git")
+        why = "set on the command line cannot be checked"
+        for prefix in ("GH_HOST=ghe.example.com ", "GH_HOST=github.com ",
+                       "env GH_HOST=ghe.example.com ", "env -u X GH_HOST=x ",
+                       "GH_REPO=alice/home ", "env GH_REPO=alice/home ",
+                       "export GH_HOST=ghe.example.com && ", "GH_HOST=x; ",
+                       "FOO=1 GH_HOST=x "):
+            with self.subTest(prefix=prefix):
+                self.assertDenied(self.pr(prefix, "alice/home"), why)
+                # An explicit host is compared as before.
+                self.assertAllowed(self.pr(prefix, "github.com/alice/home"))
+                self.assertAllowed(self.pr(prefix, "https://github.com/alice/home"))
+                self.assertDenied(self.pr(prefix, "github.com/bob/home"),
+                                  "outside the home repo")
+        # GH_REPO without -R cannot be checked, wherever the command runs.
+        for prefix in ("GH_REPO=alice/home ", "env GH_REPO=bob/x ",
+                       "export GH_REPO=bob/x; "):
+            with self.subTest(prefix=prefix):
+                self.assertDenied(self.pr(prefix), "GH_REPO set on the command line")
+                self.assertDenied(self.bash(f"{prefix}gh pr create --title t",
+                                            cwd=self.homewt), "GH_REPO")
+        # GH_HOST alone and no -R: the home-worktree rule applies as before.
+        self.assertAllowed(self.bash("GH_HOST=x gh pr create --title t", cwd=self.homewt))
+        # Unrelated variables, or GH_* on other gh commands, are not this rule.
+        self.assertAllowed(self.pr("FOO=1 ", "alice/home"))
+        self.assertAllowed(self.pr("GH_HOSTX=1 ", "alice/home"))
+        self.assertAllowed(self.bash("GH_REPO=bob/x gh pr list", cwd=self.repo))
+
+    def test_inherited_git_dir_does_not_change_the_home_origin(self):
+        other = os.path.join(self.scratch, "other")
+        self.set_origin(other, "https://github.com/bob/other.git")
+        self.set_origin(self.primary, "https://github.com/alice/home.git")
+        env = {"GIT_DIR": os.path.join(other, ".git"), "GIT_WORK_TREE": other}
+        self.assertAllowed(self.pr("", "alice/home", env=env))
+        self.assertDenied(self.pr("", "bob/other", env=env), "outside the home repo")
+
+    def test_abbreviated_long_options_denied_in_primary(self):
+        p = self.primary
+        for c in (f"git -C {p} fetch --upload-pa=/tmp/x origin",
+                  f"git -C {p} fetch --upload-pa /tmp/x origin",
+                  f"git -C {p} ls-remote --upload-pa=/tmp/x origin",
+                  f"git -C {p} ls-remote --uplo=/tmp/x origin",
+                  f"git -C {p} push --receive-p=/tmp/x origin :feat/a",
+                  f"git -C {p} diff --ext-dif",
+                  f"git -C {p} show --ext-d HEAD",
+                  f"git -C {p} log -p --textc -1",
+                  f"git -C {p} log --outp=/tmp/o -1",
+                  f"git -C {p} fetch --update-head origin main:main",
+                  f"git -C {p} --config-en=core.pager=PAGER log",
+                  f"git -C {p} --config-en core.pager=PAGER log",
+                  f"git -C {p} --exec-pa=/tmp/bin fetch"):
+            with self.subTest(c=c):
+                self.assertDenied(self.bash(c, cwd=self.homewt), "primary home clone")
+        # Shorter than 4 letters, a full option of its own, or no prefix of a bad name.
+        for c in (f"git -C {p} diff --ext", f"git -C {p} diff --text",
+                  f"git -C {p} log --oneline -1", f"git -C {p} diff --stat",
+                  f"git -C {p} --exec-pa", f"git -C {p} log --no-ext-diff -1"):
+            with self.subTest(c=c):
+                self.assertAllowed(self.bash(c, cwd=self.homewt))
+        self.assertAllowed(self.bash("git fetch --upload-pa=/tmp/x origin", cwd=self.homewt))
+
+    def test_attached_dash_c_denied_in_primary(self):
+        p = self.primary
+        for c in (f"git -C {p} -ccore.worktree=/tmp/x status",
+                  f"git -ccore.hooksPath=/tmp/h -C {p} pull --ff-only",
+                  "git -calias.x=!sh status"):
+            with self.subTest(c=c):
+                self.assertDenied(self.bash(c, cwd=p if c.startswith("git -calias") else
+                                            self.homewt), "primary home clone")
+        self.assertAllowed(self.bash("git -ccore.pager=cat log -1", cwd=self.homewt))
+
+    def test_dash_o_is_read_only_in_primary(self):
+        p = self.primary
+        for c in ("git ls-files -o --exclude-standard", "git grep -o foo",
+                  "git ls-files -o"):
+            with self.subTest(c=c):
+                self.assertAllowed(self.bash(c, cwd=p))
+                self.assertAllowed(self.bash(c.replace("git ", f"git -C {p} ", 1),
+                                             cwd=self.homewt))
+
+
+if __name__ == "__main__":
+    unittest.main()
