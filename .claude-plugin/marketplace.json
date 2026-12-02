@@ -30,8 +30,8 @@
     {
       "name": "harness-skills",
       "source": "./harness-skills",
-      "version": "0.1.5",
-      "description": "Crew configuration writer, the ai-crew-update plugin updater/reconciler, and a T3 thread-id lookup."
+      "version": "0.1.4",
+      "description": "Crew configuration writer and the ai-crew-update plugin updater/reconciler."
     },
     {
       "name": "tech-research",

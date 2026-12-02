@@ -9,9 +9,9 @@ delegate-agent packs:
 | **codex-crew** | GPT-family (luna / terra / sol / astra) | Codex implementer lanes and a reviewer that can prove behavioral findings with its own regression test in an isolated checkout, for cross-model implementation and adversarial review |
 | **grok-crew** | Grok (via the `grok` CLI) | A delegation skill that launches, supervises and resumes Grok reviews, investigations and authorized edits from Claude Code or Codex |
 | **crew-gates** | N/A | PreToolUse gates that make an orchestrator delegate to cheaper lanes: delegation-gate, read-budget-gate, lane-model-gate, coordinator-gate, plus a per-prompt routing table |
-| **harness-skills** | N/A | Crew configuration writer, the ai-crew-update plugin updater/reconciler, and a T3 thread-id lookup. |
+| **harness-skills** | N/A | Crew configuration writer and the ai-crew-update plugin updater/reconciler. |
 | **tech-research** | Varied | Interrogative, evidence-tiered research protocol for technology and vendor decisions, with seven specialised research agents |
-| **dev-workflow** | Varied | Engineering workflow skills (ticket intake and requirements gap analysis, pstack-intake for t3-pstack sessions, coordinate-threads for parallel T3 worker threads, PR gates, orchestrated plan implementation, incident investigation and write-ups, skill retrospectives, Copilot readiness) plus verifier, adversarial reviewer, worker, and specialist review agents |
+| **dev-workflow** | Varied | Engineering workflow skills (ticket intake and requirements gap analysis, pstack-intake for t3-pstack sessions, coordinate-threads for parallel T3 worker threads, thread-id for the current T3 thread's ID and link, PR gates, orchestrated plan implementation, incident investigation and write-ups, skill retrospectives, Copilot readiness) plus verifier, adversarial reviewer, worker, and specialist review agents |
 
 **repo-audit has moved** to an internal marketplace and is no longer published here. Pin tag `repo-audit--v0.1.0` for the last version this repository shipped, or fork it (MIT). If you installed it, uninstall it explicitly: `claude plugin uninstall repo-audit@cjs-plugins`.
 
