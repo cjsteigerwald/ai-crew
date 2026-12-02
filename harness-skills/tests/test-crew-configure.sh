@@ -178,6 +178,38 @@ OUT="$(run_cc set-list workspace_root a,b 2>&1)"
 rc=$?
 assert_eq "workspace key refused by set-list" "2" "$rc"
 
+# --- case: layout values must be absolute or ~/, not /, no outer whitespace ---
+CFG="$TMP/c11.json"
+run_cc set 'coordinator_home=~/hub' >/dev/null 2>&1
+before_sum="$(md5sum "$CFG" | awk '{print $1}')"
+for k in workspace_root coordinator_home handoffs_dir t3_worktrees_dir; do
+  for bad in "" "/" "//" "relative/dir" "~" "~user/x" " /abs" "/abs " "~/x	"; do
+    OUT="$(run_cc set "$k=$bad" 2>&1)"
+    rc=$?
+    assert_eq "layout $k=[$bad] refused" "2" "$rc"
+  done
+done
+# A bad value in a multi-key set writes nothing, not even the good keys.
+OUT="$(run_cc set 'workspace_root=~/src' 'handoffs_dir=rel' 2>&1)"
+rc=$?
+assert_eq "multi-key set with a bad layout value refused" "2" "$rc"
+assert_eq "refused layout set left the file untouched" "$before_sum" \
+  "$(md5sum "$CFG" | awk '{print $1}')"
+case "$OUT" in
+  *"invalid handoffs_dir"*) pass "refusal names the key" ;;
+  *) fail "refusal names the key (got [$OUT])" ;;
+esac
+for good in '/abs/path' '~/x' '~/' '/a b/c'; do
+  OUT="$(run_cc set "handoffs_dir=$good" 2>&1)"
+  rc=$?
+  assert_eq "layout handoffs_dir=[$good] accepted" "0" "$rc"
+  assert_eq "layout handoffs_dir=[$good] stored" "$good" "$(jq -r .handoffs_dir "$CFG" 2>/dev/null)"
+done
+# Non-layout keys keep their old free-form rule.
+OUT="$(run_cc set research_root=relative 2>&1)"
+rc=$?
+assert_eq "non-layout key not path-validated" "0" "$rc"
+
 if [ "$FAILED" -ne 0 ]; then
   echo "One or more tests FAILED"
   exit 1

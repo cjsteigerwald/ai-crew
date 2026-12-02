@@ -37,6 +37,7 @@ PROG="crew-configure"
 
 VALID_SCALAR_KEYS="research_root research_state_dir audit_output_root audit_cache_dir package_output_root delivery_dir token_map codex_default_project workspace_root coordinator_home handoffs_dir t3_worktrees_dir"
 VALID_ARRAY_KEYS="org_allowlist marketplaces"
+LAYOUT_KEYS="workspace_root coordinator_home handoffs_dir t3_worktrees_dir"
 VALID_LANE_KEYS="scout reader implementer_haiku implementer_sonnet implementer_opus writer verifier adversary"
 
 usage() {
@@ -74,6 +75,29 @@ is_array_key() {
 is_lane_key() {
   case " $VALID_LANE_KEYS " in
     *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_layout_key() {
+  case " $LAYOUT_KEYS " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# A layout path must be absolute or start with ~/, with no surrounding
+# whitespace, and must not be / or empty. The skills refuse anything else;
+# coordinator-gate falls back to that key's default.
+valid_layout_value() {
+  v="$1"
+  case "$v" in
+    [[:space:]]*|*[[:space:]]) return 1 ;;
+  esac
+  # Only slashes (/, //, ...) is the root.
+  [ -n "$(printf '%s' "$v" | tr -d /)" ] || return 1
+  case "$v" in
+    /*|"~/"*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -189,6 +213,10 @@ cmd_set() {
         if ! is_scalar_key "$key"; then
           echo "$PROG: unknown key '$key'" >&2
           list_valid_keys
+          exit 2
+        fi
+        if is_layout_key "$key" && ! valid_layout_value "$val"; then
+          echo "$PROG: invalid $key '$val' (must be absolute or start with ~/, not /, no surrounding whitespace)" >&2
           exit 2
         fi
         target=".${key}"
