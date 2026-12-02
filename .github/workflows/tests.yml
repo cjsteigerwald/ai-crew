@@ -1,16 +1,28 @@
 name: tests
 
-# pull_request only: main's ruleset requires a pull request for every change,
+# No `push:` trigger: main's ruleset requires a pull request for every change,
 # so every change is tested on its PR (against the merge with main as of that
 # run; the ruleset does not require the branch to be up to date, so the final
 # merged combination is not re-tested). A `push:` trigger as well ran the whole
 # suite twice per PR commit. With no push run, a fork PR's change is never
 # scanned with the private denylist (secrets are withheld from fork PRs):
 # run scripts/scrub-check.sh --require-private locally before merging one.
+#
+# macOS is informational on PRs: the required `tests` check needs only the
+# ubuntu jobs, because GitHub's hosted macOS arm64 capacity is constrained
+# (jobs sat queued 20+ min or were cancelled as "not acquired by Runner",
+# blocking every merge). The macOS shards still run on each PR, and the
+# nightly `schedule` run (plus manual `workflow_dispatch`) tests main on both
+# OSes, so macOS-only breakage can reach main but is caught within a day.
 on:
   pull_request:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
 
-# A new commit on the same PR cancels that PR's in-flight run.
+# A new commit on the same PR cancels that PR's in-flight run. Scheduled and
+# dispatched runs use refs/heads/main, a group of their own, so they never
+# cancel or get cancelled by PR runs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -158,6 +170,9 @@ jobs:
   test-macos:
     name: "test (macos shard ${{ matrix.shard }}: ${{ matrix.suites }})"
     runs-on: macos-latest
+    # Non-blocking on PRs (not in `tests`' needs); the timeout bounds a shard
+    # once a runner picks it up (each shard measured under 6 min).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -201,15 +216,16 @@ jobs:
           exit "$failed"
 
   # The required check on main (ruleset): its name (`tests`) must not
-  # change, or the ruleset's required-check entry stops matching. It fails
-  # unless every job it needs succeeded; `if: always()` makes it run (and
+  # change, or the ruleset's required-check entry stops matching. It needs
+  # only repo-checks and the ubuntu matrix; test-macos is deliberately left
+  # out (see the header). It fails unless every job it needs succeeded; `if: always()` makes it run (and
   # fail) when a needed job fails or is cancelled, instead of being skipped.
   # A run superseded through the concurrency group therefore shows `tests`
   # red on the old commit; that is cosmetic, since only the head gates merge.
   tests:
     name: tests
     runs-on: ubuntu-latest
-    needs: [repo-checks, test, test-macos]
+    needs: [repo-checks, test]
     # Not `!cancelled()`: that skips this job, and a skipped required check counts as passing.
     if: always()
     steps:
