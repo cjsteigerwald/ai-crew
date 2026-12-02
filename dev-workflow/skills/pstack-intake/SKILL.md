@@ -420,14 +420,19 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
    - **This thread:** log the choice and go to step 7.
    - **Fresh thread:** first log `step 6 | handoff: launching fresh thread | head <sha> |`,
      then `t3_thread_launch` in the coordinator home's T3 project (`t3_project_list`) with the
-     brief `continue <docKey>` and the absolute path of `handoff.md`. When this run is a
+     brief `continue <docKey>` and the absolute path of `handoff.md`. Before launching, list in
+     `handoff.md` every helper thread that reports to this thread (threadId, link, task, open
+     PRs); the fresh thread re-points them (**Takeover**). When this run is a
      coordinator's child (its own brief names a `Coordinator threadId`), also put that line in
      `handoff.md` and the launch brief, so the fresh thread reports to the coordinator as
      `dev-workflow:coordinate-threads` section 3 describes. When the launch fails,
      this thread still holds the lock: ask whether to retry it or continue here. As it
-     returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`, then **Release**
+     returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`. Then **Release**
      the **Owner lock**. The link line is this thread's last write, logged before the release,
-     so nothing is written without the lock. End the turn, still registered. The new thread
+     so nothing is written without the lock. End the turn, still registered. If a helper's
+     late report wakes this thread afterwards, forward it to the fresh thread and do nothing
+     else, as `dev-workflow:coordinate-threads` "Resuming" item 4 describes (the
+     `Forwarded from <old threadId>:` prefix). The new thread
      runs **Resume** (step 0 first) and **Takeover**, which claims the lock and removes this
      thread's line.
    - **Continue here** (the user comes back to this thread after a release): **Claim** the
@@ -671,8 +676,8 @@ never remove this thread's own checkout.
      `git merge-base --is-ancestor <tip> <headRefOid>`:
      `git push --force-with-lease=<b>:<tip> origin :<b>`.
 7. Finish each eligible helper's T3 thread, if it has one: delete it when a delete-thread tool
-   is available, otherwise archive it with `t3_thread_organize` (the same rule as
-   `dev-workflow:coordinate-threads` section 6).
+   is available, otherwise settle it with `t3_thread_organize` and tell the user "ready to delete now"
+   (the PR has merged and cleanup is done); never archive it (the same rule as `dev-workflow:coordinate-threads` section 6).
 8. Check each `Closes` issue with `gh issue view <N> -R <issue's owner>/<repo> --json state`.
    Report any still open (for example, when the PR merged into a branch other than the
    default); closing it is an offer with Skip.
@@ -752,7 +757,9 @@ Resume runs step 0 first: pin and register this thread, and check `gh`.
 
 Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |` when
 another thread held the run before, and remove that thread's line from
-`<handoffs_dir>/active-coordinators.md` (step 0 registered this one).
+`<handoffs_dir>/active-coordinators.md` (step 0 registered this one). After a pending-handoff
+takeover, re-point the helpers `handoff.md` lists, as `dev-workflow:coordinate-threads`
+"Resuming" describes, before any other action.
 
 1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`.
    On a diff, apply **Freshness rules** and rewrite the snapshot. If the snapshot file is missing,
