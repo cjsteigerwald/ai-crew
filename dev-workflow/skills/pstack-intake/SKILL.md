@@ -206,6 +206,11 @@ First, check coexistence: if this session has already loaded `dev-workflow:coord
 (or `coordinate-threads`), stop and say "start a fresh session". coordinator-gate is active
 in such a session and pstack-intake does not run under it.
 
+When this run's brief names a `Coordinator threadId`, it is a coordinator's child: send each
+question this skill would ask the user, and the final result, to that thread as
+`dev-workflow:coordinate-threads` section 3 describes (`OWNER QUESTION:` or `DONE:`), then end
+the turn.
+
 Then resolve the workspace paths once: `source "${CLAUDE_PLUGIN_ROOT}/lib/crew-config.sh"`,
 then `crew_config_get <key>` for `workspace_root` (default `~/repos/work`),
 `coordinator_home` (`~/repos/work/home`), `handoffs_dir` (`~/repos/work/handoffs`) and
@@ -666,8 +671,8 @@ never remove this thread's own checkout.
      `git merge-base --is-ancestor <tip> <headRefOid>`:
      `git push --force-with-lease=<b>:<tip> origin :<b>`.
 7. Finish each eligible helper's T3 thread, if it has one: delete it when a delete-thread tool
-   is available, otherwise archive it (`t3_thread_organize`) (the same rule as `dev-workflow:coordinate-threads`
-   section 6).
+   is available, otherwise archive it with `t3_thread_organize` (the same rule as
+   `dev-workflow:coordinate-threads` section 6).
 8. Check each `Closes` issue with `gh issue view <N> -R <issue's owner>/<repo> --json state`.
    Report any still open (for example, when the PR merged into a branch other than the
    default); closing it is an offer with Skip.
