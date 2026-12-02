@@ -3,9 +3,10 @@ name: tests
 # No `push:` trigger: main's ruleset requires a pull request for every change,
 # so every change is tested on its PR (against the merge with main as of that
 # run; the ruleset does not require the branch to be up to date, so the final
-# merged combination is not re-tested). A `push:` trigger as well ran the whole
-# suite twice per PR commit. With no push run, a fork PR's change is never
-# scanned with the private denylist (secrets are withheld from fork PRs):
+# merged combination is only tested by the nightly run below). A `push:`
+# trigger as well ran the whole suite twice per PR commit. A fork PR's change
+# is not scanned with the private denylist on its PR (secrets are withheld
+# from fork PRs), only on main by the nightly run, after it has merged:
 # run scripts/scrub-check.sh --require-private locally before merging one.
 #
 # macOS is informational on PRs: the required `tests` check needs only the
@@ -21,8 +22,8 @@ on:
   workflow_dispatch:
 
 # A new commit on the same PR cancels that PR's in-flight run. Scheduled and
-# dispatched runs use refs/heads/main, a group of their own, so they never
-# cancel or get cancelled by PR runs.
+# dispatched runs group by the branch they run on (main by default), never a
+# PR's refs/pull/N/merge, so they never cancel or get cancelled by PR runs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -63,7 +64,8 @@ jobs:
           # PRs — the guarded step below is skipped there, secrets being
           # unavailable — and a fork PR is exactly the untrusted path an
           # over-broad allow entry needs to be caught on, not waved through
-          # to main unchecked (there is no post-merge run: pull_request only).
+          # to main (there is no per-merge run; the nightly run on main is
+          # the next chance to catch it).
           bash scripts/scrub-check.sh --check-overbroad --allow scripts/scrub-allow.txt .
           bash scripts/check-vendored-libs.sh
           bash lib/tests/test-crew-config.sh
