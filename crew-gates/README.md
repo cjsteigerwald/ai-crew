@@ -188,36 +188,39 @@ calls" rule, which the window budget cannot: small results cost it no call, so a
   call holds a run slot in the reservation ledger until it lands, so the 3rd of three
   parallel reads is denied. When the harness has already persisted the current call
   with its siblings, only the calls before it are walked.
-- **Resets the run:** the task boundary (a genuine user message, a slash command, a
-  `Skill` launch); an `Agent`/`Task` dispatch or an MCP delegate tool
-  (`mcp__*__delegate_task`, `mcp__*__t3_thread_launch`); an Edit/Write/MultiEdit/
-  NotebookEdit; a **pure** Bash write — no read segment, and a project-file write per
-  delegation-gate's classifier (so `/tmp` writes do not reset). A reset call that errored
-  or was denied did not happen and does not reset; for Bash only a hook denial cancels
-  it, since `is_error` there is just a non-zero exit. An in-flight dispatch or edit (no
-  result yet) resets. Resets are read from the transcript only — a Bash write never
-  touches the ledger. Each run reservation remembers the newest transcript reset at
-  the time it was made and counts only while that is still the newest, so reads
-  reserved before an Edit or dispatch that has since landed stop counting.
-- **Neutral (neither counted nor resetting):** `git diff`/`git status`/summary-only
-  `git log`, live cloud CLIs, the Bash `:` marker, memory-file reads, calls denied by a
-  crew gate, and every other tool — tests and builds, MCP reads, `AskUserQuestion`,
-  `ToolSearch`, `TodoWrite`. A denial is recognised only as an `is_error` result carrying
-  the harness's `PreToolUse:<tool> hook error:` envelope, never by a marker string in
-  ordinary output (a read of the gate's own source would otherwise go free). Neutral is
-  the safe default: such a call can neither launder a run of reads nor add a block nobody
-  asked for.
+- **Resets the run — only these:** a new task window (a genuine user message, a slash
+  command, a `Skill` launch); an agent dispatch (`Agent`/`Task`, or an MCP delegate tool
+  `mcp__*__delegate_task` / `mcp__*__t3_thread_launch`); an Edit/Write/MultiEdit/
+  NotebookEdit edit, in flight (no result yet) or done. A dispatch or edit that errored
+  or was denied did not happen and does not reset. **No Bash call ever resets the run**
+  — make inline edits with the Edit tool. "Not recognised as a read" is not evidence of
+  a write (`tee dst < src`, `sed s/a/b/ src > dst` and `python3 -c '...' > dst` all read),
+  and a write classifier only sees potential writes. Each run reservation remembers the
+  newest transcript reset at the time it was made and counts only while that is still
+  the newest, so reads reserved before an Edit or dispatch that has since landed stop
+  counting.
+- **Neutral (neither counted nor resetting):** every Bash call that is not read-shaped
+  (writes such as `sed -i` included, `git diff`/`git status`/summary-only `git log`,
+  live cloud CLIs, the `:` marker, tests and builds), memory-file reads, calls denied by
+  a crew gate, and every other tool — MCP reads, `AskUserQuestion`, `ToolSearch`,
+  `TodoWrite`. A denial is recognised only as an `is_error` result that starts with the
+  harness's `PreToolUse:<tool> hook error:` envelope and whose record has no
+  execution result (`toolUseResult` is not an object) — never by a marker string in
+  ordinary output (a read of the gate's own source would otherwise go free), and not by
+  an aborted Bash command, whose raw stdout comes first in its `is_error` result. Neutral is
+  the safe default: such a call can neither launder a run of reads nor add a block
+  nobody asked for.
 - **`solo: D<n>` does not lift it.** Solo raises only the window budget; inline work
-  resets the run by editing.
+  resets the run by editing with the Edit tool.
 
-Known gaps: delegation-gate's classifier finds *potential* writes, so a write-shaped
-Bash call that writes nothing (`true || touch src/x`) still resets the run — it costs a
-call and cannot carry a read. A Bash write rejected at a permission prompt (not by a
-gate) also resets. **Accepted lag cost:** a reset (Edit, dispatch or Bash write) counts
-only once its record is in the transcript, so one whose record lags a parallel read can
-cause one false block of that read; a dispatch or a new user message recovers. When the
-payload has no `tool_use_id`, the current call is matched in the transcript by its
-(name, input) among calls with no result yet; a miss only errs toward counting it twice.
+Known gaps: reads the shared classifier does not recognise — `sed s/a/b/ src > dst`,
+`tee dst < src`, interpreter one-liners — are neutral rather than counted (they cannot
+reset, though). **Accepted lag cost:** a reset counts only once its record is in the
+transcript, so an Edit or dispatch whose record lags a parallel read can cause one false
+block of that read; a dispatch or a new user message recovers. A payload without a
+`tool_use_id` (real payloads carry one) is not matched against the transcript: if the
+harness already persisted that call it is counted twice — once from the transcript and
+once as a reservation that stays live — so the next read may be denied one call early.
 
 ### Coordinator (`coordinator-gate.py`)
 

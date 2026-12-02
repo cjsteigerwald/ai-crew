@@ -56,38 +56,30 @@ Rules summary:
     session may make at most CLAUDE_READ_BUDGET_RUN (default 2) read-shaped calls in a
     row; the next one is denied. Every read-shaped call is in the run REGARDLESS of its
     output size, error status, the call-count exemptions above (small file, re-read
-    after edit), or any write in the same Bash command -- a Bash call with ANY read
-    segment counts as a read and never resets. Two calls are NEUTRAL (neither counted
-    nor resetting): a memory-file Read, and a call whose result is a hook denial
-    (is_error AND the harness's "PreToolUse:<tool> hook error:" envelope naming a crew
-    gate -- never a marker substring in ordinary output).
+    after edit), or any write in the same Bash command. NEUTRAL (neither counted nor
+    resetting): a memory-file Read; a call whose result is a hook denial (is_error AND
+    the harness's "PreToolUse:<tool> hook error:" envelope naming a crew gate -- never a
+    marker substring in ordinary output); and every call that is not read-shaped -- all
+    non-read Bash (writes included: `sed -i`, git diff/status, cloud CLIs, the ":"
+    marker, tests/builds), MCP reads, AskUserQuestion, ToolSearch, TodoWrite.
     The run is walked backwards over the window's main-session tool_uses (only those
-    before the current call, when the harness already persisted it) and RESETS at:
-      - the window start (user message, slash command, Skill launch -- the boundary
-        above, so the run can never span a task boundary);
+    before the current call, when the harness already persisted it with its siblings)
+    and RESETS only at:
+      - the window start (user message, slash command, Skill launch);
       - an Agent/Task dispatch, or an MCP delegate tool (`mcp__*__delegate_task`,
         `mcp__*__t3_thread_launch`);
-      - an Edit/Write/MultiEdit/NotebookEdit;
-      - a PURE Bash write: no read-shaped segment, and a project-file write per
-        delegation-gate._bash_needs_classification (writes under /tmp etc. do NOT
-        reset). The classifier finds POTENTIAL writes (`true || touch f`), so this is
-        a heuristic: it accepts a cheap write-shaped call as a reset, but a read can
-        never ride along with one.
-    A reset tool_use whose result is is_error (Bash: a hook denial) did not happen and
-    does not reset; one with no result yet (in flight) does. Resets are seen ONLY in
-    the transcript: a write or dispatch whose record lags a parallel read can cause one
-    false run block of that read (accepted; a dispatch or user message recovers). Each
-    run reservation carries the newest transcript reset at reservation time ("epoch")
-    and counts only while that is still the newest, so reads reserved before an Edit or
-    dispatch that has since landed stop counting. Every other tool --
-    git diff/status, cloud CLIs, the ":" marker, tests/builds, MCP reads,
-    AskUserQuestion, ToolSearch, TodoWrite -- is NEUTRAL: it neither extends nor breaks
-    the run. That is the safe default: a neutral call cannot be used to launder a run of
-    reads, and it never adds a block the user did not ask for. A `solo: D<n>`
-    classification does NOT lift the run limit (it raises only the window budget);
-    inline work resets the run by editing. Parallel calls count individually: each
-    allowed run call is reserved in the same ledger, so the 3rd of three parallel reads
-    is denied.
+      - an Edit/Write/MultiEdit/NotebookEdit.
+    NO Bash call resets: "not recognised as a read" is not evidence of a write, and a
+    write classifier only sees potential writes. A reset whose result is is_error or a
+    hook denial did not happen; one with no result yet (in flight) resets. Resets are
+    seen ONLY in the transcript: one whose record lags a parallel read can cause one
+    false block of that read (accepted; a dispatch or user message recovers). Each run
+    reservation carries the newest transcript reset at reservation time ("epoch") and
+    counts only while that is still the newest. Neutral is the safe default: a neutral
+    call can neither launder a run of reads nor add a block nobody asked for. A
+    `solo: D<n>` classification does NOT lift the run limit (it raises only the window
+    budget). Parallel calls count individually: each allowed run call is reserved in
+    the same ledger, so the 3rd of three parallel reads is denied.
 
 Design rules, same priority as delegation-gate.py:
   1. FAIL OPEN on unreadable input -- but VISIBLY (exit 1 + stderr line) once a valid
@@ -206,10 +198,25 @@ DENIAL_MARKERS = ("BLOCKED by read-budget-gate", "BLOCKED by delegation-gate")
 #   "PreToolUse:Read hook error: [python3 .../read-budget-gate.py]: BLOCKED by ..."
 # and coordinator-gate's permissionDecision deny as
 #   "PreToolUse:Bash hook error: coordinator-gate: this session is a coordinator ..."
+# The prefix alone is not enough: a Bash call that was ABORTED (timeout, interrupt) is
+# is_error with its raw stdout FIRST -- seen locally: "init=0\nshould now work..." -- so
+# a read printing this envelope and then aborted would pass as a denial. A command that
+# ran carries a dict toolUseResult ({stdout, stderr, interrupted, ...}) on its record; a
+# hook denial carries the string "Error: PreToolUse:..." or none. So the record's
+# toolUseResult must not be a dict (see _hook_denied).
 RE_HOOK_DENIAL = re.compile(
     r"^PreToolUse:[\w.-]+ hook error: (?:\[[^\n]*?\]: )?"
     r"(?:BLOCKED by read-budget-gate|BLOCKED by delegation-gate"
     r"|coordinator-gate: this session is a coordinator)")
+
+
+def _hook_denied(rec, blk, text):
+    """A tool_result that is a crew gate's hook denial: the call never ran."""
+    return (blk.get("is_error") is True
+            and not isinstance(rec.get("toolUseResult"), dict)
+            and bool(RE_HOOK_DENIAL.match(text.lstrip())))
+
+
 # Tools that hand work to a lane; a successful (or in-flight) one resets the read run.
 DELEGATE_TOOLS = frozenset(("Agent", "Task"))
 DELEGATE_MCP_SUFFIXES = ("__delegate_task", "__t3_thread_launch")
@@ -583,16 +590,7 @@ def _is_delegate(name):
         or (name.startswith("mcp__") and name.endswith(DELEGATE_MCP_SUFFIXES)))
 
 
-def _bash_write(dg, inp, cwd):
-    """True when delegation-gate would gate this Bash command as a project-file write --
-    the same classifier, so 'a write' cannot drift between the two gates."""
-    cmd = inp.get("command") if isinstance(inp, dict) else None
-    if not isinstance(cmd, str) or cmd.strip() == dg.MARKER_COMMAND:
-        return False
-    return bool(dg._bash_needs_classification(cmd, cwd if isinstance(cwd, str) else None))
-
-
-def read_run(uses, results, window, dg, cut):
+def read_run(uses, results, cut):
     """(run, epoch): read-shaped main-session calls since the last reset, walking
     backwards, and an id for that reset (None = the window start). When the current call
     is already persisted at uses[cut], only the tool_uses BEFORE it are walked: a sibling
@@ -612,16 +610,12 @@ def read_run(uses, results, window, dg, cut):
         if denied or _memory_read(name, inp):
             continue  # neutral
         if is_read_shaped(name, inp):
-            # ANY read segment counts, even beside a write: delegation-gate's classifier
-            # finds POTENTIAL writes (`cat f; true || touch g`), which is no evidence that
-            # an edit happened, so a mixed command can never escape or reset the run.
+            # ANY read segment counts, even beside a write (`cat f; true || touch g`).
             run += 1
-            continue
-        if name == "Bash" and _bash_write(dg, inp, window[i].get("cwd")):
-            # A PURE write (no read segment) resets. is_error on Bash is only a non-zero
-            # exit -- the write may well have run (`sed -i ... && make test` failing) --
-            # so only a hook denial cancels it.
-            return run, tid or f"idx:{i}"
+        # Every other call is neutral -- Bash included. NO Bash call resets the run: "not
+        # recognised as a read" is not "a write" (`tee dst < src`, `sed s/a/b/ src > dst`,
+        # `python3 -c ...` all read), and a write classifier only sees POTENTIAL writes.
+        # Inline edits go through the Edit tool.
     return run, None
 
 
@@ -666,9 +660,7 @@ def main():
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         tool_input = {}
-    # A pure Bash write resets the read run, but only through its TRANSCRIPT record
-    # (read_run); it never reaches the ledger. Cost accepted by decision: a write whose
-    # record lags a parallel read can cause one false run block of that read.
+    # A Bash call that is not read-shaped is neutral for the run and never gated here.
     if not is_read_shaped(tool, tool_input):
         allow(f"not read-shaped: {tool}")
 
@@ -776,8 +768,7 @@ def main():
                     text = _result_text(blk.get("content"))
                     results[tid] = (i, blk.get("is_error") is True, len(text),
                                     any(m in text for m in DENIAL_MARKERS),
-                                    blk.get("is_error") is True
-                                    and bool(RE_HOOK_DENIAL.match(text.lstrip())))
+                                    _hook_denied(rec, blk, text))
 
     # Re-read after edit: only paths a SUCCESSFUL edit touched.
     edited = set()
@@ -837,20 +828,12 @@ def main():
     if generated:
         cur_id = "gen-" + uuid.uuid4().hex
     # Where the current call sits if the harness already persisted it (siblings are
-    # written together): by tool_use_id, or -- payload without one -- the newest
-    # same-(name, input) tool_use that has no result yet. An identical answered call is
-    # an earlier one, not this one; a missed match only errs toward counting it twice.
+    # written together), found by tool_use_id. A payload without one (real payloads
+    # carry it) is not matched: if persisted, it may be counted twice (README gap).
     cut = None
     if not generated:
         cut = next((k for k, u in enumerate(uses) if u[3] == cur_id), None)
-    else:
-        csig = _sig(tool, tool_input)
-        for k in range(len(uses) - 1, -1, -1):
-            _, n, inp, tid = uses[k]
-            if (not tid or tid not in results) and _sig(n, inp) == csig:
-                cut = k
-                break
-    run_used, epoch = read_run(uses, results, window, dg, cut)
+    run_used, epoch = read_run(uses, results, cut)
 
     used_calls, used_bytes = 0, 0
     for i, name, inp, tid in uses:
@@ -946,9 +929,9 @@ def main():
             f"(digest), or declare solo: D<n> and edit. At most {max_run} read-only calls "
             f"may run back to back ({run_no - 1} since the last edit, dispatch or task "
             f"boundary, {run_no - 1 - run_used} of them in flight). A `solo: D<n>` "
-            f"classification does not lift this limit; an edit (Edit/Write or a Bash "
-            f"command that only writes), an Agent/Task or MCP delegate dispatch, a Skill "
-            f"launch, a slash command or a new user message resets it. If the gate is "
+            f"classification does not lift this limit; an Edit/Write edit, an agent "
+            f"dispatch, a skill or slash command, or a new user message resets it -- a "
+            f"Bash command never does, so make edits with the Edit tool. If the gate is "
             f"wrong here, ask "
             f"the user to relaunch with CLAUDE_READ_BUDGET=off."
         )

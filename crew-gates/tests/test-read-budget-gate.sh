@@ -603,12 +603,12 @@ run "reset: Write"                               0 "$(readbig rs_write)"
 mk_fx rs_nb "[$U,$(srd n1),$(srd n2),$(ok_use w1 NotebookEdit "$NB_IN")]"
 run "reset: NotebookEdit"                        0 "$(readbig rs_nb)"
 mk_fx rs_bw "[$U,$(srd n1),$(srd n2),$(sbash w1 "sed -i 's/a/b/' /repo/src/a.py")]"
-run "reset: Bash project-file write (sed -i)"    0 "$(readbig rs_bw)"
+run "no reset: Bash project-file write (sed -i) -- Bash never resets" 2 "$(readbig rs_bw)"
 mk_fx rs_bw_redir "[$U,$(srd n1),$(srd n2),$(sbash w1 'echo x > /repo/src/a.py')]"
-run "reset: Bash redirect into a project file"   0 "$(readbig rs_bw_redir)"
+run "no reset: Bash redirect into a project file" 2 "$(readbig rs_bw_redir)"
 BW_IN=$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "sed -i 's/a/b/' /repo/src/a.py && make test")
 mk_fx rs_bw_fail "[$U,$(srd n1),$(srd n2),$(err_use w1 Bash "$BW_IN" 'Exit code 2')]"
-run "reset: Bash write whose command then failed (exit != 0)" 0 "$(readbig rs_bw_fail)"
+run "no reset: Bash write whose command then failed" 2 "$(readbig rs_bw_fail)"
 PURE_W=$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "sed -i 's/a/b/' /repo/src/a.py")
 mk_fx rs_bw_dg "[$U,$(srd n1),$(srd n2),$(err_use w1 Bash "$PURE_W" "$DG_ENV")]"
 run "no reset: Bash write denied by delegation-gate" 2 "$(readbig rs_bw_dg)"
@@ -697,6 +697,17 @@ run "A1: errored read WITH the hook envelope is neutral" 0 "$(readbig a1_env)"
 mk_fx a1_dgenv "[$U,$(srd n1),$(err_use n2 Bash '{"command":"cat /repo/a"}' "$DG_ENV")]"
 run "A1: delegation-gate envelope is neutral" 0 "$(readbig a1_dgenv)"
 
+# An ABORTED Bash read is is_error with raw stdout first; its record carries a dict
+# toolUseResult. Printing the envelope text then must not make it pass as a denial.
+res_tur(){ # id text toolUseResult-json -> an is_error result record with toolUseResult
+  python3 -c 'import json,sys; print(json.dumps({"type":"user","isSidechain":False,"toolUseResult":json.loads(sys.argv[3]),"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":sys.argv[1],"content":sys.argv[2],"is_error":True}]}}))' "$1" "$2" "$3"; }
+ABORT_TUR='{"stdout":"x","stderr":"","interrupted":true}'
+DENY_TUR=$(python3 -c 'import json,sys; print(json.dumps("Error: "+sys.argv[1]))' "$RB_ENV")
+mk_fx a1_abort "[$U,$(srd n1),$(use n2 Bash '{"command":"cat /repo/gate-notes.txt"}'),$(res_tur n2 "$RB_ENV" "$ABORT_TUR")]"
+run "A1: aborted Bash read printing the envelope still counts (dict toolUseResult)" 2 "$(readbig a1_abort)"
+mk_fx a1_realdeny "[$U,$(srd n1),$(use n2 Read "$BIG_IN"),$(res_tur n2 "$RB_ENV" "$DENY_TUR")]"
+run "A1: real denial record (string toolUseResult) is neutral" 0 "$(readbig a1_realdeny)"
+
 echo "== read run: a mixed read/write Bash call counts and never resets (A2) =="
 MIX1="cat /repo/input.txt; true || touch /repo/output.txt"
 MIX2="grep -n foo /repo/a.py && sed -i 's/a/b/' /repo/a.py"
@@ -713,7 +724,7 @@ run "A2: prior '&&' read+write chain does not reset"         2 "$(readbig a2_and
 mk_fx a2_semi "[$U,$(sbash m1 "$MIX3"),$(sbash m2 "$MIX2")]"
 run "A2: two prior ';'/'&&' read+write chains count as 2 reads" 2 "$(readbig a2_semi)"
 mk_fx a2_pure "[$U,$(sbash m1 "$MIX1"),$(sbash m2 "$MIX2"),$(sbash w1 "sed -i 's/a/b/' /repo/a.py && make test")]"
-run "A2: a PURE write chain after them resets"               0 "$(readbig a2_pure)"
+run "A2: a pure Bash write chain after them does NOT reset"  2 "$(readbig a2_pure)"
 run "A2: current pure write is never gated (run at 2)"       0 "$(bashp rn2 "sed -i 's/a/b/' /repo/a.py")"
 
 echo "== read run: siblings persisted with the current call (V1) =="
@@ -729,25 +740,38 @@ for k in 1 2 3; do got="$got$(pr launder r$k "$LL") "; done
 if [ "$got" = "0 0 2 " ]; then echo "  PASS  V1: a later sibling Agent does not launder r3 ($got)"; pass=$((pass+1));
 else echo "  FAIL  V1: launder: got $got"; fail=$((fail+1)); fi
 
-echo "== read run: resets come only from the transcript; lag is the accepted cost =="
+echo "== read run: no Bash call resets; transcript lag of an Edit is the accepted cost =="
 pb(){ # fixture id state-dir command -> exit code (a Bash call through the shared ledger)
   local inp; inp=$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "$4")
   printf '{"session_id":"s1","tool_use_id":"%s","tool_name":"Bash","transcript_path":"%s/%s.jsonl","tool_input":%s}' "$2" "$TD" "$1" "$inp" \
     | CLAUDE_READ_BUDGET_STATE_DIR="$3" python3 "$GATE" >/dev/null 2>&1; echo $?; }
 SED_W="sed -i 's/a/b/' /repo/src/a.py"
 LA="$TD/ledger-lag"
-w=$(pb rn2 w9 "$LA" "$SED_W"); nol=1; [ -e "$LA/s1.json" ] && nol=0; b=$(pr rn2 x1 "$LA")
-if [ "$w$b" = "02" ] && [ "$nol" = 1 ]; then
-  echo "  PASS  lagging pure write: allowed, never touches the ledger; next read falsely blocked (documented cost)"; pass=$((pass+1));
-else echo "  FAIL  lagging write (write $w, read $b, ledger $(ls "$LA" 2>/dev/null))"; fail=$((fail+1)); fi
+w=$(pb rn2 w9 "$LA" "$SED_W"); nol=1; [ -e "$LA/s1.json" ] && nol=0
+if [ "$w" = 0 ] && [ "$nol" = 1 ]; then
+  echo "  PASS  a non-read Bash write is allowed and never touches the ledger"; pass=$((pass+1));
+else echo "  FAIL  Bash write (exit $w, ledger written $((1-nol)))"; fail=$((fail+1)); fi
 SED_J=$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "$SED_W")
-mk_fx lag_landed "[$U,$(srd n1),$(srd n2),$(ok_use w9 Bash "$SED_J")]"
-b=$(pr lag_landed x2 "$LA")
-if [ "$b" = 0 ]; then echo "  PASS  once the write lands, the transcript resets the run"; pass=$((pass+1));
-else echo "  FAIL  landed write did not reset (exit $b)"; fail=$((fail+1)); fi
-WDENY="[$U,$(srd x1),$(srd x2),$(err_use w9 Bash "$SED_J" "$DG_ENV")]"
-mk_fx rs_landed_deny "$WDENY"
-run "a landed write denied by delegation-gate resets nothing" 2 "$(readbig rs_landed_deny)"
+mk_fx sedi_only "[$U,$(srd n1),$(ok_use w9 Bash "$SED_J"),$(srd n2)]"
+run "'sed -i' alone is neutral: does not reset (3rd read denied)" 2 "$(readbig sedi_only)"
+mk_fx sedi_cnt "[$U,$(srd n1),$(ok_use w9 Bash "$SED_J")]"
+run "'sed -i' alone is neutral: does not count (2nd read allowed)" 0 "$(readbig sedi_cnt)"
+for P1 in "tee /repo/copy < /repo/source" "sed s/foo/bar/ /repo/source > /repo/copy" \
+          "python3 -c 'print(open(\"/repo/source\").read())' > /repo/copy"; do
+  mk_fx p1 "[$U,$(srd n1),$(srd n2),$(sbash q1 "$P1")]"
+  run "P1: does not reset: $P1" 2 "$(readbig p1)"
+done
+mk_fx p1c "[$U,$(srd n1),$(sbash q1 "sed s/foo/bar/ /repo/source > /repo/copy")]"
+run "P1: 'sed s/a/b/ src > dst' is not read-shaped (known gap): neutral, 2nd read allowed" 0 "$(readbig p1c)"
+mk_fx p1t "[$U,$(srd n1),$(sbash q1 "tee /repo/copy < /repo/source")]"
+run "P1: 'tee dst < src' is neutral (not read-shaped)" 0 "$(readbig p1t)"
+EDIT_J="$EDIT_IN"
+LG="$TD/ledger-lag-edit"
+a=$(pr rn2 x1 "$LG")
+mk_fx lag_landed "[$U,$(srd n1),$(srd n2),$(ok_use w9 Edit "$EDIT_J")]"
+b=$(pr lag_landed x2 "$LG")
+if [ "$a$b" = "20" ]; then echo "  PASS  Edit not yet in the transcript: read blocked (accepted lag); once landed: reset"; pass=$((pass+1));
+else echo "  FAIL  Edit lag (before $a, landed $b)"; fail=$((fail+1)); fi
 run "a mixed read/write call is read-shaped and denied at run 2" 2 "$(bashp rn2 "$MIX1")"
 
 echo "== read run: reservations made before a landed reset stop counting (item 1) =="
@@ -779,20 +803,7 @@ print(1)
 EOF"
 run "current 'cat > file <<EOF' heredoc is a pure write, not gated" 0 "$(bashp rn2 "$HEREDOC_W")"
 mk_fx cat_hd "[$U,$(srd n1),$(srd n2),$(sbash w1 "$HEREDOC_W")]"
-run "prior 'cat > file <<EOF' heredoc write resets"               0 "$(readbig cat_hd)"
-
-echo "== read run: no tool_use_id -- the persisted current call is matched by (name, input) (item 4) =="
-pg2(){ # fixture state-dir -> exit code, payload WITHOUT tool_use_id
-  printf '{"session_id":"s1","tool_name":"Read","transcript_path":"%s/%s.jsonl","tool_input":{"file_path":"%s"}}' "$TD" "$1" "$BIG" \
-    | CLAUDE_READ_BUDGET_STATE_DIR="$2" python3 "$GATE" >/dev/null 2>&1; echo $?; }
-mk_fx gen_self "[$U,$(srd n1),$(rd cur)]"
-g=$(pg2 gen_self "$TD/ledger-gen-self")
-if [ "$g" = 0 ]; then echo "  PASS  generated id: persisted current call not counted twice"; pass=$((pass+1));
-else echo "  FAIL  generated id counted twice (exit $g)"; fail=$((fail+1)); fi
-mk_fx gen_answered "[$U,$(srd n1),$(srd n2)]"
-g=$(pg2 gen_answered "$TD/ledger-gen-ans")
-if [ "$g" = 2 ]; then echo "  PASS  generated id: an identical ANSWERED call is an earlier one and counts"; pass=$((pass+1));
-else echo "  FAIL  generated id skipped an answered call (exit $g)"; fail=$((fail+1)); fi
+run "prior 'cat > file <<EOF' heredoc write does NOT reset"       2 "$(readbig cat_hd)"
 
 echo "== read run: edits between reads let the window caps bind (V4) =="
 EDIT_OTHER=$(use wo Edit "{\"file_path\":\"$TD/other.txt\",\"old_string\":\"a\",\"new_string\":\"b\"}")

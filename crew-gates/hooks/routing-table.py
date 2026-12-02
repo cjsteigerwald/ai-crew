@@ -64,8 +64,8 @@ DISPATCH (no deliberation, no cost analysis):
 - needs repo conventions / judgment beyond spec -> {writer}
 - full-tier review -> {verifier} + {adversary} in ONE message
 Hard budget (read-budget-gate denies the 3rd): at most 2 read-only Read/Grep/Glob/Bash
-calls in a row, any output size. An edit, a dispatch, a Skill launch or a new user
-message resets it; solo: D<n> does not.
+calls in a row, any output size. Only an Edit/Write edit, an agent dispatch, a skill or
+slash command, or a new user message resets it -- never Bash; solo: D<n> does not.
 
 SOLO only by naming one disqualifier verbatim as "solo: D<n>":
   D1 single file, under ~40 changed lines
