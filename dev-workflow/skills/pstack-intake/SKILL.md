@@ -3,14 +3,14 @@ name: pstack-intake
 description: >
   Resumable intake for an existing ticket in a t3-pstack session: resolves and fetches it,
   gap-analyzes it, interviews the user one question at a time until every gap is closed or
-  deferred, writes its requirements doc under the crew-config handoffs directory, then plans,
-  implements through t3-pstack's poteto-mode playbooks under a bounded delegate contract, reviews by tier,
-  verifies each AC and opens a draft PR that references its issues. Splits large items into
-  GitHub sub-issues, runs each slice in its own T3 worker thread as a coordinator, and cleans
-  up branches and worktrees after merge. Use for "intake PROJ-571", "pick up owner/repo#N",
-  "start work on #12", "continue PROJ-571", a pasted Jira or GitHub issue URL, or "is this
-  ticket ready" in T3 Code sessions started from the coordinator home. Needs the t3-pstack
-  plugin. In T3, prefer this over dev-workflow:intaking-work-items.
+  deferred, writes its requirements doc under the crew-config handoffs directory, then plans
+  with a verification block per slice, splits large items into GitHub sub-issues, and
+  implements through one t3-pstack poteto-mode run in a single worktree that opens one draft
+  PR. Checks reviews by tier, verifies each AC and cleans up branches and worktrees after
+  merge. Use for "intake PROJ-571", "pick up owner/repo#N", "start work on #12", "continue
+  PROJ-571", a pasted Jira or GitHub issue URL, or "is this ticket ready" in T3 Code sessions
+  started from the coordinator home. Needs the t3-pstack plugin. In T3, prefer this over
+  dev-workflow:intaking-work-items.
 ---
 
 # pstack intake
@@ -23,18 +23,17 @@ Built for T3 Claude threads. In plain `claude` the skill is discoverable, but ps
 delegating skills need T3's `delegate_task` and will not run there (`t3-pstack:poteto-help`).
 
 **Requires:** the t3-pstack plugin (`poteto-mode`, `interrogate`, `thermos`, `architect`,
-`figure-it-out`); the crew-gates plugin for the `coordinator-gate` hook (without it the skill
-still runs, but nothing enforces the coordinator role); `gh` 2.10x+ for `--parent` /
-`--blocked-by`.
+`figure-it-out`, `fix-ci`); a `gh` whose `gh issue create --help` lists `--parent` and
+`--blocked-by` (checked in step 0).
 
 ## Ownership
 
 Once this skill is entered, first entry or resume, it is the outer workflow. Every pstack
 skill and playbook runs as a bounded step that returns control here.
 
-- The session-start nudge to enter `t3-pstack:poteto-mode` is satisfied by step 7, where each
-  slice thread invokes it with a routing prompt and its router picks the playbook (**Slice
-  threads**). Do not enter poteto-mode earlier, and never in the coordinator.
+- The session-start nudge to enter `t3-pstack:poteto-mode` is satisfied by step 7, which
+  invokes it with the **Step 7 prompt**. Do not enter poteto-mode earlier. This skill does not
+  use `dev-workflow:coordinate-threads` and starts no worker threads.
 - Invoke a pstack skill as `t3-pstack:<name>` (`/t3-pstack:<name>` or the Skill tool). Most
   are `disable-model-invocation`; when the Skill tool refuses one, read
   `<plugin root>/skills/<name>/SKILL.md` whole and follow it, as poteto-mode does.
@@ -46,93 +45,61 @@ skill and playbook runs as a bounded step that returns control here.
   `t3-pstack@t3-pstack`. With more than one entry, take the user-scope one, else the highest
   version. Fallback: the directory containing `skills/poteto-mode/SKILL.md` under
   that home's `plugins/cache/`. Validate that `skills/poteto-mode/SKILL.md` exists there.
-- Paste the Delegate contract into every delegate invocation and every child brief; the
-  integration thread gets the **Integration contract** instead (step 7).
+- Paste the Delegate contract into every delegate this skill starts itself (`architect`,
+  `figure-it-out`, `interrogate`, step 8 reviewers, `fix-ci`). The poteto-mode run gets the
+  **Step 7 prompt** instead.
 - `t3-pstack:architect` runs only with its checkpoint: design sketch, then stop before code.
-- `t3-pstack:figure-it-out` never runs in steps 1-5. In step 6 it designs the playbook only;
-  execution happens in step 7 under this skill.
-- The poteto-mode `orchestrate` playbook is never used. From step 7 this thread is a
-  coordinator (`dev-workflow:coordinate-threads`), and the slices run in T3 worker threads.
-- Start pstack-intake from the coordinator home (`<coordinator_home>`, step 0). If
-  `dev-workflow:coordinate-threads` is not listed in the session, stop and say so.
-- **Paths.** `<workspace_root>`, `<coordinator_home>`, `<handoffs_dir>`, `<t3_worktrees_dir>`,
-  `<coordinate-threads path>` and `<pstack-intake path>` are the absolute values step 0
-  resolves and step 1 records in the doc's Config section. Every later step, Resume and every
-  brief uses them, never `${CLAUDE_PLUGIN_ROOT}`: workers may not have it.
+- `t3-pstack:figure-it-out` never runs in steps 1-5. In step 6 it designs the phase list only;
+  execution happens in step 7.
+- **Prohibited playbooks:** `shipping`, `autopilot-full`, `autopilot-stack`,
+  `autonomous-run`, `worktree-cleanup`, and `orchestrate` if a later t3-pstack adds it. They
+  never run in this skill; the Step 7 prompt carries the list.
+- Start pstack-intake from the coordinator home (`<coordinator_home>`, step 0).
+- **Paths.** `<workspace_root>`, `<coordinator_home>`, `<handoffs_dir>`, `<t3_worktrees_dir>`
+  and `<pstack-intake path>` are the absolute values step 0 resolves and step 1 records in the
+  doc's Config section. Every later step, Resume and every brief uses them, never
+  `${CLAUDE_PLUGIN_ROOT}`: delegates may not have it.
 - **Run state** lives in `<handoffs_dir>/<docKey>/` for the whole run: `requirements.md`
   (with its Config, Run log, Chain artifacts and Verification table), `snapshot.md`, `plan.md`
-  and `handoff.md` (step 6, item 7). This thread is their only writer; the crew-gates
-  `coordinator-gate` hook allows these writes. The directory is not a repo, so nothing there is
-  committed. Step 10 copies the doc and plan into the PR.
-- **No target checkout here.** Before step 7 this thread reads target code only from the
+  and `handoff.md` (step 6, item 7). This thread is their only writer; poteto-mode and every
+  delegate report rows and this thread records them. The directory is not a repo, so nothing
+  there is committed. Step 7 copies the doc and plan into the PR.
+- **No target checkout before step 7.** Until then this thread reads target code only from the
   primary clone (under `<workspace_root>`, step 1; fetched, on its default branch):
   `git -C <primary> show origin/<default>:<path>`, or plain reads. It makes no worktree, branch
-  or commit in the target repo. Delegates in steps 1-6 get the same rule.
-- **Review override.** Where `dev-workflow:coordinate-threads` and this skill differ, this
-  skill wins. Replace its section 5 and the brief's `ledger:` and tier bullets with
-  **Review tiers** here. Do not load `dev-workflow:review-policy`. No `fresh-verifier`, no
-  `codex-adversary`.
-- Every nested "Opening a PR" (the `feature`, `bug-fix`, `refactoring` playbooks end with
-  one) is suppressed until step 10.
+  or commit in the target repo. Delegates in steps 1-6 get the same rule. Step 7 creates the
+  run's one worktree.
+- **Review.** **Review tiers** here is the policy. Do not load `dev-workflow:review-policy`.
+  No `fresh-verifier`, no `codex-adversary`.
+- "Opening a PR" runs once, inside the step 7 poteto-mode run, with the prompt's draft
+  override. Delegates never run it.
 
 ## Delegate contract
 
-Fill and paste this block verbatim at the top of every delegate invocation and child brief.
+Fill and paste this block verbatim at the top of every delegate invocation this skill makes.
 Children get only their brief, never this context. Fill `<handoffs_dir>` with its absolute
 value (**Paths**).
 
 ```text
 Intake delegate contract (<docKey>, step <n>)
 Requirements: <handoffs_dir>/<docKey>/requirements.md (read-only for you)
-Permitted phase: <e.g. design sketch only | implement slice S2 | review diff base..head>
-Inputs: <plan path, slice id, base SHA, worktree path or primary clone>
+Permitted phase: <e.g. design sketch only | review diff base..head | fix CI only>
+Inputs: <plan path, base SHA, worktree path or primary clone>
 Active AC: <AC-1, AC-3>   (deliver or check only these)
 You may write: <worktree path and files, or "nothing, report only">
-Stop point: <e.g. "sketch reported, before any implementation" | "slice tests green, commit made">
-Prohibited: open or edit a PR; mark anything ready; merge; push unless told; edit,
-comment on, transition or close any ticket; change scope, AC or the requirements doc;
-write anything under <handoffs_dir>/; run "Opening a PR" or the babysit playbook.
+Stop point: <e.g. "sketch reported, before any implementation" | "checks green, commit pushed">
+Prohibited: open or edit a PR; mark anything ready; merge; push unless told; force-push;
+edit, comment on, transition or close any ticket; change scope, AC or the requirements doc;
+write anything under <handoffs_dir>/; run "Opening a PR", the babysit playbook or a
+Prohibited playbook (shipping, autopilot-full, autopilot-stack, autonomous-run,
+worktree-cleanup, orchestrate).
 Propagate: every child brief you write carries this entire block unchanged; permissions
 may only narrow, never widen; this block overrides any skill or playbook instruction it
 conflicts with; if you cannot propagate it, do not spawn, stop and report.
 Return to the caller at the stop point with:
-what changed, commits (SHAs), evidence, open questions, and the Chain artifacts rows,
-Verification rows and Run log lines you produced.
-```
-
-## Integration contract
-
-Fill and paste this block verbatim at the top of the integration thread's brief (or, for a
-single-slice item, the part of the slice thread's brief that covers steps 8-10), with
-`<handoffs_dir>` filled as an absolute path. It is complete on its own; it is not a diff
-against the Delegate contract.
-
-```text
-Intake integration contract (<docKey>, steps 8-10)
-Requirements: <handoffs_dir>/<docKey>/requirements.md and plan.md (read-only for you)
-Permitted phase: integrate the parent, review (step 8), verify AC (step 9), doc copy and
-ship a draft PR (step 10), bounded CI fixes
-Inputs: parent <docKey lowercase>/main @<parent SHA>, worktree <path>, branch
-<docKey lowercase>/integration, slice heads <S<id> @<sha>, ...>
-Active AC: <every active AC id>
-You may write: your worktree and commits on your branch; docs/specs/<docKey>-*.md in the
-target repo; fast-forward pushes of <docKey lowercase>/main, never forced; ONE draft PR with
-head <docKey lowercase>/main, and its title and body.
-You may run: poteto-mode's "Opening a PR" playbook (opening-a-pr) for step 10, with step 10's
-draft and head overrides. Creating the draft PR and fixing its ticket references are part of
-step 10 and need no extra yes.
-Stop point: draft PR open, isDraft and ticket references read back, checks green or a human
-blocker named, and a review row and a verify row that cover the PR head.
-Prohibited: mark the PR ready; merge; open a second PR; force-push the parent; change scope,
-AC or the requirements doc; edit, comment on, transition or close any ticket or issue; write
-anything under <handoffs_dir>/; the babysit playbook's drive mode.
-Propagate: every delegate you spawn (step 8 reviewers, step 10 fix-ci) gets the Delegate
-contract, never this block, with permissions no wider than this block grants you; this block
-overrides any skill or playbook instruction it conflicts with; if you cannot propagate, do
-not spawn, stop and report.
-Return to the coordinator with DONE: (PR URL, PR head, the head each of your last review
-and last verify rows covers, your Chain artifacts rows, Verification rows and Run log lines)
-or QUESTION FOR COORDINATOR:.
+what changed, commits (SHAs), evidence, open questions, the task id and any worktree or
+branch of every child you started, and the Chain artifacts rows, Verification rows and Run
+log lines you produced.
 ```
 
 ## Controls
@@ -144,24 +111,21 @@ or QUESTION FOR COORDINATOR:.
 - **Non-skippable stages.** "skip" cannot bypass: the step 3 gate; **Sub-issues** for a large
   item (step 6, item 4); step 8 review; step 9 verify; the step 10 ticket references. "skip"
   on one of these stops the run at that point: log
-  `step <n> | skip refused, run stopped (user) | head <sha> |`, stop any thread running that
-  stage and confirm it stopped (`t3_thread_read`), and deregister (step 0). The run does not
-  continue; Resume restarts at that stage. Optional offers and individual gap questions stay
-  skippable.
+  `step <n> | skip refused, run stopped (user) | head <sha> |`, cancel any helper running that
+  stage (`task_cancel`, confirm with `task_status`), and deregister (step 0). The run does
+  not continue; Resume restarts at that stage. Optional offers and individual gap questions
+  stay skippable.
 - External writes (ticket comments, edits, issue creation, PR state) each need a live yes from
   the user, with a Skip option. This overrides poteto-mode's "just do it" for ticket updates.
   There are four exceptions. **Sub-issues** for a large item (step 6, item 4), including the
   GitHub parent issue of a Jira item, need one yes on the list, with no Skip. Creating the
-  draft PR is part of step 10 and needs no extra yes. Fixing the PR's ticket references is part
-  of creating the PR (step 10) and needs no extra yes. Post-merge cleanup (step 12) runs
-  without asking.
+  draft PR (step 7) needs no extra yes. Fixing the PR's draft state, ticket references or doc
+  copy (step 10) needs no extra yes. Post-merge cleanup (step 12) runs without asking.
 - Use `AskUserQuestion` for every question: one question per message, 2-3 concrete options,
   the recommendation first and labelled, plus Skip. If the harness has no question tool, ask
-  one question in prose.
-- From step 7, the coordinator relays each worker question that goes to the user
-  (`dev-workflow:coordinate-threads` section 4) in this format: one `AskUserQuestion`, the worker's
-  recommendation first, plus Skip. A write a worker proposes outside the target repo (a
-  ticket, an issue, another repo) still needs its own live yes.
+  one question in prose. A question poteto-mode or a helper raises from step 7 on goes to the
+  user in the same format; a write it proposes outside the target repo (a ticket, an issue,
+  another repo) still needs its own live yes.
 
 ## Run log
 
@@ -169,52 +133,56 @@ Append one line to the doc's `## Run log` on every stage transition, skip, inval
 and pause: `<date time> | <kind> | <event> | head <sha or -> | <note>`. `<kind>` is one of
 `step <n>`, `resume`, `freshness`, `pause`, `cancel`, `dispatch`; the head field is always
 present. Before step 7 the head is the primary clone's `origin/<default>`; from step 7 it is
-the parent branch (`git -C <primary> ls-remote origin <docKey lowercase>/main`), and a worker's
-lines carry its own HEAD.
+the run branch's tip (`git -C <worktree> rev-parse HEAD`).
 
-**Pre-dispatch record.** Before every delegate dispatch in steps 6, 7, 8 and 10, append
-`<date time> | dispatch | step <n> <delegate> <slice or scope> | head <sha> | base <sha> worktree <path> task <id>`.
-For a thread launched in step 7 (or step 12), append the line immediately after
-`t3_thread_launch` returns, before waiting on it: `task <id>` is the thread link, `worktree`
-the launched worktree path, and `<slice or scope>` names the slice and its branch. These three
-are the thread's recorded identity (step 12). A worker's own subagent dispatches are reported
-in its `DONE:`; **Cancel** reaches them by stopping the worker thread.
-Completion is a separate `step <n>` line. Resume reruns an interrupted delegate from the base
-in its dispatch line's note field; a slice thread reruns on the current parent instead (step 7,
-**Reruns**). Stop and report when a
-check still fails after 2 fix attempts, an AC is wrong or untestable, work exceeds agreed
-scope, or access is missing.
+**Pre-dispatch record.** Before every delegate this skill starts itself (steps 6, 8 and 10)
+and before each poteto-mode invocation (step 7), append
+`<date time> | dispatch | step <n> <delegate> <scope> | head <sha> | base <sha> worktree <path> task <id or in-thread>`.
+When poteto-mode returns, append one line per entry of its dispatch ledger:
+`<date time> | dispatch | step 7 poteto-mode helper <role> | head <sha> | task <id> worktree <path or -> branch <branch or ->`.
+A delegate's own children come back in its return; record them the same way. These lines are
+each helper's recorded identity (step 12, **Cancel**). Completion is a separate `step <n>`
+line. Stop and report when a check still fails after 2 fix attempts, an AC is wrong or
+untestable, work exceeds agreed scope, or access is missing.
 
-## 0. Coordinator preflight and repo procedure
+## 0. Preflight and repo procedure
 
 First, resolve the workspace paths once: `source "${CLAUDE_PLUGIN_ROOT}/lib/crew-config.sh"`,
 then `crew_config_get <key>` for `workspace_root` (default `~/repos/work`),
 `coordinator_home` (`~/repos/work/home`), `handoffs_dir` (`~/repos/work/handoffs`) and
 `t3_worktrees_dir` (`~/.t3/worktrees`). Expand a leading `~` in each. Resolve
-`<coordinate-threads path>` = `${CLAUDE_PLUGIN_ROOT}/skills/coordinate-threads/SKILL.md` and
-`<pstack-intake path>` = `${CLAUDE_PLUGIN_ROOT}/skills/pstack-intake/SKILL.md` to absolute
-paths, and check both exist. If the library, a key or a file is missing, stop and say so. Step
-1 records all six values in the doc's Config section (**Paths**).
+`<pstack-intake path>` = `${CLAUDE_PLUGIN_ROOT}/skills/pstack-intake/SKILL.md` to an absolute
+path and check it exists. If the library, a key or the file is missing, stop and say so. Step
+1 records all five values in the doc's Config section (**Paths**).
 
-Then run the preflight from section 1 of `<coordinate-threads path>`: pin this thread,
-register it in `<handoffs_dir>/active-coordinators.md`, check git credentials for each repo,
-and fast-forward the default branch. Read that file for the steps; do not invoke the skill
-yet. Invoking it turns on the crew-gates `coordinator-gate` hook, which blocks this thread's
-repo reads and writes, and steps 1-6 need them. Its ownership and who-merges questions are
-asked in step 3; delivery is always one combined PR. Finish step 0's per-repo items
-(credentials, fast-forward, the repo procedure below) right after step 1 resolves the repo.
+Then, in this thread:
+
+1. **Pin** it: `t3_thread_organize` with action `pin` and no `threadId`.
+2. **Register** it: append its link `t3-thread://v1/<threadId>` (`currentThreadId` in any
+   `t3_thread_list` result) and the date to `<handoffs_dir>/active-coordinators.md` (create it
+   if missing; skip when its line is already there), so a thread tidy never archives it.
+3. **gh:** `gh issue create --help` must list `--parent` and `--blocked-by`; otherwise stop and
+   say so.
+
+Right after step 1 resolves the repo:
+
+4. **Credentials:** `git ls-remote <remote-url> HEAD`. If your workspace has a credential
+   helper that picks the GitHub account by repo owner, test the owner and report only the
+   account's username. Never print or pipe `git credential … get` output: it carries the token.
+5. **Default branch:** `git -C <primary> fetch origin`, then
+   `git -C <primary> merge --ff-only origin/<default>` when the primary is on `<default>`,
+   else `git -C <primary> fetch origin <default>:<default>`.
+6. **Repo procedure:** read the target repo's `CLAUDE.md` / `AGENTS.md` from its primary
+   clone, and the coordinator home's notes for it when `<coordinator_home>` has them: its repo
+   overlay `docs/repo-overlays/<repo>.md` (check that its header names this repo's path) and
+   its wiki note `wiki/repos/<org>-<repo>.md`. Quote what is relevant in the Step 7 prompt. Run
+   any start procedure the repo defines. On any conflict the repo procedure wins. An unmet repo
+   gate is a blocker: record it and stop where the repo says. Note the repo's lint/test/build
+   commands for step 9.
+
 Remove this thread's `active-coordinators.md` line on every terminal stop: the step 2 verdict,
 declined sub-issues (step 6, item 4), a refused skip (**Controls**, Non-skippable stages),
-**Cancel**, a fresh-thread handoff once the new thread has taken over (step 6, item 7), and
-step 12.
-
-Then read the target repo's `CLAUDE.md` / `AGENTS.md` from its primary clone (step 1 names the
-repo), and the coordinator home's notes for it when `<coordinator_home>` has them: its repo
-overlay `docs/repo-overlays/<repo>.md` (check that its header names this repo's path) and its
-wiki note `wiki/repos/<org>-<repo>.md`. Quote what is relevant in the slice briefs.
-Run any start procedure the repo defines. On any
-conflict the repo procedure wins. An unmet repo gate is a blocker: record it and stop where
-the repo says. Note the repo's lint/test/build commands for step 9.
+**Cancel**, a fresh-thread handoff once the new thread confirms (step 6, item 7), and step 12.
 
 ## 1. Resolve and fetch
 
@@ -236,7 +204,7 @@ a branch there. Without an entry, ask the user whether the repo is read-only. Be
 this is a first entry: if `<handoffs_dir>/<docKey>/requirements.md` exists, go to **Resume**.
 Otherwise run
 `git -C <primary> fetch origin`, then
-`git -C <primary> ls-remote --heads origin '<docKey lowercase>/main'`; a parent branch with no
+`git -C <primary> ls-remote --heads origin '<docKey lowercase>/main'`; a run branch with no
 handoff doc is left from an earlier run, so ask the user before continuing, unless **Start
 over** (Resume) already reconciled it.
 
@@ -256,8 +224,8 @@ Done when the Fetched snapshot fields in [template.md](template.md) are all know
 `<handoffs_dir>/<docKey>/`, write `snapshot.md` there (normalized full body and comments
 of the primary and each Equivalent, each with source id, timestamp and hash), and create
 `requirements.md` there from the template with Status Draft, referencing the snapshot, and its
-Config section filled with step 0's six values and the primary clone path. Save it after each
-step-3 answer. Steps 1-3 log into it.
+Config section filled with step 0's five values and the primary clone path. Save it after each
+step-3 answer. Steps 1-3 log into it. Then finish step 0, items 4-6.
 
 ## 2. Gap analysis
 
@@ -281,7 +249,7 @@ deregister (step 0).
    keep closing gaps.
 5. Ask (see **Controls**) who owns the repo (ours, or another team's: ask before changing) and
    who merges the PR (the user, or this session once the user approves). Log both answers in
-   the Decision log and the Run log; step 12 depends on who merges.
+   the Decision log and the Run log; step 11 depends on who merges.
 
 **Gate:** zero Vague or Missing rows and zero unresolved contradictions, except rows the user
 explicitly deferred or marked out of scope (recorded with their words). No design, plan, or code
@@ -308,15 +276,26 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
    sketch as `<handoffs_dir>/<docKey>/sketch.md` and record that path.
 2. If step 3 flagged multi-session, run `t3-pstack:figure-it-out` to design the phase list only
    (Delegate contract, stop point "phase list reported"). Its execution belongs to step 7.
-3. Write `<handoffs_dir>/<docKey>/plan.md` with this skeleton. poteto-mode's `multi-phase-plan`
-   playbook is advice for phase splitting only; its readiness rule and execution go-ahead do not
+3. Write `<handoffs_dir>/<docKey>/plan.md` from the plan skeleton in
+   [template.md](template.md). poteto-mode's `multi-phase-plan` playbook is advice for phase
+   splitting and its verification boxes only; its readiness rule and execution go-ahead do not
    apply here.
    - **Phases -> Slices.** Each slice: id, goal in plain words, AC ids it delivers, files it
      expects to touch, suggested playbook (`feature` / `bug-fix` / `refactoring`; a hint,
-     poteto-mode routes, step 7), branch `<docKey lowercase>/s<id>`.
-   - **Coverage check.** Every active AC appears in exactly one slice; deferred and dropped AC
-     appear in none. Fix the plan until this holds.
-   - **Endpoint:** draft PR(s). **Tier:** from **Review tiers**, applied to the planned change.
+     poteto-mode routes, step 7), and a required **Verification** block:
+     - **Tests:** the unit or integration tests to add or change, by file or name, and what
+       each proves.
+     - **Live check:** a concrete scenario on the real surface (a command, a request or a UI
+       step) and its pass predicate: the exact output or state that counts as pass.
+     - **Perf:** the metric, the probe and the threshold, or `n/a: <reason>`.
+     - **AC map:** which of the slice's AC ids each check proves, consistent with each AC's
+       verification method in the requirements doc (automated command / manual by user /
+       post-merge).
+   - **Coverage check.** Every active AC appears in exactly one slice, and at least one check
+     in that slice's Verification block proves it; deferred and dropped AC appear in none. A
+     slice with no Verification block fails the check. Fix the plan until this holds, before
+     items 5 and 6.
+   - **Endpoint:** one draft PR. **Tier:** from **Review tiers**, applied to the planned change.
 4. **Sub-issues.** Run this before items 5 and 6, so the ids are in `plan.md` before its hash
    is recorded. **Large** means the plan has two or more slices. A multi-session item
    (flagged in step 3) is always large: plan at least one slice per phase. A large item gets
@@ -345,177 +324,140 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      each close with Skip), then rerun item 5.
 5. Full tier: run `t3-pstack:interrogate` on the plan doc (Delegate contract, report only).
    Disposition each finding per **Review tiers**; record `plan pass @<plan.md sha256, first 12 hex>`.
-6. **Approval:** user OK on `plan.md`, logged in the Run log before step 7.
-7. **Coordinator handoff.** After Approval, before step 7:
+6. **Approval:** user OK on `plan.md`, shown with every slice's Verification block, logged in
+   the Run log before step 7.
+7. **Handoff.** After Approval, before step 7:
    - Write `<handoffs_dir>/<docKey>/handoff.md`: a `# <docKey> handoff` title, then the first
-     body line `Role: coordinator. Load dev-workflow:coordinate-threads first.`, then
-     `Resume through pstack-intake (<pstack-intake path>): step 7 Hand-off items 1-3 run before item 4 loads it.`
+     body line
+     `Role: intake runner. Resume with dev-workflow:pstack-intake ("continue <docKey>"); next step 7.`
      Then the state a fresh thread needs: absolute paths of `requirements.md` (its Run log
-     included), `plan.md` and `snapshot.md`; the parent branch `<docKey lowercase>/main`
-     (created in step 7); the sub-issues (and a Jira item's GitHub parent); the Config values;
-     this thread's link; `next: step 7`.
+     included), `plan.md` and `snapshot.md`; the run branch `<docKey lowercase>/main` (created
+     in step 7); the sub-issues (and a Jira item's GitHub parent); the Config values; this
+     thread's link.
    - When the harness gives this session a memory directory, write a resume memory there named
      `<docKey lowercase>`: "continue <docKey>" resumes pstack-intake from `<handoff.md path>`,
      with the date and 1-2 lines of state. Add or refresh its line in that directory's
      `MEMORY.md` index. With no memory directory, skip this and say so.
    - Log `step 6 | handoff written | head <sha> | handoff <path> memory <path or "skipped: no memory directory">`.
-   - Ask ONE question (**Controls**): continue coordinating in this thread (Recommended while
-     this thread's context is still small), or launch a fresh coordinator thread. Skip counts as
-     this thread.
+   - Ask ONE question (**Controls**): continue in this thread (Recommended while this thread's
+     context is still small), or launch a fresh thread. Skip counts as this thread.
    - **This thread:** log the choice and go to step 7.
    - **Fresh thread:** `t3_thread_launch` in the coordinator home's T3 project
      (`t3_project_list`) with the brief `continue <docKey>` and the absolute path of
-     `handoff.md`. As it returns, log
-     `step 6 | coordinator handoff: fresh thread <link> | head <sha> |`; this is this thread's
-     last write to the handoff files. Wait with `t3_thread_wait`. The new thread runs
-     **Resume** and **Takeover** and confirms with `TAKEN OVER: <docKey>`. Only when
-     `t3_thread_read` shows that line, and its line in `active-coordinators.md`, remove this
-     thread's line and stop. Until then this thread stays registered. If the new thread ends
-     without taking over, ask the user: retry the launch, or continue here (log it and go to
+     `handoff.md`. As it returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`;
+     this is this thread's last write to the handoff files. End the turn, still registered.
+     The new thread runs **Resume** and **Takeover**, then sends this thread
+     `RESUMED: <docKey>`. On that message, check its line is in `active-coordinators.md`,
+     remove this thread's line and stop. If the user comes back here because the new thread
+     ended without confirming, ask: retry the launch, or continue here (log it and go to
      step 7).
 
 ## 7. Implement
 
-**Hand-off.** Run these in order before the skill loads; afterwards the crew-gates
-`coordinator-gate` hook blocks the push.
-1. Confirm the primary clone is the resolved repo (`git -C <primary> remote get-url origin`
-   names `<owner>/<repo>`), or ask.
-2. `git -C <primary> fetch origin`, then
-   `git -C <primary> push origin origin/<default>:refs/heads/<docKey lowercase>/main`. This
-   creates the parent branch with no checkout. When **Start over** (Resume) reused an existing
-   parent, skip the push and log its `ls-remote` SHA instead.
-3. Add `Role: coordinator. Load dev-workflow:coordinate-threads first.` as the doc's first
-   line under its title, and append the step 7 Run log line with the parent SHA.
-4. Invoke `dev-workflow:coordinate-threads` with the Skill tool.
+**Checkout.** Confirm the primary clone is the resolved repo
+(`git -C <primary> remote get-url origin` names `<owner>/<repo>`), or ask. Then
+`git -C <primary> fetch origin` and create the run's ONE worktree:
+`git -C <primary> worktree add <path> -b <docKey lowercase>/main origin/<default>`. `<path>`
+follows the coordinator home's worktree rules when it has them; otherwise it is a sibling of
+the primary clone, `<primary>/../<repo>-<docKey lowercase>`. When this run's Run log already
+records the worktree and branch, reuse them. Otherwise, if the branch exists locally or on
+origin, stop: it is reused only through **Start over**'s reconciliation (Resume), which then
+checks it out in place of `-b`. Log
+`step 7 | worktree <path> branch <docKey lowercase>/main | head <sha> | base origin/<default> @<sha>`.
 
-From here this thread is the coordinator: it no longer reads or writes target repos, and it
-follows that skill's Role, sections 2-4 and 6. It stays the only writer of the handoff files.
-Workers read them by absolute path and report the rows and Run log lines they produced in their
-`DONE:` message; the coordinator records them.
+**Implement.** Fill the **Step 7 prompt**, log the pre-dispatch line (task `in-thread`), and
+invoke `/poteto-mode` (`t3-pstack:poteto-mode`) once, with `<worktree>` as the work dir.
+poteto-mode runs in this thread and starts its own helpers with `delegate_task`; its router
+picks the playbook. The plan's suggested playbook is a hint, not an order. A chosen playbook
+that differs from the hint is fine; a Prohibited one never runs.
 
-**Workspaces.** Launch every thread in the target repo's T3 project (find it with
-`t3_project_list`; if it isn't listed, ask before registering it with `t3_project_create`).
-These replace the `workspaceStrategy` that `dev-workflow:coordinate-threads` section 2 names.
-- Slice: `{"type":"worktree","baseRef":"<docKey lowercase>/main","branch":"<docKey lowercase>/s<id>","startFromOrigin":true}`.
-- Integration: the same base, with `"branch":"<docKey lowercase>/integration"`.
+When it returns, record: a `step 7 | poteto-mode run: playbook <p>, PR #<n> | head <sha> |`
+line, its dispatch ledger (**Pre-dispatch record**), and the **poteto-mode run** row in Chain
+artifacts. Confirm every ledger task is terminal (`task_status`, no `hasPendingChildRuns`)
+before steps 8-10 touch the worktree. If it stopped for a scope or AC change, apply
+**Freshness rules**. If it stopped because routing picked a Prohibited playbook, log
+`step 7 | routing picked <playbook>, stopped | head <sha> |` and ask: re-invoke naming the
+plan's suggested playbook (Recommended), or pause.
 
-That T3 honours `baseRef` with `startFromOrigin` is unverified; this check guards it. Just
-before each launch, record the sampled parent SHA:
-`git -C <primary> ls-remote origin <docKey lowercase>/main`. Another slice may fast-forward the
-parent between the sample and the launch, so the actual base passes when it is the sampled SHA
-or a descendant of it. After the launch, confirm the launch result (or `t3_thread_read`) shows
-`startedFromOrigin` true, then `git -C <primary> fetch origin` and check
-`git -C <primary> merge-base --is-ancestor <sampled> <actual base>`. Each brief also says:
-"Before any edit, run `git fetch origin`; both
-`git merge-base --is-ancestor <sampled SHA> HEAD` and
-`git merge-base --is-ancestor HEAD origin/<docKey lowercase>/main` must hold; otherwise stop
-with `QUESTION FOR COORDINATOR:`." If the launch result lacks `startedFromOrigin` or a base
-field, the worker's own check is the guard. Anything else is a mismatch: stop the thread with
-`t3_thread_interrupt`, log it, and ask the user.
+A fix round (step 8, step 10) or a replan re-invokes poteto-mode with the same prompt and
+consolidated scope: the findings or changes to make, the same worktree, branch and PR, and new
+commits only. Log a new pre-dispatch line and record its ledger the same way.
 
-**Thread contracts.** A slice thread's brief carries the Delegate contract with one change: it
-may push its slice branch and fast-forward the parent branch. The integration thread, and a
-single-slice thread once it reaches steps 8-10, carries the **Integration contract** in full.
-Neither may change scope or AC, mark the PR ready, merge, or write the handoff files.
+**Step 7 prompt.** Fill every field with absolute paths and paste it as the invocation's
+argument.
 
-**Slice threads.** One `t3_thread_launch` per slice (per sub-issue), with the slice workspace.
-Launch independent slices together. Launch a slice that is `Blocked by` another only after that
-slice's commits are on the parent: its `DONE:` reports the parent push, and after
-`git -C <primary> fetch origin`,
-`git -C <primary> merge-base --is-ancestor <its head> origin/<docKey lowercase>/main` holds.
-Each brief is the `dev-workflow:coordinate-threads` section 3 brief, less the bullets the
-Review override in **Ownership** replaces, plus:
-- Absolute paths of the requirements doc and plan, the slice id, its AC ids and sub-issue
-  `owner/repo#N`.
-- "Do not invoke `dev-workflow:pstack-intake` or `dev-workflow:coordinate-threads`."
-- "Invoke `/poteto-mode` (`t3-pstack:poteto-mode`) with the prompt below; its router picks the
-  playbook. Its `interrogate` round on your diff is your review." The prompt carries: the
-  slice's goal in plain words; its AC ids and text; the sub-issue `owner/repo#N`; the step 6
-  sketch or design path, if any, with "use it; redesign only if it is wrong, and report why";
-  the Delegate contract; the slice stop point. The plan's suggested playbook is not passed as
-  an order.
-- "Never run these poteto-mode playbooks or routes: `orchestrate`, `autopilot-full`,
-  `autopilot-stack`, `autonomous-run`, `multi-phase-plan`, `babysit`, `shipping`,
-  `opening-a-pr` (suppressed until step 10), `worktree-cleanup`, the `figure-it-out` route. If
-  the router picks one, stop with `QUESTION FOR COORDINATOR:` before running it. Your `DONE:`
-  names the playbook poteto-mode chose."
-- "At your stop point: `git fetch origin`, rebase onto `origin/<docKey lowercase>/main`, rerun
-  the slice's tests, push your slice branch (`git push --force-with-lease origin HEAD:<your slice branch>`),
-  then fast-forward the parent with `git push origin HEAD:<docKey lowercase>/main`, never
-  forced. When that push is rejected, fetch, rebase, retest, push the slice branch again and
-  retry. After 3 rejections, stop with `QUESTION FOR COORDINATOR:`. Report the slice head and
-  the parent head after your push."
-- The Delegate contract (phase: implement slice <id>; stop point: slice verified, its commits on
-  `<docKey lowercase>/main` and its slice branch pushed; "Opening a PR" suppressed). No PR, no
-  merge.
-- A slice that needs scope or AC changes stops with `QUESTION FOR COORDINATOR:`; treat it as a
-  requirements change (**Freshness rules**, with its **Requirements-change barrier**) before
-  you answer.
-
-Wait with `t3_thread_wait`; launched threads never wake this session. Log each `DONE:` as an
-`implemented S<id>` row with the slice branch, slice head, parent head and the playbook
-poteto-mode chose. A chosen playbook that differs from the plan's hint is fine; a prohibited
-one never runs.
-
-**Reruns.** A rerun slice (Resume, or a requirements change) never reuses a branch name: the
-old one may still be checked out in the stopped worktree or exist on origin. It gets
-`<docKey lowercase>/s<id>-r<n>` (n = 1, 2, ...) in its workspace and its `dispatch` line. A
-rerun for a requirements change launches only after the **Requirements-change barrier**
-(**Freshness rules**) has completed. When the earlier attempt's commits are already on the
-parent, the rerun brief says to amend or revert them with new commits; the parent is never
-force-pushed.
-
-**Integration thread.** Never launch it while a requirements-change barrier is on. When every
-slice is `DONE:`, run `git -C <primary> fetch origin` and check EVERY slice head with
-`git -C <primary> merge-base --is-ancestor <slice head> origin/<docKey lowercase>/main`. A
-superseded `implemented` row does not count; its replacement's head must pass. When all pass,
-launch ONE more thread with the integration workspace. It needs no merge step: the slices
-already fast-forwarded the parent. Its brief opens with the filled **Integration contract**,
-then: "Read `<pstack-intake path>` § Ownership (`<plugin root>` only), **Controls**, steps
-8-10, **Review tiers** and **Freshness rules**. Do not invoke `dev-workflow:pstack-intake` or
-`dev-workflow:coordinate-threads`." Then: rebase onto `origin/<docKey lowercase>/main`;
-run steps 8, 9 and 10 (Review tiers, Verify AC, doc copy, Ship draft with ticket references,
-bounded CI); push HEAD to `<docKey lowercase>/main` (fast-forward only) and create the draft PR
-with `--head <docKey lowercase>/main`; stop with `DONE:` or `QUESTION FOR COORDINATOR:`. Its
-`DONE:` gives the PR URL, the PR head, the PR head that its last review row and its last verify
-row each cover (**Freshness rules**), and its rows and Run log lines. A single-slice item skips
-this thread: its slice thread's brief adds this brief, Integration contract, read-only line and
-"do not invoke" line included, after its stop point.
-
-Steps 8-10 below run in that thread. Steps 11 and 12 run here, in the coordinator.
+```text
+Goal: <goal in plain words>
+Requirements (read-only): <handoffs_dir>/<docKey>/requirements.md
+Plan (read-only): <handoffs_dir>/<docKey>/plan.md
+Active AC:
+- AC-<n>: <text>   (one line per active AC)
+Slices: S<id>: AC <ids>, sub-issue <owner/repo#N or none>   (one line per slice)
+Verification: each slice's Verification block in plan.md is the bar the work must meet.
+Tests alone are not sufficient; the live check must pass.
+Design: <sketch or design path, or none>. Use it; redesign only if it is wrong, and say why.
+Repo rules: <quoted from step 0, item 6>
+Checkout: worktree <path>, branch <docKey lowercase>/main, base origin/<default> @<sha>.
+All work lands on that branch. This thread's T3 checkout is not the target repo: treat
+<path> as a checkout other than the one t3_worktree_status names (poteto-mode Subagents).
+Delivery: exactly ONE PR from <docKey lowercase>/main to <default>, created as a DRAFT
+(draft: true, or gh pr create --draft --head <docKey lowercase>/main); this overrides
+opening-a-pr's ready default. Title: the repo's conventions<; Jira: the key PROJ-571 after
+any conventional-commit prefix>. Body: opening-a-pr's headings, plus these lines:
+<Closes/Refs lines per Ticket references>, <the Jira issue URL>, deferred and unverified
+AC, skipped steps. Commit copies of both docs above as docs/specs/<docKey>-requirements.md
+and docs/specs/<docKey>-plan.md<, unless: the repo rule that says otherwise>.
+Review: tier <tier>. Run <reviewers> on the actual diff and report each verdict with the
+head SHA it covered.
+CI: get checks green with bounded fixes (2 attempts per failure). No babysit drive mode.
+Limits: never merge or mark the PR ready; never force-push; never run shipping,
+autopilot-full, autopilot-stack, autonomous-run, worktree-cleanup or orchestrate: if
+routing picks one, stop and ask before running it; each ticket or issue comment or edit
+needs the user's live yes (this overrides "just do it"); never write anything under
+<handoffs_dir>/; if scope or an AC must change, stop and return. Put these limits in every
+helper brief.
+Return: PR URL; head SHA; commits; the playbook chosen; per AC, evidence (command plus one
+output line); per planned check, its result (command plus one output line, or "not run" /
+"replaced by <check>: <why>"); review rows (reviewer, verdict, head); the dispatch ledger
+with every helper's role, task id, and any worktree or branch it made; open questions.
+```
 
 ## 8. Review by tier
 
-Pick the tier from **Review tiers** on the actual diff (merge-base with `origin/<default>` to
-HEAD). Run each reviewer
-with the Delegate contract (report only). Disposition every finding: fixed, accepted with a
-reason, or deferred to a ticket. Fixes get a bounded re-review of the fix delta only. Record each
-review row with base and head.
+Pick the tier from **Review tiers** on the actual diff
+(`git -C <worktree> merge-base origin/<default> HEAD` to the PR head). For each reviewer the
+tier requires, take poteto-mode's review row. Run that reviewer yourself on the PR diff
+(Delegate contract, report only, pre-dispatch record) when its row is missing or does not
+cover the PR head (**covers**, Freshness rules). Disposition every finding: fixed, accepted
+with a reason, or deferred to a ticket (a live yes). Fixes go back through poteto-mode (step 7,
+fix round); then a bounded re-review of the fix delta only. Record each review row with base
+and head.
 
 ## 9. Verify AC
 
-Run the repo checks once per verify pass. For each active AC record result `verified / failed /
-unverified / not delivered`, evidence (command plus one output line, or "user confirmed <date>"
-for manual), and head SHA in the Verification table. Post-merge AC are `unverified` with the
-reason. Never edit an AC to make it pass; a mismatch is a requirements change. Record
+`git -C <worktree> fetch origin`; the worktree's HEAD must equal the PR head, otherwise stop
+and ask. Run the repo checks once per verify pass. For each active AC, run the planned checks
+its slice's Verification block maps to it, by its verification method; poteto-mode's evidence
+is input, not proof. Record the result `verified / failed / unverified / not delivered`,
+evidence (command plus one output line, or "user confirmed <date>" for manual), and head SHA in
+the Verification table. A planned check that was not run, or was replaced, is reported as such
+(with the replacement and why) and never silently passed. Post-merge AC are `unverified` with
+the reason. Never edit an AC to make it pass; a mismatch is a requirements change. Record
 `verify @<sha>`.
 
 ## 10. Ship (draft)
 
-**Doc copy.** Before pushing the parent, copy `<handoffs_dir>/<docKey>/requirements.md`
-and `plan.md` into the target repo as `docs/specs/<docKey>-requirements.md` and
-`docs/specs/<docKey>-plan.md`, add the rows and Run log lines this thread has produced, and
-commit them, unless the repo's own rules say otherwise. The copy is a snapshot taken at PR
-time; the handoff doc stays authoritative.
+Read the PR back: `gh pr view <n> -R <owner>/<repo> --json isDraft,title,body,headRefName,headRefOid`.
+Fix each gap in this thread (no extra yes, **Controls**), and record `isDraft`:
+- **Draft:** not a draft: `gh pr ready <n> -R ... --undo`. Head not `<docKey lowercase>/main`,
+  or a second PR from this run: stop and ask.
+- **Doc copy:** `docs/specs/<docKey>-requirements.md` and `docs/specs/<docKey>-plan.md` must be
+  at the PR head, unless the repo's own rules say otherwise. Missing: copy them from
+  `<handoffs_dir>/<docKey>/`, commit in the worktree and push (fast-forward). The copy is a
+  snapshot taken at PR time; the handoff doc stays authoritative.
+- **Body:** lists deferred and unverified AC and every skipped step.
 
-Follow poteto-mode's `opening-a-pr` playbook for title, body, stack hygiene and its forge or
-built-in PR tool choice. Override readiness and head only: create the PR as a draft through that
-same interface (`draft: true`, `gh pr create --draft`, or the forge CLI's draft option if it has
-one), with head `<docKey lowercase>/main` (`--head`). Read back `isDraft` and record it. The body
-lists deferred and unverified AC and every skipped step.
-
-**Ticket references (required).** Read back the title and body after creating the PR, and fix
-them if a reference is missing:
+**Ticket references (required).** Fix the title and body when a reference is missing:
 - GitHub: one line per issue the PR touches. `Closes owner/repo#N` when the PR delivers all of
   that issue's active AC. `Refs owner/repo#N` when it delivers part of them, or for a parent
   whose other sub-issues are still open. Always use the full `owner/repo#N` form.
@@ -524,76 +466,61 @@ them if a reference is missing:
   large Jira item, the GitHub parent and each sub-issue (step 6, item 4) also get `Closes` /
   `Refs` lines by the GitHub rule above.
 
-CI is bounded: once the whole intended stack exists, wait for checks. On red run
-`t3-pstack:fix-ci` (Delegate contract: fix CI only; it may push the parent branch only,
-fast-forward), then
-apply **Freshness rules**: re-run 8 (bounded, delta only) and 9. Stop when
-checks are green or a human blocker is named. Do not use the `babysit` playbook's drive mode.
+CI is bounded: wait for checks. On red run `t3-pstack:fix-ci` (Delegate contract: fix CI
+only; it may push the PR branch only, fast-forward), then apply **Freshness rules**: re-run 8
+(bounded, delta only) and 9. Stop when checks are green or a human blocker is named. Do not
+use the `babysit` playbook's drive mode.
 
 ## 11. Close-out
 
-Blocked until a review row and a verify row both cover the current PR head: the integration
-thread's `DONE:` gives, for its last review and verify rows, covered heads equal to
-`gh pr view <n> -R <owner>/<repo> --json headRefOid`. When a row head differs from `headRefOid`,
-check coverage yourself with the **covers** predicate (**Freshness rules**), after
-`git -C <primary> fetch origin`:
-1. `git -C <primary> merge-base --is-ancestor <rowHead> <headRefOid>` first. If it fails, the
-   row is not on branch: send the integration thread back for a full re-review (step 8) and
-   verify (step 9) with `t3_thread_send`.
-2. Only when it holds, `git -C <primary> log --format= --name-only <rowHead>..<headRefOid>`
-   must list only paths matching `docs/specs/<docKey>-*` (`git diff` is blocked by the gate).
-   Otherwise send that thread back to steps 8-9 (delta review).
+Blocked until a review row and a verify row both cover the current PR head
+(`gh pr view <n> -R <owner>/<repo> --json headRefOid`), judged with **covers** (Freshness
+rules) after `git -C <worktree> fetch origin`. A row that fails the ancestor check needs a full
+re-review (step 8) and verify (step 9); one that fails only the range check needs the delta.
 
-The coordinator records those rows. If the head has moved since, send that thread back to
-steps 8-9 with `t3_thread_send`. Offer each with
-Skip: mark the PR ready; once it is ready and CI is green, merge it (live yes; only when step 3
-recorded that this session merges); a Jira transition; a final ticket comment with the PR link.
-GitHub issues named on `Closes` lines (for a Jira item, its GitHub parent and sub-issues) close
-when the PR merges, so do not close them by hand. Repeat
-deferred and unverified AC. The coordinator sets Status Delivered (all active AC verified) or
-Partial in the handoff doc. End with a
-one-line offer of `t3-pstack:reflect`; its backlog filing stays under the Delegate contract: ask
-before any write. A successful merge through the merge offer goes straight into step 12, in
-the same turn, once Status is set.
+Then offer each with Skip: mark the PR ready; once it is ready and CI is green, merge it (live
+yes; only when step 3 recorded that this session merges); a Jira transition; a final ticket
+comment with the PR link. GitHub issues named on `Closes` lines (for a Jira item, its GitHub
+parent and sub-issues) close when the PR merges, so do not close them by hand. Repeat deferred
+and unverified AC. Set Status Delivered (all active AC verified) or Partial in the handoff doc.
+End with a one-line offer of `t3-pstack:reflect`; its backlog filing stays under the Delegate
+contract: ask before any write. A successful merge through the merge offer goes straight into
+step 12, in the same turn, once Status is set.
 
 ## 12. After merge
 
 Run this when the user says the PR merged, when step 11's merge offer succeeds (same turn), or
-when Resume finds it merged. It is part of this skill, so it needs no extra yes. The
-coordinator merges only through step 11's merge offer. The coordinator lives in the
-coordinator home; a thread tidy (`tidy-threads`, if your workspace provides it) removes its
-worktree there, if it has one. Run git commands with
-`git -C <primary clone>`.
+when Resume finds it merged. It is part of this skill, so it needs no extra yes. This thread
+merges only through step 11's merge offer. Run git commands with `git -C <primary clone>`, and
+never remove this thread's own checkout.
 
 1. `git fetch origin`, then `gh pr view <n> -R <owner>/<repo> --json state,headRefName,headRefOid,isCrossRepository`.
    Stop unless `state` is `MERGED`.
-2. **Eligibility set.** Build ONE list up front from the step 7 `dispatch` lines: one entry per
-   slice (including `s<id>-r<n>` reruns) and integration thread, holding the thread link,
-   worktree path and branch recorded at launch, plus one entry for the parent branch (no
-   thread, no worktree). Mark an entry **kept**, with the reason, when any of these holds:
-   - **Running:** `t3_thread_read` shows an active run.
+2. **Eligibility set.** Build ONE list up front from the Run log: the step 7 entry (worktree
+   path and branch `<docKey lowercase>/main` from its `step 7 | worktree` line), plus one entry
+   per `dispatch` line that records a worktree or branch, holding its task id, path and branch.
+   Mark an entry **kept**, with the reason, when any of these holds:
+   - **Running:** its task's `task_status` is not terminal, or shows `hasPendingChildRuns`.
    - **Identity mismatch:** the `git worktree list --porcelain` entry at the recorded path has
-     a branch other than the recorded one, or the thread at the recorded link shows another
-     worktree or branch. Match by the record, never by branch name alone. A recorded path with
-     no entry and no directory is already removed: not a mismatch, nothing to remove.
+     a branch other than the recorded one. Match by the record, never by branch name alone. A
+     recorded path with no entry and no directory is already removed: not a mismatch, nothing
+     to remove.
    - **Locked:** the worktree's entry has a `locked` line.
    - **Dirty:** `git -C <path> status --porcelain --ignored` lists anything but caches.
    - **Not landed:** the worktree's HEAD, or the local branch tip
      (`git log -1 --format=%H refs/heads/<branch>`), fails
      `git merge-base --is-ancestor <sha> <headRefOid>`. This is a deliberate exception to the
-     coordinator home's worktree rules ("Landed"), when it has them: a slice's head is never
-     the PR head, and the integration head may equal `headRefOid`, which the same check passes.
+     coordinator home's worktree rules ("Landed"), when it has them: a helper's head is never
+     the PR head, and the step 7 head may equal `headRefOid`, which the same check passes.
    - **Retained:** the user asked to keep it.
 
-   The rest is the **eligible set**. Items 4-9 act only on eligible entries: a kept entry's
-   worktree, local branch, remote branch, thread and `active-coordinators.md` line all stay.
-   An entry that fails a later item becomes kept, with the reason, and drops out of the items
-   after it.
+   The rest is the **eligible set**. Items 4-7 act only on eligible entries: a kept entry's
+   worktree, local branch, remote branch and thread all stay. An entry that fails a later item
+   becomes kept, with the reason, and drops out of the items after it.
 3. When the primary clone is on the default branch (`git branch --show-current`), run
-   `git pull --ff-only`. Otherwise hand this item to a worker (**Gate fallback**):
-   `coordinator-gate` blocks `switch`.
+   `git pull --ff-only`. Otherwise report it; never switch the primary's branch.
 4. For each eligible worktree: `git worktree remove <path>` (never `--force`, never `rm -rf`).
-5. For each eligible entry's local branch, and the parent if a local branch exists: read its tip
+5. For each eligible entry's local branch: read its tip
    (`git log -1 --format=%H refs/heads/<branch>`) and check
    `git merge-base --is-ancestor <tip> <headRefOid>` BEFORE any delete. If the check fails,
    keep the branch whatever `git branch -d` would do. If it holds, `git branch -d <branch>`;
@@ -601,30 +528,21 @@ worktree there, if it has one. Run git commands with
 6. Delete the remote branches of eligible entries. Skip this item when `isCrossRepository` is
    true, and skip any branch whose `git ls-remote --heads origin <branch>` is empty because it
    is already gone.
-   - Parent: `git push --force-with-lease=<parent>:<headRefOid> origin :<parent>`.
-   - Each `s<id>`, `s<id>-r<n>` and the `integration` (or `integration-r<n>`) branch, only when its tip from
-     `ls-remote` passes `git merge-base --is-ancestor <tip> <headRefOid>`:
+   - The run branch: `git push --force-with-lease=<docKey lowercase>/main:<headRefOid> origin :<docKey lowercase>/main`.
+   - Any other branch, only when its tip from `ls-remote` passes
+     `git merge-base --is-ancestor <tip> <headRefOid>`:
      `git push --force-with-lease=<b>:<tip> origin :<b>`.
-7. Finish each eligible entry's thread: delete it when a delete-thread tool is available,
-   otherwise archive it (`t3_thread_organize`).
+7. Finish each eligible helper's T3 thread, if it has one: delete it when a delete-thread tool
+   is available, otherwise archive it (`t3_thread_organize`).
 8. Check each `Closes` issue with `gh issue view <N> -R ... --json state`. Report any still
    open (for example, when the PR merged into a branch other than the default); closing it is
    an offer with Skip.
-9. Remove the eligible threads' lines from `<handoffs_dir>/active-coordinators.md`, and
-   this coordinator's line unless a kept entry is still running (step 12 reruns for it later).
-   Leave this thread pinned unless the user says otherwise.
+9. Remove this thread's line from `<handoffs_dir>/active-coordinators.md`, unless a kept entry
+   is still running (step 12 reruns for it later). Leave this thread pinned unless the user
+   says otherwise.
 10. Log `<date time> | step 12 | cleanup | head <default branch sha> | removed <paths>; kept <paths and reasons>`
    in the handoff doc's Run log, and report the same list to the user, with any thread links
    the user must delete in T3.
-
-**Gate fallback.** When `coordinator-gate` blocks a cleanup command, hand only the git checks
-and mutations (items 2-6, the blocked ones) to one worker thread or delegate. Its brief carries
-the eligibility set with each entry's recorded identity, `headRefOid`, and items 2-6 of this
-section. It returns, per resource (worktree path, local branch, remote branch): the action
-taken (removed / deleted / kept with reason) and the SHAs it checked (tip, `headRefOid`, the
-ancestry result). It never touches threads, `active-coordinators.md` or the handoff files. The
-coordinator records its results, then runs items 7-10 itself; it alone writes
-`active-coordinators.md` and the handoff Run log.
 
 ## Review tiers
 
@@ -647,125 +565,102 @@ satisfies the close-out gate. No independent reviewer able to run is a different
 
 Every Chain artifacts row records base and head SHAs. A review or verify row **covers** HEAD
 when its head equals HEAD, or `git merge-base --is-ancestor <rowHead> HEAD` holds AND every
-commit in `rowHead..HEAD` touches only `docs/specs/<docKey>-*` (the step 10 doc copy;
-doc-only commits never invalidate). Run the ancestor check first: when it fails, the range
-check never runs and the row needs a full re-review. Use this one predicate wherever a row's
-coverage is judged (step 11, Resume, the integration thread's `DONE:`). The plan pass covers
-`plan.md` only while its sha256 matches the recorded one.
+commit in `rowHead..HEAD` touches only `docs/specs/<docKey>-*` (the doc copy; doc-only commits
+never invalidate). Check the range with `git log --format= --name-only <rowHead>..HEAD`. Run
+the ancestor check first: when it fails, the range check never runs and the row needs a full
+re-review. Use this one predicate wherever a row's coverage is judged (steps 8 and 11,
+Resume). The plan pass covers `plan.md` only while its sha256 matches the recorded one.
 
-- Any other commit after a review or verify row (fix, CI fix, rebase, squash) invalidates it, whether or not the
-  row head is an ancestor. Review reruns bounded on the delta `rowHead..HEAD`; verify reruns on
-  HEAD. Resume at the earliest invalidated stage and log a `freshness` line.
+- Any other commit after a review or verify row (fix, CI fix, rebase, squash) invalidates it,
+  whether or not the row head is an ancestor. Review reruns bounded on the delta
+  `rowHead..HEAD`; verify reruns on HEAD. Resume at the earliest invalidated stage and log a
+  `freshness` line.
 - A row head that is not an ancestor of HEAD is reported "not on branch", never a "behind"
   count, and needs a fresh full review, not a delta. Otherwise report "N commits behind HEAD".
 - Apply this check on resume and after every tree change in the current run.
 - Marking ready, transitioning Jira, or closing the issue is blocked until a review row and a
   verify row both cover the current PR head.
-- A requirements change (refetch diff, user edit, AC mismatch) reopens the affected checklist
-  rows and invalidates the plan, tickets, and every later row for the affected AC. The
-  coordinator (this thread) edits the handoff doc itself, and Status returns to Draft until the
-  user OKs again. Past step 7, raise the **Requirements-change barrier** below first. Rerun
-  **Sub-issues** (step 6, item 4) against the sub-issues that already exist: add or edit them
-  under the same one-yes rule, and offer each close with Skip. Past step 7, target-code reads
-  the replan needs go to a delegate or worker thread: the gate denies `git show` and Read on
-  the primary clone.
-
-**Requirements-change barrier.** Past step 7, before any replacement thread launches:
-1. Hold every affected slice thread, every slice thread that depends on one (`Blocked by`), and
-   the integration thread if launched: `t3_thread_send` a hold (stop at a safe point, do not
-   push the parent, wait). Log each hold. Tell every other running slice thread, by
-   `t3_thread_send`, not to push the parent until released; it may keep working locally and
-   waits at its stop point.
-2. Confirm each held thread stopped: `t3_thread_read` shows no active run. If one is still
-   running, `t3_thread_interrupt` it and confirm again.
-3. Read the actual parent SHA: `git -C <primary> ls-remote origin <docKey lowercase>/main`, and
-   log it. Replacements start from it (the step 7 launch guard samples it again).
-4. For each stopped attempt with an `implemented S<id>` row, append
-   `freshness | S<id> superseded by s<id>-r<n> | head <parent sha> |` to the Run log and mark the
-   Chain artifacts row superseded.
-5. After the user re-approves the plan, launch the replacements (step 7, **Reruns**), and
-   release the threads told not to push. A held thread the replan leaves unchanged resumes, by
-   `t3_thread_send`, only after the slices it is `Blocked by` are back on the parent.
-
-While the hold is on (items 1-4), nothing publishes to the parent: no slice or integration
-launch, and no message that lets a held thread resume.
+- A requirements change (refetch diff, user edit, AC mismatch, poteto-mode stopping for scope)
+  reopens the affected checklist rows and invalidates the plan, tickets, and every later row
+  for the affected AC. Past step 7, first cancel poteto-mode's running helpers (`task_cancel`
+  each recorded or reported task) and confirm each with `task_status` (terminal, no
+  `hasPendingChildRuns`); log `freshness | helpers cancelled: <task ids> | head <sha> |`.
+  Then this thread updates the doc (Status Draft until the user OKs again, step 3 for the
+  affected rows), reruns **Sub-issues** (step 6, item 4) against the sub-issues that already
+  exist, the plan pass and Approval, and re-invokes poteto-mode with consolidated scope (step
+  7, fix round). Commits already on the branch are amended or reverted with new commits,
+  never force-pushed.
 
 ## Resume
 
 The handoff doc `<handoffs_dir>/<docKey>/requirements.md` is authoritative for scope,
 approvals, and stage eligibility. Read it first. Use the paths in its Config section; when one
-differs from what step 0 resolved, stop and ask which holds. When its Run log is past step 7,
-reload `dev-workflow:coordinate-threads` with the Skill tool (its Resuming section) before
-acting, and list the worker threads from the Run log's `dispatch` lines.
+differs from what step 0 resolved, stop and ask which holds.
 
-**Takeover.** A resume in a new thread first reads the old coordinator thread (its link in
-`<handoffs_dir>/active-coordinators.md`) with `t3_thread_read`. If it shows an active
-run, stop and ask the user. Otherwise replace the old thread's line with this thread's own.
-One exception: when the Run log's last line is `step 6 | coordinator handoff: fresh thread <link>`
-naming this thread, the old thread is waiting on this one by design (step 6, item 7). Then add
-this thread's line, leave the old thread's line for it to remove, log
-`resume | takeover from <old link> | head <sha> |`, and print `TAKEN OVER: <docKey>` before
-item 1.
+**Takeover.** A resume in a new thread first reads the registered thread (its link in
+`<handoffs_dir>/active-coordinators.md`) with `t3_thread_read`. If it shows an active run,
+stop and ask the user. Otherwise it has stopped. When the Run log's last line is
+`step 6 | handoff: fresh thread <link>` naming this thread, leave the old thread's line, log
+`resume | takeover from <old link> | head <sha> |`, and send the old thread
+`RESUMED: <docKey>` with `t3_thread_send`; it removes its own line (step 6, item 7). Otherwise
+remove the old thread's line (step 0 registered this one) and log the takeover.
 
 1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`.
    On a diff, apply **Freshness rules** and rewrite the snapshot. If the snapshot file is missing,
    invalidate every scope-dependent stage (plan, tickets, later rows) rather than inferring an
    AC-specific diff. On a failed refetch, hold and ask for a waiver;
    continue only after logging `freshness waived (user) @<date>`.
-2. When the prior run was another thread or was paused, run poteto-mode's `session-pickup`
-   playbook to reconstruct operational facts only (branch, worktree, running or interrupted
-   agents, pause note). It returns here before any execution; its "route to playbook" step is
-   replaced by this resume. Past step 7, the worker threads hold those facts instead: read each
-   with `t3_thread_read`.
-3. Print ONE status block: parent branch @ short SHA (`origin/<default>` before step 7); Status;
-   plan path and approval; ticket ids;
-   each Chain artifacts row with "N commits behind HEAD" or "not on branch"; Verify; PR number,
-   head, isDraft, checks. Past step 7, also each worker thread's link, slice, branch and state
-   (`t3_thread_read`).
+2. Past step 7, or when the prior run was another thread or was paused, run poteto-mode's
+   `session-pickup` playbook to reconstruct operational facts only (worktree, branch, running
+   or interrupted helpers, pause note), reading the dispatch ledger from the Run log's
+   `dispatch` lines. It returns here before any execution; its "route to playbook" step is
+   replaced by this resume.
+3. Print ONE status block: run branch @ short SHA (`origin/<default>` before step 7); Status;
+   plan path and approval; ticket ids; each Chain artifacts row with "N commits behind HEAD"
+   or "not on branch"; Verify; PR number, head, isDraft, checks; past step 7, each recorded
+   helper's task id and `task_status`.
 4. "Suggested next": step 12 when the PR is merged; otherwise the earliest invalidated or
-   unrecorded stage. When the last stage is the step 6 coordinator handoff (`handoff.md`
-   present, approval logged), that is step 7 from its **Hand-off** item 1; item 7 of step 6 is
-   not rerun. Ask ONE question: the suggestion (Recommended), start over, or jump to a named
-   step.
+   unrecorded stage. When the last stage is the step 6 handoff (`handoff.md` present, approval
+   logged), that is step 7 from **Checkout**; item 7 of step 6 is not rerun. Ask ONE question:
+   the suggestion (Recommended), start over, or jump to a named step.
 
 **Start over.** Rename `<handoffs_dir>/<docKey>` to `<docKey>.old-<YYYYMMDD>`. List what
-the old run left: the parent branch and `<docKey lowercase>/integration`
-(`git -C <primary> ls-remote --heads origin ...`), the PR (`gh pr list -R <owner>/<repo> --head <docKey lowercase>/main`)
-and the sub-issues (and a Jira item's GitHub parent) from the old doc's Chain artifacts. Ask
-about each, one question at a time: reuse it (record it in the new doc's Run log) or close it
-(a live yes; a branch is deleted only with `--force-with-lease=<b>:<tip>`). The old
-`integration` branch is never reused: close it, or keep it and launch the new integration thread
-on `<docKey lowercase>/integration-r<n>`. Then start at step 1 as a first entry.
+the old run left: the run branch, locally and on origin
+(`git -C <primary> ls-remote --heads origin '<docKey lowercase>/main'`), its worktree
+(`git -C <primary> worktree list --porcelain`), the PR
+(`gh pr list -R <owner>/<repo> --head <docKey lowercase>/main`) and the sub-issues (and a Jira
+item's GitHub parent) from the old doc's Chain artifacts. Ask about each, one question at a
+time: reuse it (record it in the new doc's Run log) or close it (a live yes; a worktree only
+with `git worktree remove`, never `--force`; a remote branch only with
+`--force-with-lease=<b>:<tip>`). Then start at step 1 as a first entry.
 
-Resume only chooses where to continue; it never marks a gate passed. An interrupted delegate's
-work is not trusted: cancel it, confirm it stopped, and rerun the slice fresh from the base in
-its `dispatch` line's note field with consolidated scope. For a slice thread, that is
-`t3_thread_interrupt`, then a fresh slice thread on the current parent (step 7, **Reruns**).
+Resume only chooses where to continue; it never marks a gate passed. An interrupted
+poteto-mode run is not trusted: `task_cancel` each recorded helper that is not terminal,
+confirm with `task_status`, and re-invoke poteto-mode (step 7, fix round) with consolidated
+scope. Its commits stay on the branch as unreviewed input that the new run reviews and
+verifies like its own.
 
 **Pausing.** When the user asks to pause, append the checkpoint line first:
 `<date time> | pause | step <n> checkpoint | head <sha> | worktree <path> note <path> agents <ids>`.
-Then run poteto-mode's `pause-safely` playbook, which cancels agents and writes the note. After
-it returns, append `<date time> | pause | wip committed | head <wip sha> | note <path>`. Past
-step 7, ask each running worker thread instead, with `t3_thread_send`, to commit its WIP on its
-own branch, report the SHA and stop; log each SHA.
+Past step 7, run poteto-mode's `pause-safely` playbook in `<worktree>`; it cancels helpers,
+commits WIP on the run branch and writes the note. After it returns, append
+`<date time> | pause | wip committed | head <wip sha> | note <path>`.
 
 ## Cancel
 
-On "cancel": stop. A thread that is not the registered coordinator applies **Takeover**
-(Resume) first. Cancel every tracked delegate and its descendants with the harness cancel
-tool (`task_cancel`) and confirm terminal status (`task_status`). Stop every worker thread with
-`t3_thread_interrupt` and confirm with `t3_thread_read`; this also stops the worker's own
-subagents. The coordinator (this thread) sets
-Status Cancelled in the handoff doc and logs
-`<date time> | cancel | cancelled at step <n> | head <sha> | dirty: <paths or none>`, taking
-worker paths from each worker's last report. Remove the worker threads' lines and this
-thread's from `<handoffs_dir>/active-coordinators.md`. Offer, each
-with Skip, to close any draft PR, to close the open sub-issues (and a Jira item's GitHub
-parent), and to comment on the ticket. Report what was written. Say
-"nothing is pending" only when every delegate is confirmed terminal; otherwise name the pending
-work. A Cancelled doc is never revived silently: resume asks explicitly (revive it,
-resetting Status to Draft and logging it, or start over). Reviving applies the same
-reconciliation as **Start over** to the existing parent branch, integration branch, PR and
+On "cancel": stop. A thread that is not the registered one applies **Takeover** (Resume)
+first. Cancel every recorded poteto-mode helper and delegate, and any task this thread started
+that the Run log does not list yet, with `task_cancel`, and confirm
+each with `task_status` (terminal, no `hasPendingChildRuns`). Set Status Cancelled in the
+handoff doc and log
+`<date time> | cancel | cancelled at step <n> | head <sha> | dirty: <paths or none>`, with
+`git -C <worktree> status --porcelain` for the paths. Remove this thread's line from
+`<handoffs_dir>/active-coordinators.md`. Offer, each with Skip, to close any draft PR, to close
+the open sub-issues (and a Jira item's GitHub parent), and to comment on the ticket. Report
+what was written. Say "nothing is pending" only when every helper is confirmed terminal;
+otherwise name the pending work. A Cancelled doc is never revived silently: resume asks
+explicitly (revive it, resetting Status to Draft and logging it, or start over). Reviving
+applies the same reconciliation as **Start over** to the existing run branch, worktree, PR and
 sub-issues, without renaming the directory.
 
 ## Codex adaptation notes

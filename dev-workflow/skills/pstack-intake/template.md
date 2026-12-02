@@ -1,9 +1,9 @@
 # Requirements doc template
 
 Copy the block to `<handoffs_dir>/<docKey>/requirements.md`, with `<handoffs_dir>` and every
-other Config path written as an absolute path. Only the coordinator
-writes it; workers report their rows and Run log lines. Step 10 copies it into the target repo
-as `docs/specs/<docKey>-requirements.md`, a snapshot at PR time. Fill every section; a section
+other Config path written as an absolute path. Only the intake thread
+writes it; poteto-mode and delegates report their rows and Run log lines. Step 7 copies it into
+the target repo as `docs/specs/<docKey>-requirements.md`, a snapshot at PR time. Fill every section; a section
 with nothing to say gets "None" with a reason. No secrets or token values.
 
 ```markdown
@@ -30,7 +30,6 @@ with nothing to say gets "None" with a reason. No secrets or token values.
 | coordinator_home | <absolute path> |
 | handoffs_dir | <absolute path> |
 | t3_worktrees_dir | <absolute path> |
-| coordinate-threads path | <absolute path to skills/coordinate-threads/SKILL.md> |
 | pstack-intake path | <absolute path to skills/pstack-intake/SKILL.md> |
 | primary clone | <absolute path> |
 
@@ -80,8 +79,8 @@ Repo checks: `<lint/test/build commands>` -> <pass/fail> @<sha>
 | plan | - | <sha> | <handoffs_dir>/<docKey>/plan.md, approved | <date> |
 | tickets | - | - | <sub-issue ids, each against its slice; Jira: GitHub parent owner/repo#N first> / none (single slice); written into plan.md before the plan pass (step 6, item 4) | <date> |
 | plan pass | - | plan.md sha256 <first 12 hex> | interrogate, findings dispositioned / n.a. (Routine) | <date> |
-| handoff | - | - | <handoffs_dir>/<docKey>/handoff.md; memory <path> / skipped (no memory directory); coordinator: this thread / fresh <thread link> (step 6, item 7) | <date> |
-| implemented S<id> | <parent sha before> | <parent sha after> | playbook <chosen by poteto-mode> (hint <plan's suggestion>), fast-forwarded onto the parent from <docKey lowercase>/s<id> @<slice sha>; or "superseded by s<id>-r<n> @<parent sha>" (requirements-change barrier) | <date> |
+| handoff | - | - | <handoffs_dir>/<docKey>/handoff.md; memory <path> / skipped (no memory directory); runner: this thread / fresh <thread link> (step 6, item 7) | <date> |
+| poteto-mode run | <base sha> | <head sha> | playbook <chosen> (hint <plan's suggestion>), PR #<n>, worktree <path>, branch <docKey lowercase>/main, ledger: Run log `dispatch` lines of <date time> | <date> |
 | review | <sha> | <sha> | <reviewers>: <n> fixed, <n> accepted, <n> deferred | <date> |
 | review | - | <sha> | exempt (<reason>) @<head> | <date> |
 | review | - | - | BLOCKED: independent review (<missing reviewers>) | <date> |
@@ -90,4 +89,32 @@ Repo checks: `<lint/test/build commands>` -> <pass/fail> @<sha>
 
 ## Run log
 - <date time> | <step n / resume / freshness / pause / cancel / dispatch> | <event> | head <sha or -> | <note>
+```
+
+## plan.md skeleton
+
+Write `<handoffs_dir>/<docKey>/plan.md` from this block (step 6, item 3). Every slice keeps its
+Verification block; a slice without one fails the coverage check.
+
+```markdown
+# <docKey> plan
+
+Tier: <Exempt | Routine | Full> (<matching rule>). Endpoint: one draft PR.
+Design: <sketch path / none>. Phases: <phase list path / single phase>.
+
+## S<id>: <goal in plain words>
+- AC: <AC ids>
+- Files: <paths it expects to touch>
+- Suggested playbook: <feature / bug-fix / refactoring> (a hint; poteto-mode routes)
+- Sub-issue: <owner/repo#N / none (single slice)>; Blocked by: <S<id> / none>
+
+### Verification
+- Tests: <file or test name>: <what it proves>
+- Live check: <command, request or UI step>; pass when <exact output or state>
+- Perf: <metric, probe, threshold> / n/a: <reason>
+- AC map: <AC-n>: <which check proves it> (<automated command / manual by user / post-merge>)
+
+## Coverage check
+Every active AC in exactly one slice, proved by a check in its Verification block; deferred and
+dropped AC in none: <pass / what fails>
 ```
