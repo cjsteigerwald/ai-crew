@@ -420,14 +420,14 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
    - **This thread:** log the choice and go to step 7.
    - **Fresh thread:** first log `step 6 | handoff: launching fresh thread | head <sha> |`,
      then `t3_thread_launch` in the coordinator home's T3 project (`t3_project_list`) with the
-     brief `continue <docKey>` and the absolute path of `handoff.md`. When this run is a
+     brief `continue <docKey>` and the absolute path of `handoff.md`. Before launching, list in
+     `handoff.md` every helper thread that reports to this thread (threadId, link, task, open
+     PRs); the fresh thread re-points them (**Takeover**). When this run is a
      coordinator's child (its own brief names a `Coordinator threadId`), also put that line in
      `handoff.md` and the launch brief, so the fresh thread reports to the coordinator as
      `dev-workflow:coordinate-threads` section 3 describes. When the launch fails,
      this thread still holds the lock: ask whether to retry it or continue here. As it
-     returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`. When helpers are still
-     running and report to this thread, re-point them as `dev-workflow:coordinate-threads`
-     "Resuming" describes. Then **Release**
+     returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`. Then **Release**
      the **Owner lock**. The link line is this thread's last write, logged before the release,
      so nothing is written without the lock. End the turn, still registered. The new thread
      runs **Resume** (step 0 first) and **Takeover**, which claims the lock and removes this
@@ -750,6 +750,8 @@ Resume runs step 0 first: pin and register this thread, and check `gh`.
   thread when that tool is listed, otherwise retry between your own steps. Still failing
   after the 10th try: apply **Stale lock**, which stops on a live owner and otherwise asks
   before anything moves. A link line naming another thread: stop and ask.
+  As the first action after the claim succeeds, re-point the helpers `handoff.md` lists, as
+  `dev-workflow:coordinate-threads` "Resuming" describes.
 - **Otherwise:** **Claim**; on a failed claim apply **Stale lock**.
 
 Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |` when
