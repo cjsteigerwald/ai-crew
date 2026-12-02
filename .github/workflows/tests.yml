@@ -1,8 +1,12 @@
 name: tests
 
 # pull_request only: main's ruleset requires a pull request for every change,
-# so each commit that lands on main was already tested on its PR. A `push:`
-# trigger as well ran the whole suite twice per PR commit.
+# so every change is tested on its PR (against the merge with main as of that
+# run; the ruleset does not require the branch to be up to date, so the final
+# merged combination is not re-tested). A `push:` trigger as well ran the whole
+# suite twice per PR commit. With no push run, a fork PR's change is never
+# scanned with the private denylist (secrets are withheld from fork PRs):
+# run scripts/scrub-check.sh --require-private locally before merging one.
 on:
   pull_request:
 
@@ -15,7 +19,7 @@ jobs:
   repo-checks:
     name: repo-wide checks
     runs-on: ubuntu-latest
-    # HAS_DENYLIST at JOB level so the step below can test the secret's presence
+    # HAS_DENYLIST at JOB level so the private-denylist step below can test the secret's presence
     # in an `if:` — the `secrets` context does not resolve in a step-level
     # condition, but the `env` context does. The actual secret value is kept
     # in the step's own env block to prevent exposure to repository-controlled code.
