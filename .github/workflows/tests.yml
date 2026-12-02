@@ -202,15 +202,16 @@ jobs:
 
   # The required check on main (ruleset): its name (`tests`) must not
   # change, or the ruleset's required-check entry stops matching. It fails
-  # unless every job it needs succeeded. `!cancelled()` makes it run (and
-  # fail) when a needed job fails or is skipped, but a cancelled run (for
-  # example one superseded by a newer commit through the concurrency group)
-  # shows as cancelled instead of red. Under `always()` it ran and failed there.
+  # unless every job it needs succeeded; `if: always()` makes it run (and
+  # fail) when a needed job fails or is cancelled, instead of being skipped.
+  # A run superseded through the concurrency group therefore shows `tests`
+  # red on the old commit; that is cosmetic, since only the head gates merge.
   tests:
     name: tests
     runs-on: ubuntu-latest
     needs: [repo-checks, test, test-macos]
-    if: ${{ !cancelled() }}
+    # Not `!cancelled()`: that skips this job, and a skipped required check counts as passing.
+    if: always()
     steps:
       - name: Require every job to succeed
         env:
