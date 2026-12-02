@@ -162,8 +162,8 @@ One thread owns a run at a time. The lock is the directory
   read `<lock>/owner`: if it names this thread and the generation it claimed, it already
   holds the lock. Otherwise another thread owns the run; an absent `owner` file is a claim
   or release in progress, or a crash between the two, and counts the same. What follows
-  depends on the caller: step 1 and "continue here" (step 6, item 7) stop and say so; a
-  pending handoff retries first (**Takeover**); Resume, Start over and **Cancel** then apply
+  depends on the caller: "continue here" (step 6, item 7) stops and says so; a pending
+  handoff retries first (**Takeover**); step 1, Resume, Start over and **Cancel** then apply
   **Stale lock**.
 - **Hold.** Before every write to the run state (any file under `<handoffs_dir>/<docKey>/`,
   Run log lines included), every poteto-mode invocation and every delegate dispatch, every
@@ -288,7 +288,8 @@ over** (Resume) already reconciled it.
 
 Done when the Fetched snapshot fields in [template.md](template.md) are all known. Then create
 `<handoffs_dir>/<docKey>/` and **Claim** the **Owner lock** (generation 1); a failed claim
-means another thread is starting this run: stop and say so. After **Start over** the
+applies **Stale lock** (a live owner or task still stops it, so a real concurrent start is
+refused; a crashed first claim is recovered on the user's yes). After **Start over** the
 directory and lock already exist and this thread holds them: log
 `owner | claimed gen <n> (start over, held) | head <sha> | thread <link>` with the generation
 it holds as the new Run log's first line instead. Then write `snapshot.md` there (normalized full body and comments

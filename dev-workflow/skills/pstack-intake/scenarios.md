@@ -279,6 +279,12 @@ completion line covers.
   and the write, or mid-release). U checks the dispatched tasks the same way; none is live, so
   it asks: take over the run from unknown owner? On yes the destination is
   `owner.lock.stale-unknown-<UTC timestamp>`.
+- **Crashed first claim:** `<lock>` exists with no `owner` file and no `requirements.md` (the
+  first thread died between `mkdir` and the write). The user says "intake PROJ-571"; step 1's
+  `mkdir <lock>` fails, so it applies **Stale lock**: the owner is unknown and no `dispatch`
+  line exists, so no task is live. It asks: take over the run from unknown owner? On yes it
+  moves the lock to `owner.lock.stale-unknown-<UTC timestamp>`, claims it (gen 1) and goes on
+  with step 1. On no it stops.
 **Run log (idle owner, yes):** `owner | claimed gen 3 | head <sha> | thread <U link>`,
 `owner | stale lock moved to <handoffs_dir>/PROJ-571/owner.lock.stale-2-<ts> (user) | head <sha> | owner <T link> gen 2`,
 `resume | takeover from <T link> gen 3 | head <sha> |`.
