@@ -10,6 +10,20 @@ SCRUB_ALLOW="$(dirname "$0")/../../scripts/scrub-allow.txt"
 
 FAILED=0
 
+# Run one sub-test with its output going straight to the log as it runs (no
+# temp file printed afterwards, so CI never sits silent for the length of a
+# slow sub-test), then record PASS/FAIL. No pipe, so the exit status is the
+# sub-test's own.
+run_sub() {
+  label="$1"; shift
+  if "$@" 2>&1; then
+    echo "PASS: $label"
+  else
+    echo "FAIL: $label"
+    FAILED=1
+  fi
+}
+
 echo "== scrub-check on plugin dir =="
 if [ -f "$SCRUB_ALLOW" ]; then
   bash "$SCRUB" --allow "$SCRUB_ALLOW" "$PLUGIN_DIR"
@@ -27,26 +41,10 @@ else
 fi
 
 echo "== crew-configure tests =="
-if bash "$HERE/test-crew-configure.sh" >/tmp/harness-skills-cctest.$$ 2>&1; then
-  cat /tmp/harness-skills-cctest.$$
-  echo "PASS: crew-configure tests"
-else
-  cat /tmp/harness-skills-cctest.$$
-  echo "FAIL: crew-configure tests"
-  FAILED=1
-fi
-rm -f /tmp/harness-skills-cctest.$$
+run_sub "crew-configure tests" bash "$HERE/test-crew-configure.sh"
 
 echo "== vendored lib tests =="
-if bash "$HERE/../../lib/tests/test-crew-config.sh" >/tmp/harness-skills-libtest.$$ 2>&1; then
-  cat /tmp/harness-skills-libtest.$$
-  echo "PASS: lib tests (canonical)"
-else
-  cat /tmp/harness-skills-libtest.$$
-  echo "FAIL: lib tests (canonical)"
-  FAILED=1
-fi
-rm -f /tmp/harness-skills-libtest.$$
+run_sub "lib tests (canonical)" bash "$HERE/../../lib/tests/test-crew-config.sh"
 
 # Also run the same fixture suite against THIS plugin's vendored copy, by
 # temporarily pointing the test's LIB resolution at it via a thin wrapper —
@@ -56,27 +54,11 @@ VENDOR_TEST_DIR="$(mktemp -d)"
 cp "$HERE/../lib/crew-config.sh" "$VENDOR_TEST_DIR/crew-config.sh"
 mkdir -p "$VENDOR_TEST_DIR/tests"
 cp "$HERE/../../lib/tests/test-crew-config.sh" "$VENDOR_TEST_DIR/tests/test-crew-config.sh"
-if bash "$VENDOR_TEST_DIR/tests/test-crew-config.sh" >/tmp/harness-skills-vendortest.$$ 2>&1; then
-  cat /tmp/harness-skills-vendortest.$$
-  echo "PASS: lib tests (vendored copy)"
-else
-  cat /tmp/harness-skills-vendortest.$$
-  echo "FAIL: lib tests (vendored copy)"
-  FAILED=1
-fi
-rm -f /tmp/harness-skills-vendortest.$$
+run_sub "lib tests (vendored copy)" bash "$VENDOR_TEST_DIR/tests/test-crew-config.sh"
 rm -rf "$VENDOR_TEST_DIR"
 
 echo "== ai-crew-update tests =="
-if bash "$PLUGIN_DIR/skills/ai-crew-update/test-ai-crew.sh" >/tmp/harness-skills-crewtest.$$ 2>&1; then
-  cat /tmp/harness-skills-crewtest.$$
-  echo "PASS: ai-crew-update tests"
-else
-  cat /tmp/harness-skills-crewtest.$$
-  echo "FAIL: ai-crew-update tests"
-  FAILED=1
-fi
-rm -f /tmp/harness-skills-crewtest.$$
+run_sub "ai-crew-update tests" bash "$PLUGIN_DIR/skills/ai-crew-update/test-ai-crew.sh"
 
 echo "== SKILL.md frontmatter lint =="
 for f in "$PLUGIN_DIR"/skills/*/SKILL.md; do

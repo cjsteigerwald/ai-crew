@@ -1,16 +1,29 @@
 name: tests
 
-# pull_request only: main's ruleset requires a pull request for every change,
+# No `push:` trigger: main's ruleset requires a pull request for every change,
 # so every change is tested on its PR (against the merge with main as of that
 # run; the ruleset does not require the branch to be up to date, so the final
-# merged combination is not re-tested). A `push:` trigger as well ran the whole
-# suite twice per PR commit. With no push run, a fork PR's change is never
-# scanned with the private denylist (secrets are withheld from fork PRs):
+# merged combination is only tested by the nightly run below). A `push:`
+# trigger as well ran the whole suite twice per PR commit. A fork PR's change
+# is not scanned with the private denylist on its PR (secrets are withheld
+# from fork PRs), only on main by the nightly run, after it has merged:
 # run scripts/scrub-check.sh --require-private locally before merging one.
+#
+# macOS is informational on PRs: the required `tests` check needs only the
+# ubuntu jobs, because GitHub's hosted macOS arm64 capacity is constrained
+# (jobs sat queued 20+ min or were cancelled as "not acquired by Runner",
+# blocking every merge). The macOS shards still run on each PR, and the
+# nightly `schedule` run (plus manual `workflow_dispatch`) tests main on both
+# OSes, so macOS-only breakage can reach main but is caught within a day.
 on:
   pull_request:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
 
-# A new commit on the same PR cancels that PR's in-flight run.
+# A new commit on the same PR cancels that PR's in-flight run. Scheduled and
+# dispatched runs group by the branch they run on (main by default), never a
+# PR's refs/pull/N/merge, so they never cancel or get cancelled by PR runs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -51,7 +64,8 @@ jobs:
           # PRs — the guarded step below is skipped there, secrets being
           # unavailable — and a fork PR is exactly the untrusted path an
           # over-broad allow entry needs to be caught on, not waved through
-          # to main unchecked (there is no post-merge run: pull_request only).
+          # to main (there is no per-merge run; the nightly run on main is
+          # the next chance to catch it).
           bash scripts/scrub-check.sh --check-overbroad --allow scripts/scrub-allow.txt .
           bash scripts/check-vendored-libs.sh
           bash lib/tests/test-crew-config.sh
@@ -59,17 +73,35 @@ jobs:
           bash scripts/tests/test-scrub-history.sh
 
       # A new plugin's suite cannot silently go untested: every
-      # */tests/run.sh directory must be in the `test` job's matrix, and the
-      # matrix list is read from this file so the two cannot drift apart.
+      # */tests/run.sh directory must be in the `test` job's matrix (ubuntu)
+      # AND in exactly one `test-macos` shard — no suite missing on either OS.
+      # Both lists are read from this file so they cannot drift apart.
+      # WORKFLOW can point at another copy of the workflow (for testing the guard).
       - name: Every suite is in the matrix
+        env:
+          WORKFLOW: .github/workflows/tests.yml
         run: |
           set -euo pipefail
           for f in */tests/run.sh; do echo "${f%%/*}"; done | sort > /tmp/suites-on-disk.txt
-          ruby -ryaml -e 'puts YAML.load_file(".github/workflows/tests.yml")["jobs"]["test"]["strategy"]["matrix"]["suite"].sort' > /tmp/suites-in-matrix.txt
-          if ! diff -u /tmp/suites-in-matrix.txt /tmp/suites-on-disk.txt; then
-            echo "Suites on disk (+) and the test matrix (-) differ; update the matrix in .github/workflows/tests.yml" >&2
-            exit 1
+          ruby -ryaml -e 'puts YAML.load_file(ENV.fetch("WORKFLOW"))["jobs"]["test"]["strategy"]["matrix"]["suite"].sort' > /tmp/suites-ubuntu.txt
+          ruby -ryaml -e 'puts YAML.load_file(ENV.fetch("WORKFLOW"))["jobs"]["test-macos"]["strategy"]["matrix"]["include"].flat_map { |s| s["suites"].split }.sort' > /tmp/suites-macos.txt
+          ruby -e 'puts File.readlines("/tmp/suites-macos.txt", chomp: true).group_by { |x| x }.select { |_, v| v.size > 1 }.keys.sort' > /tmp/suites-macos-dups.txt
+          sort -u /tmp/suites-macos.txt > /tmp/suites-macos-uniq.txt
+          rc=0
+          if ! diff -u /tmp/suites-ubuntu.txt /tmp/suites-on-disk.txt; then
+            echo "CHECK (a) FAILED: suites on disk (+) and the ubuntu test matrix (-) differ; update jobs.test.strategy.matrix.suite in .github/workflows/tests.yml" >&2
+            rc=1
           fi
+          if ! diff -u /tmp/suites-macos-uniq.txt /tmp/suites-on-disk.txt; then
+            echo "CHECK (b) FAILED: suites on disk (+) and the union of the macOS shards (-) differ; update jobs.test-macos.strategy.matrix.include in .github/workflows/tests.yml" >&2
+            rc=1
+          fi
+          if [ -s /tmp/suites-macos-dups.txt ]; then
+            echo "CHECK (c) FAILED: suites listed in more than one macOS shard:" >&2
+            cat /tmp/suites-macos-dups.txt >&2
+            rc=1
+          fi
+          exit "$rc"
 
       # Identity-class enforcement from the private denylist, shipped as the
       # base64 repository secret SCRUB_DENYLIST_B64. The plaintext is never
@@ -110,49 +142,93 @@ jobs:
             --require-private --check-allowlist --allow scripts/scrub-allow.txt .
 
   test:
-    name: test (${{ matrix.suite }}, ${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: test (${{ matrix.suite }}, ubuntu-latest)
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         suite: [claude-crew, codex-crew, crew-gates, dev-workflow, harness-skills, tech-research]
     steps:
       - uses: actions/checkout@v4
       - name: Install jq
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update && sudo apt-get install -y jq
           # piece-track.sh locks through perl's flock; perl ships with the runner image.
-          perl -MFcntl -e 'print "perl $^V with Fcntl\n"'
-      - name: Provision jq and report bash
-        if: runner.os == 'macOS'
-        run: |
-          command -v jq >/dev/null || brew install jq
-          jq --version
-          /bin/bash --version | head -1
-          # piece-track.sh locks through perl's flock; macOS ships perl.
           perl -MFcntl -e 'print "perl $^V with Fcntl\n"'
       - name: Run ${{ matrix.suite }} suite
         env:
           SUITE: ${{ matrix.suite }}
         run: |
           set -euo pipefail
-          # macOS deliberately runs the suite under system /bin/bash (3.2).
-          if [ "$RUNNER_OS" = macOS ]; then
-            /bin/bash "$SUITE/tests/run.sh"
-          else
-            bash "$SUITE/tests/run.sh"
-          fi
+          bash "$SUITE/tests/run.sh"
 
-  # The stable single required check for main: its name (`tests`) must not
-  # change, or the ruleset's required-check entry stops matching. It fails
-  # unless every job it needs succeeded; `if: always()` makes it run (and
+  # macOS runs as 2 shards, not one job per suite: the macOS runner
+  # concurrency limit queued the 6 per-suite jobs. The split is balanced by
+  # measured macOS times (harness-skills 206s, codex-crew 182s, crew-gates
+  # 146s, dev-workflow 104s, claude-crew 48s, tech-research 10s: shard 1
+  # ~352s, shard 2 ~344s); rebalance if they drift. The "Every suite is in
+  # the matrix" guard in repo-checks keeps the shards covering every suite
+  # exactly once. Suites run under system /bin/bash (3.2) deliberately.
+  test-macos:
+    name: "test (macos shard ${{ matrix.shard }}: ${{ matrix.suites }})"
+    runs-on: macos-latest
+    # Non-blocking on PRs (not in `tests`' needs); the timeout bounds a shard
+    # once a runner picks it up (each shard measured under 6 min).
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            suites: "harness-skills crew-gates"
+          - shard: 2
+            suites: "codex-crew dev-workflow claude-crew tech-research"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision jq and report bash
+        run: |
+          command -v jq >/dev/null || brew install jq
+          jq --version
+          /bin/bash --version | head -1
+          # piece-track.sh locks through perl's flock; macOS ships perl.
+          perl -MFcntl -e 'print "perl $^V with Fcntl\n"'
+      - name: Run shard ${{ matrix.shard }} suites
+        env:
+          SUITES: ${{ matrix.suites }}
+        run: |
+          # Actions runs this as `bash -e {0}`, so errexit must be switched
+          # off explicitly: every suite in the shard runs even if an earlier
+          # one fails, and the step fails at the end if any did.
+          set +e -uo pipefail
+          failed=0
+          summary=""
+          for suite in $SUITES; do
+            echo "== $suite"
+            /bin/bash "$suite/tests/run.sh"
+            rc=$?
+            if [ "$rc" -eq 0 ]; then
+              summary="$summary$suite: pass"$'\n'
+            else
+              summary="$summary$suite: FAIL (rc=$rc)"$'\n'
+              failed=1
+            fi
+          done
+          echo "== summary"
+          printf '%s' "$summary"
+          exit "$failed"
+
+  # The required check on main (ruleset): its name (`tests`) must not
+  # change, or the ruleset's required-check entry stops matching. It needs
+  # only repo-checks and the ubuntu matrix; test-macos is deliberately left
+  # out (see the header). It fails unless every job it needs succeeded; `if: always()` makes it run (and
   # fail) when a needed job fails or is cancelled, instead of being skipped.
+  # A run superseded through the concurrency group therefore shows `tests`
+  # red on the old commit; that is cosmetic, since only the head gates merge.
   tests:
     name: tests
     runs-on: ubuntu-latest
     needs: [repo-checks, test]
+    # Not `!cancelled()`: that skips this job, and a skipped required check counts as passing.
     if: always()
     steps:
       - name: Require every job to succeed
