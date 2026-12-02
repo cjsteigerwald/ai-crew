@@ -429,7 +429,10 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      this thread still holds the lock: ask whether to retry it or continue here. As it
      returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`. Then **Release**
      the **Owner lock**. The link line is this thread's last write, logged before the release,
-     so nothing is written without the lock. End the turn, still registered. The new thread
+     so nothing is written without the lock. End the turn, still registered. If a helper's
+     late report wakes this thread afterwards, forward it to the fresh thread and do nothing
+     else, as `dev-workflow:coordinate-threads` "Resuming" item 4 describes (the
+     `Forwarded from <old threadId>:` prefix). The new thread
      runs **Resume** (step 0 first) and **Takeover**, which claims the lock and removes this
      thread's line.
    - **Continue here** (the user comes back to this thread after a release): **Claim** the
@@ -750,13 +753,13 @@ Resume runs step 0 first: pin and register this thread, and check `gh`.
   thread when that tool is listed, otherwise retry between your own steps. Still failing
   after the 10th try: apply **Stale lock**, which stops on a live owner and otherwise asks
   before anything moves. A link line naming another thread: stop and ask.
-  As the first action after the claim succeeds, re-point the helpers `handoff.md` lists, as
-  `dev-workflow:coordinate-threads` "Resuming" describes.
 - **Otherwise:** **Claim**; on a failed claim apply **Stale lock**.
 
 Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |` when
 another thread held the run before, and remove that thread's line from
-`<handoffs_dir>/active-coordinators.md` (step 0 registered this one).
+`<handoffs_dir>/active-coordinators.md` (step 0 registered this one). After a pending-handoff
+takeover, re-point the helpers `handoff.md` lists, as `dev-workflow:coordinate-threads`
+"Resuming" describes, before any other action.
 
 1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`.
    On a diff, apply **Freshness rules** and rewrite the snapshot. If the snapshot file is missing,
