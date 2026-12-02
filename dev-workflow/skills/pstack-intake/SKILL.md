@@ -425,7 +425,9 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      `handoff.md` and the launch brief, so the fresh thread reports to the coordinator as
      `dev-workflow:coordinate-threads` section 3 describes. When the launch fails,
      this thread still holds the lock: ask whether to retry it or continue here. As it
-     returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`, then **Release**
+     returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`. When helpers are still
+     running and report to this thread, re-point them as `dev-workflow:coordinate-threads`
+     "Resuming" describes. Then **Release**
      the **Owner lock**. The link line is this thread's last write, logged before the release,
      so nothing is written without the lock. End the turn, still registered. The new thread
      runs **Resume** (step 0 first) and **Takeover**, which claims the lock and removes this
@@ -671,8 +673,8 @@ never remove this thread's own checkout.
      `git merge-base --is-ancestor <tip> <headRefOid>`:
      `git push --force-with-lease=<b>:<tip> origin :<b>`.
 7. Finish each eligible helper's T3 thread, if it has one: delete it when a delete-thread tool
-   is available, otherwise archive it with `t3_thread_organize` (the same rule as
-   `dev-workflow:coordinate-threads` section 6).
+   is available, otherwise settle it with `t3_thread_organize` and tell the user it is ready to
+   delete; never archive it (the same rule as `dev-workflow:coordinate-threads` section 6).
 8. Check each `Closes` issue with `gh issue view <N> -R <issue's owner>/<repo> --json state`.
    Report any still open (for example, when the PR merged into a branch other than the
    default); closing it is an offer with Skip.
