@@ -7,6 +7,7 @@ Crew configuration writer and the ai-crew-update plugin updater/reconciler.
 **Skills:**
 - `crew-configure` — read and write the crew's shared JSON settings file
 - `ai-crew-update` — update and reconcile crew plugins
+- `thread-id` — report the current T3 thread's ID, link and title
 
 **Binaries:**
 - `crew-configure` — CLI for reading/writing config
