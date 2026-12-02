@@ -1,6 +1,6 @@
 # harness-skills
 
-Crew configuration writer and the ai-crew-update plugin updater/reconciler.
+Crew configuration writer, the ai-crew-update plugin updater/reconciler, and a T3 thread-id lookup.
 
 ## What ships
 
