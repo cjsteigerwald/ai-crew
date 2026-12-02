@@ -1,6 +1,6 @@
 ---
 name: coordinate-threads
-description: Coordinate parallel worker threads from the coordinator home in T3 Code. Covers preflight, launching child tasks or threads, the worker brief, answering workers, review calibration and close-out with T3 worktree removal. Use when this session hands work to T3 child tasks or threads (several jobs, or one long job run in stages), when resuming a coordinator from a handoff, or to clean up after workers.
+description: Coordinate parallel worker threads from the coordinator home in T3 Code. Covers preflight, launching child tasks or threads, the worker brief, children waking the coordinator with `t3_thread_send`, answering workers, review calibration, and cleanup of each finished child and its worktree. Use when this session hands work to T3 child tasks or threads (several jobs, or one long job run in stages), when resuming a coordinator from a handoff, or to clean up after workers.
 ---
 
 # Coordinate threads
@@ -46,13 +46,13 @@ Finish all four before the first launch.
 
 Pick the worker by the shape of the job:
 
-- **One-shot job** (open a PR, find a cause): `delegate_task` with `isolation: "worktree"`. It wakes this session when it finishes and stays out of the user's inbox. Keep each `taskId`. A child that stops on a question ends its run, so answer with a new `delegate_task` call that restates the brief, its findings and your answer.
-- **Staged job** that stops for approvals or decisions, or a thread the user asks to watch: `t3_thread_launch` with a worktree `workspaceStrategy` including `startFromOrigin: true` (`start-cross-repo-task` step 4 gives it, if your workspace provides that skill). It keeps its context between turns: send answers with `t3_thread_send`, and only answers, since a message restarts an idle thread. It does not wake this session, so wait with `t3_thread_wait` or a `CronCreate` poll about every 4 minutes. It lands in the user's inbox at every turn end, so snooze it with `t3_thread_organize` and check the snooze held.
+- **One-shot job** (open a PR, find a cause): `delegate_task` with `isolation: "worktree"`. It wakes this session when it finishes and stays out of the user's inbox. Keep each `taskId`. A child that stops on a question ends its run, so answer with a new `delegate_task` call that restates the brief, its findings and your answer. Its brief carries this thread's ID too (section 3), but it reports in its final message, not with `t3_thread_send`: its finish already wakes this session, and a send would start a second turn here.
+- **Staged job** that stops for approvals or decisions, or a thread the user asks to watch: `t3_thread_launch` with a worktree `workspaceStrategy` including `startFromOrigin: true` (`start-cross-repo-task` step 4 gives it, if your workspace provides that skill). It keeps its context between turns: send answers with `t3_thread_send`, and only answers, since a message restarts an idle thread. It wakes this session itself: its brief (section 3) has it `t3_thread_send` each `OWNER QUESTION:` and its `DONE:` to this thread, and a send to an idle thread starts a turn here, so this session can end its turn instead of polling. Fallback, for a child that ends a turn without sending (it crashed or ignored the brief): before ending a turn while any `t3_thread_launch` child is running and none of its PRs is watched, schedule a `CronCreate` check about every 10 minutes that `t3_thread_read`s each child that went idle since it last reported, and delete that check once no such child remains. Watch each child's PR (`watch_pull_request`) once it opens. Block on `t3_thread_wait` instead only when the user is waiting in this turn on one child's answer. It lands in the user's inbox at every turn end, so snooze it with `t3_thread_organize` and check the snooze held.
 - **One worktree per task.** Workers never share a checkout.
 - **Register each worker** in `<handoffs_dir>/active-coordinators.md`, on a line under this coordinator's, as its thread link or `taskId`, so a thread tidy never archives a worker between rounds. Remove the line when the worker is finished.
 - Files every worker would touch, such as `AGENTS.md` and `README.md` in the coordinator home, belong to the coordinator. Workers report the change they need; the coordinator makes it in its own PR, from its own worktree.
 
-The user answers only in this thread. Section 4 decides which worker questions go to the user; relay those verbatim with the worker's recommendation, and relay the answer back.
+The user answers only in this thread and never deals with a child thread. Section 4 decides which worker questions go to the user; relay those verbatim with the worker's recommendation, and send the answer back to the child (`t3_thread_send`, or for a one-shot job a new `delegate_task`).
 
 ## 3. The brief
 
@@ -60,19 +60,20 @@ Every brief contains:
 
 - The goal, the files in scope, and the shared files reserved for the coordinator.
 - The coordinator's memories that bear on the task, quoted. A worker may run in another project, where they don't load.
-- **Reporting**: "Report to the coordinator, not the user. Final message: first line `DONE:`, then branch, SHA, PR URL, the review run with the lane and model of each subagent, test results and `Open decisions:`. If blocked, end with `QUESTION FOR COORDINATOR:` and your recommendation."
+- **Coordinator**: `Coordinator threadId: <this thread's ID>` (the ID is `currentThreadId` in any `t3_thread_list` result), and for a `t3_thread_launch` worker: "The user talks only to the coordinator; never ask the user anything in this thread. When you need an owner decision, or when you finish, call `t3_thread_send` (load it with ToolSearch if deferred) with that threadId, mode `queue`, and a message whose first line starts `OWNER QUESTION:` (the question, 2-3 options, recommendation first) or `DONE:`. Then end your turn. Stop at each approval point the same way." A `delegate_task` worker starts its final message with the same `OWNER QUESTION:` or `DONE:` first line instead of sending it.
+- **Reporting**: "`DONE:` carries the branch, SHA, PR URL, the review run with the lane and model of each subagent, test results and `Open decisions:`."
 - `ledger: <absolute worktree path>` on its own line, so the worker's `codex-adversary` dispatch passes the review-ledger gate first time.
 - The review tier for the change (section 5).
 - "Do not merge."
-- For a `t3_thread_launch` worker: "Stop at each approval point with `QUESTION FOR COORDINATOR:`. The user answers only in the coordinator thread."
 
 ## 4. While workers run
 
-- **Answer** a `QUESTION FOR COORDINATOR:` from context you already hold. Take to the user only facts and decisions only they have: ownership, scope, merge order, anything outward-facing.
+- **Answer** an `OWNER QUESTION:` from context you already hold, and send the answer back. Take to the user only facts and decisions only they have: ownership, scope, merge order, anything outward-facing.
 - **Batch** what one worker found for another (glossary terms, repo-map edges from an audit) into one message, so the receiver runs one review round.
 - **Verify** before acting on a claim: re-run its pass/fail check yourself, or have a worker read the file on the default branch (`git show origin/<default>:<path>` after a fetch), since a local clone may sit on a feature branch.
 - **Explain** to the user what a script or file does, from a worker's report, before you propose a change to it.
 - **Confirm** a vague instruction with the user before acting on a guess.
+- **On `DONE:`**, verify its claims (above), relay the result to the user in this thread, then clean the child up (section 6).
 
 ## 5. Review calibration
 
@@ -84,10 +85,20 @@ Pick the tier from `dev-workflow:review-policy` (or your user `CLAUDE.md` review
 | Skills, scripts, settings, agent-instruction files | Full chain: `fresh-verifier` and `codex-adversary` in one message. |
 | A one-fact wording change the user supplied, in a file that tier rates Exempt or Routine | Self-check only. |
 
-## 6. Close-out
+## 6. When a child is done
+
+Clean up each child as soon as its work is finished, not only at close-out.
+
+- **A child that opened a PR**: once the PR is `MERGED`, remove its worktrees and branches by the coordinator home's worktree rules when it has them (`dev-workflow:pstack-intake` step 12 applies a variant to an intake run's helpers, with an ancestor check and an atomic `update-ref`; don't borrow it here). Without them, this is the minimum, from the primary clone after `git fetch origin` and `gh pr view <n> --json state,headRefName,headRefOid,isCrossRepository`: remove a worktree only when the PR's `state` is `MERGED`, the worktree's HEAD equals `headRefOid`, `git -C <path> status --porcelain --ignored` lists nothing or only caches, and its `git worktree list --porcelain` entry has no `locked` line. Then `git worktree remove <path>` (never `--force`, never `rm -rf`) and `git branch -d <branch>` (`-D` only when the branch tip equals `headRefOid`). Delete the remote branch only with `git push --force-with-lease=<branch>:<headRefOid> origin :<branch>`, and never for a fork's branch (`isCrossRepository`).
+- **A child with no PR** (research, a question): once its `DONE:` result is relayed to the user. Remove a worktree it made only when it is clean (as above) and has no unpushed commits: `git -C <path> rev-list @{u}..HEAD` (or `<default>..HEAD` when it has no upstream) exits 0 and prints nothing. Any error counts as unpushed; keep the worktree. Otherwise `git worktree remove <path>` and `git branch -d <branch>`.
+- **Then the thread**: delete the child's thread when a delete-thread tool is available, otherwise archive it with `t3_thread_organize`. For a `delegate_task` child, confirm with `task_status` that it is no longer running. Remove its line from `<handoffs_dir>/active-coordinators.md`.
+
+Keep anything that fails a check, and say why in the report to the user.
+
+## 7. Close-out
 
 1. **Merge** in dependency order, with the coordinator's shared-files PR last. Merge only when the user said who merges and it is this session.
-2. **Clean up each PR as it merges**, as the coordinator home's worktree rules describe when it has them; otherwise remove only worktrees that are finished, merged at the PR head, clean and not locked, with `git worktree remove` (never `--force`). Clean up worktrees, local and remote branches, and spawned threads or tasks. Leave the coordinator's own thread pinned. List in the final report what was kept and why, and any thread links the user must delete in T3.
+2. **Clean up any child section 6 has not**, by the same rules. Leave the coordinator's own thread pinned. List in the final report what was kept and why, and any thread links the user must delete in T3.
 3. **Deregister.** Remove this thread's line from `<handoffs_dir>/active-coordinators.md`.
 4. **Resume memory.** If the session has a handoff, update it and its resume memory, as your user instructions describe when they define a handoff resume slug.
 

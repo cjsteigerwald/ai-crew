@@ -13,7 +13,7 @@ inside a subagent, and is inert unless the session loaded `coordinate-threads`.
 | Hook | Fires on | What it does |
 |---|---|---|
 | `delegation-gate.py` | PreToolUse, `Edit\|Write\|NotebookEdit\|Bash` | Blocks an edit/write (including a file-writing Bash command) until the transcript carries a classification token since the last genuine user message. |
-| `read-budget-gate.py` | PreToolUse, `Read\|Grep\|Glob\|Bash` | Caps inline bulk reading in the main session (call count + byte total, plus a one-call overdraft) since the last task boundary — a user message, a slash command, or a `Skill` launch. |
+| `read-budget-gate.py` | PreToolUse, `Read\|Grep\|Glob\|Bash` | Caps inline bulk reading in the main session (call count + byte total, plus a one-call overdraft) since the last task boundary — a user message, a slash command, or a `Skill` launch — and denies the 3rd read-only call in a row. |
 | `lane-model-gate.py` | PreToolUse, `Agent\|Task` | Denies dispatching the frontier-tier model to any lane except the configured verifier lane, and denies `model: opus` without an `escalate:` reason. |
 | `coordinator-gate.py` | PreToolUse, `Edit\|MultiEdit\|Write\|NotebookEdit\|Read\|Grep\|Glob\|Bash` | In a coordinator session, keeps the main session out of repo content: denies reading, searching or changing repos, cloud CLIs and CI logs, so workers do that. |
 | `routing-table.py` | UserPromptSubmit | Injects a compact routing table (lane names, disqualifiers, evidence rules) into context every turn, so the policy doesn't rely on a large doc the model has to remember to read. |
@@ -170,6 +170,57 @@ Exempt from the call count: small-output reads, memory files, files under 4 KB, 
 re-reads of files just edited successfully in the window (bytes still count). Never
 gated: `git diff`/`git status`/summary-only `git log`, and live cloud CLIs
 (kubectl/az/aws/gcloud/terraform — by policy they stay in the main loop).
+
+**Read run (consecutive read-only calls).** Separately from the window budget, the main
+session may make at most 2 read-only calls in a row (`CLAUDE_READ_BUDGET_RUN`, default
+2); the 3rd is denied with "3rd read-only call in a row — dispatch
+claude-crew:claude-scout (search) or claude-crew:claude-reader (digest), or declare
+solo: D<n> and edit". This enforces the routing table's "at most 2 consecutive read-only
+calls" rule, which the window budget cannot: small results cost it no call, so a run of
+`grep -c` calls was never counted.
+
+- **Counted, whatever the output size:** every read-shaped Read/Grep/Glob/Bash call, as
+  classified for the window budget — including errored reads, small results, files
+  under 4 KB, re-reads after an edit, and a Bash command that also writes (any read
+  segment makes the whole call a read). `cat` with a file operand or an input redirect
+  reads, whatever its output redirection (`cat f > /dev/stdout`); only an operand-less
+  `cat > file` (the heredoc form) is a pure write. Parallel calls count individually: each allowed
+  call holds a run slot in the reservation ledger until it lands, so the 3rd of three
+  parallel reads is denied. When the harness has already persisted the current call
+  with its siblings, only the calls before it are walked.
+- **Resets the run — only these:** a new task window (a genuine user message, a slash
+  command, a `Skill` launch); an agent dispatch (`Agent`/`Task`, or an MCP delegate tool
+  `mcp__*__delegate_task` / `mcp__*__t3_thread_launch`); an Edit/Write/MultiEdit/
+  NotebookEdit edit, in flight (no result yet) or done. A dispatch or edit that errored
+  or was denied did not happen and does not reset. **No Bash call ever resets the run**
+  — make inline edits with the Edit tool. "Not recognised as a read" is not evidence of
+  a write (`tee dst < src`, `sed s/a/b/ src > dst` and `python3 -c '...' > dst` all read),
+  and a write classifier only sees potential writes. Each run reservation remembers the
+  newest transcript reset at the time it was made and counts only while that is still
+  the newest, so reads reserved before an Edit or dispatch that has since landed stop
+  counting.
+- **Neutral (neither counted nor resetting):** every Bash call that is not read-shaped
+  (writes such as `sed -i` included, `git diff`/`git status`/summary-only `git log`,
+  live cloud CLIs, the `:` marker, tests and builds), memory-file reads, calls denied by
+  a crew gate, and every other tool — MCP reads, `AskUserQuestion`, `ToolSearch`,
+  `TodoWrite`. A denial is recognised only as an `is_error` result that starts with the
+  harness's `PreToolUse:<tool> hook error:` envelope and whose record has no
+  execution result (`toolUseResult` is not an object) — never by a marker string in
+  ordinary output (a read of the gate's own source would otherwise go free), and not by
+  an aborted Bash command, whose raw stdout comes first in its `is_error` result. Neutral is
+  the safe default: such a call can neither launder a run of reads nor add a block
+  nobody asked for.
+- **`solo: D<n>` does not lift it.** Solo raises only the window budget; inline work
+  resets the run by editing with the Edit tool.
+
+Known gaps: reads the shared classifier does not recognise — `sed s/a/b/ src > dst`,
+`tee dst < src`, interpreter one-liners — are neutral rather than counted (they cannot
+reset, though). **Accepted lag cost:** a reset counts only once its record is in the
+transcript, so an Edit or dispatch whose record lags a parallel read can cause one false
+block of that read; a dispatch or a new user message recovers. A payload without a
+`tool_use_id` (real payloads carry one) is not matched against the transcript: if the
+harness already persisted that call it is counted twice — once from the transcript and
+once as a reservation that stays live — so the next read may be denied one call early.
 
 ### Coordinator (`coordinator-gate.py`)
 
