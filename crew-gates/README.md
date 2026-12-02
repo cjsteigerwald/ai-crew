@@ -189,9 +189,17 @@ When active it denies:
   and Bash content readers (`cat`, `grep`, `rg`, `find`, `jq`, ...), `git show/diff/blame`
   and `git log -p` on a repo.
 - **Repo changes**: file mutators (`rm`, `mv`, `cp`, ...) and git mutators in a repo;
-  `git commit`/`push` and `gh pr create` outside a home worktree (`gh pr create -R` must
-  name the coordinator home's repo). Close-out stays allowed: `fetch`, `pull --ff-only`,
-  `worktree remove` (not forced), `branch -d`, and remote branch deletion.
+  `git commit`/`push` and `gh pr create` outside a home worktree. Close-out stays allowed:
+  `fetch`, `pull --ff-only`, `worktree remove` (not forced), `branch -d`, and remote
+  branch deletion.
+- **`gh pr create -R`** unless it names the same host/owner/repo as the coordinator
+  home's `origin` (any URL form, or `owner/repo` for github.com); when that origin cannot
+  be read, it is denied (the gate's only fail-closed rule).
+- **Checkout changes in the primary home clone**: there git may only read, `fetch`,
+  `ls-remote`, `pull --ff-only`, `worktree add/remove/list/prune` (no `--force`),
+  `branch -d/-D` and listing, and delete remote branches; `checkout`, `reset`, `commit`,
+  `stash`, `update-ref`, any merge, git aliases and the rest are denied. Home worktrees are
+  not limited this way.
 - **Diagnostics**: `kubectl`, `az`, `terraform`, `tofu`, `helm`, `kubelogin`,
   `gh run view --log`, `gh run download`, `gh pr diff`, and `gh api` for logs or
   archives.

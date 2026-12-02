@@ -116,6 +116,14 @@ class Base(unittest.TestCase):
     def bash(self, command, cwd=None, **kw):
         return self.run_hook("Bash", {"command": command}, cwd=cwd, **kw)
 
+    def set_origin(self, path, url):
+        """Make path a real git repo whose origin is url (no network)."""
+        git = ["git", "-c", "init.defaultBranch=main"]
+        env = dict(os.environ, HOME=self.home)
+        subprocess.run(git + ["init", "-q", path], check=True, env=env)
+        subprocess.run(["git", "-C", path, "remote", "add", "origin", url], check=True,
+                       env=env)
+
 
 class Activation(Base):
     REPO_READ = None
@@ -729,10 +737,16 @@ class ReviewRound(Base):
         self.assertDenied(self.bash("gh run view --log-failed --job 2"))
 
     def test_b2_gh_pr_create_repo_flag(self):
+        self.set_origin(self.primary, "https://github.com/o/home.git")
         self.assertDenied(self.bash("gh pr create -R o/infrastructure --title t",
-                                    cwd=self.homewt))
-        self.assertDenied(self.bash("gh pr create --repo=o/homes --title t", cwd=self.homewt))
-        self.assertAllowed(self.bash("gh pr create -R some-user/home "
+                                    cwd=self.homewt), "outside the home repo")
+        self.assertDenied(self.bash("gh pr create --repo=o/homes --title t", cwd=self.homewt),
+                          "outside the home repo")
+        # Same repo name, another owner: not the home repo.
+        self.assertDenied(self.bash("gh pr create -R some-user/home "
+                                    "--head b --title t", cwd=self.repo),
+                          "outside the home repo")
+        self.assertAllowed(self.bash("gh pr create -R o/home "
                                      "--head b --title t", cwd=self.repo))
         self.assertAllowed(self.bash("gh pr create --repo github.com/o/home --title t"))
 
@@ -902,6 +916,163 @@ class FinalRound(Base):
                 self.assertDenied(self.bash(f"git -C {self.repo} {sub}"))
 
 
+class HomeOriginPrCreate(Base):
+    """`gh pr create -R` must name the coordinator home's origin: host, owner and repo."""
+
+    ORIGINS = ("https://github.com/Alice/home.git", "https://github.com/alice/home",
+               "http://github.com/alice/home/", "ssh://git@github.com/alice/home.git",
+               "ssh://git@github.com:22/alice/home", "git@github.com:alice/home.git",
+               "github.com:alice/home")
+    SAME = ("alice/home", "ALICE/home", "alice/home.git", "github.com/alice/home",
+            "GitHub.com/Alice/home.git", "https://github.com/alice/home",
+            "https://github.com/alice/home.git/", "ssh://git@github.com/alice/home.git",
+            "git@github.com:alice/home.git")
+
+    def pr(self, value, **kw):
+        return self.bash(f"gh pr create -R {value} --head b --title t", cwd=self.repo, **kw)
+
+    def test_same_repo_in_every_form_allowed(self):
+        for origin in self.ORIGINS:
+            shutil.rmtree(os.path.join(self.primary, ".git"), ignore_errors=True)
+            self.set_origin(self.primary, origin)
+            for value in self.SAME:
+                with self.subTest(origin=origin, value=value):
+                    self.assertAllowed(self.pr(value))
+        self.assertAllowed(self.bash("gh pr create --repo=alice/home --title t"))
+        self.assertAllowed(self.bash("gh --repo alice/home pr create --title t"))
+
+    def test_other_owner_same_name_denied(self):
+        self.set_origin(self.primary, "git@github.com:alice/home.git")
+        for value in ("bob/home", "github.com/bob/home", "https://github.com/bob/home.git",
+                      "git@github.com:bob/home.git", "alice-x/home"):
+            with self.subTest(value=value):
+                self.assertDenied(self.pr(value), "outside the home repo (github.com/alice/home)")
+
+    def test_other_host_denied(self):
+        self.set_origin(self.primary, "https://github.com/alice/home.git")
+        for value in ("ghe.example.com/alice/home", "https://gitlab.com/alice/home",
+                      "git@gitlab.com:alice/home.git", "ssh://git@ghe.example.com/alice/home"):
+            with self.subTest(value=value):
+                self.assertDenied(self.pr(value), "outside the home repo")
+        # A home on another host: the owner/repo shorthand means github.com.
+        shutil.rmtree(os.path.join(self.primary, ".git"))
+        self.set_origin(self.primary, "git@ghe.example.com:alice/home.git")
+        self.assertDenied(self.pr("alice/home"), "outside the home repo")
+        self.assertAllowed(self.pr("ghe.example.com/alice/home"))
+
+    def test_other_name_or_unparseable_value_denied(self):
+        self.set_origin(self.primary, "https://github.com/alice/home.git")
+        for value in ("alice/homes", "alice/hom", "home", "a/b/c/d", "alice/", "/home",
+                      "https://github.com/alice/group/home", "$REPO"):
+            with self.subTest(value=value):
+                self.assertDenied(self.pr(value), "outside the home repo")
+        self.assertDenied(self.bash("gh pr create --title t -R"), "outside the home repo")
+
+    def test_unreadable_origin_denies_with_reason(self):
+        why = "cannot be checked: the coordinator home's origin"
+        self.assertDenied(self.pr("alice/home"), why)  # the home is not a git repo
+        # The home is not a repo, but its parent is one with a matching origin.
+        self.set_origin(self.work, "https://github.com/alice/home.git")
+        self.assertDenied(self.pr("alice/home"), why)
+        self.set_origin(self.primary, "https://github.com/alice/home.git")
+        subprocess.run(["git", "-C", self.primary, "remote", "remove", "origin"], check=True)
+        self.assertDenied(self.pr("alice/home"), why)  # a repo with no origin
+        for bad in ("file:///srv/git/home.git", "https://gitlab.com/g/sub/home.git",
+                    "/srv/git/home"):
+            with self.subTest(origin=bad):
+                subprocess.run(["git", "-C", self.primary, "remote", "add", "origin", bad],
+                               check=True)
+                self.assertDenied(self.pr("alice/home"), why)
+                subprocess.run(["git", "-C", self.primary, "remote", "remove", "origin"],
+                               check=True)
+
+    def test_unreadable_origin_does_not_affect_other_calls(self):
+        # Only `gh pr create -R` fails closed; inactive sessions and other gh calls pass.
+        self.assertAllowed(self.bash("gh pr create --title t", cwd=self.homewt))
+        self.assertAllowed(self.bash("gh pr view 3 -R bob/home"))
+        self.write_transcript([user("hello")])
+        self.assertAllowed(self.pr("bob/home"))
+
+
+class PrimaryHomeGit(Base):
+    """In the primary home clone git may read, fetch, fast-forward, manage worktrees and
+    delete branches, and nothing else; home worktrees keep their wider rules."""
+
+    ALLOWED = ("fetch", "fetch origin", "pull --ff-only", "pull --ff-only origin main",
+               "worktree add ../home-x -b b origin/main", "worktree remove ../home-foo",
+               "worktree list --porcelain", "worktree prune", "branch -d feat/a",
+               "branch -D feat/a", "branch --delete feat/a", "branch --show-current",
+               "branch --list 'feat/*'", "branch", "branch -a", "push origin :feat/a",
+               "push origin --delete feat/a", "ls-remote --heads origin feat/a",
+               "push --force-with-lease=feat/a:abc origin :feat/a", "rev-parse feat/a",
+               "status --porcelain --ignored", "log --oneline -3", "log -p -1",
+               "rev-parse HEAD", "merge-base --is-ancestor abc origin/main",
+               "show-ref --verify refs/heads/main", "remote get-url origin", "remote -v",
+               "remote", "config --get user.name", "config user.name", "show HEAD",
+               "diff", "reflog", "for-each-ref refs/heads", "--version")
+    DENIED = ("reset --hard", "reset --soft HEAD~1", "checkout main", "checkout -- f",
+              "switch main", "switch -c b", "commit -m x", "stash", "stash pop", "pull",
+              "pull origin main", "pull --rebase", "pull --ff-only --rebase", "restore f",
+              "rebase main", "merge feat", "merge --ff-only origin/main", "cherry-pick abc",
+              "revert abc", "add -A", "stage f", "rm f", "mv a b", "clean -fdx", "tag v1",
+              "am /tmp/p.mbox", "apply /tmp/p.diff", "update-ref refs/heads/x HEAD",
+              "update-ref -d refs/heads/x abc", "symbolic-ref HEAD refs/heads/x",
+              "branch newb", "branch -m a b", "branch -f main HEAD~1",
+              "branch --set-upstream-to=origin/x", "config user.name me",
+              "config --unset user.name", "remote set-url origin x", "remote add up x",
+              "reflog expire --all", "worktree move ../home-foo ../home-bar",
+              "worktree lock ../home-foo", "notes add -m x", "gc", "co main",
+              "push origin main", "push --force origin main")
+    REPRESENTATIVE = ("reset --hard", "checkout main", "switch main", "commit -m x",
+                      "stash", "pull", "update-ref refs/heads/x HEAD")
+
+    def test_allowed_on_primary_home(self):
+        for sub in self.ALLOWED:
+            with self.subTest(sub=sub):
+                self.assertAllowed(self.bash(f"git -C {self.primary} {sub}"))
+                self.assertAllowed(self.bash(f"git {sub}", cwd=self.primary))
+
+    def test_denied_on_primary_home(self):
+        for sub in self.DENIED:
+            with self.subTest(sub=sub):
+                self.assertDenied(self.bash(f"git -C {self.primary} {sub}"))
+                self.assertDenied(self.bash(f"git {sub}", cwd=self.primary))
+        self.assertDenied(self.bash(f"git -C {self.primary} reset --hard"),
+                          "is not allowed in the primary home clone")
+        self.assertDenied(self.bash(f"cd {self.primary} && git checkout main",
+                                    cwd=self.homewt), "primary home clone")
+        self.assertDenied(self.bash(f"git -C {self.primary}/docs stash"))
+
+    def test_forced_worktree_remove_denied_on_primary_home(self):
+        for flag in ("--force", "-f"):
+            with self.subTest(flag=flag):
+                self.assertDenied(self.bash(
+                    f"git -C {self.primary} worktree remove {flag} ../home-foo"), "--force")
+
+    def test_split_git_dir_and_work_tree_denied(self):
+        p = self.primary
+        for c in (f"git --git-dir={p}/.git --work-tree=/tmp/w checkout main",
+                  f"git --work-tree={p} --git-dir=/tmp/w/.git checkout .",
+                  f"git --git-dir {p}/.git reset --hard"):
+            with self.subTest(c=c):
+                self.assertDenied(self.bash(c, cwd=self.homewt), "primary home clone")
+        self.assertAllowed(self.bash(f"git --git-dir={p}/.git log --oneline -1",
+                                     cwd=self.homewt))
+
+    def test_same_commands_allowed_in_home_worktrees(self):
+        t3home = os.path.join(self.home, ".t3", "worktrees", "home", "t3-abc")
+        for wt in (self.homewt, t3home):
+            for sub in self.REPRESENTATIVE + ("pull --rebase", "merge feat", "tag v1",
+                                              "branch newb", "push origin HEAD"):
+                with self.subTest(wt=wt, sub=sub):
+                    self.assertAllowed(self.bash(f"git {sub}", cwd=wt))
+                    self.assertAllowed(self.bash(f"git -C {wt} {sub}"))
+
+    def test_inactive_session_unaffected(self):
+        self.write_transcript([user("hello")])
+        self.assertAllowed(self.bash(f"git -C {self.primary} reset --hard"))
+
+
 class _LayoutBase(Base):
     """Fixture with a non-default crew config: another workspace root, a coordinator
     home not named `home`, handoffs outside the workspace, another T3 worktree root."""
@@ -965,6 +1136,7 @@ class Layout(_LayoutBase):
         self.assertDenied(self.bash("git commit -m x", cwd=homefoo))
 
     def test_gh_pr_create_repo_name_followed(self):
+        self.set_origin(self.hub, "git@github.com:o/hub.git")
         self.assertAllowed(self.bash("gh pr create -R o/hub --title t", cwd=self.newrepo))
         self.assertAllowed(self.bash("gh pr create --repo github.com/o/hub.git --title t"))
         self.assertDenied(self.bash("gh pr create -R o/home --title t", cwd=self.hubwt),
@@ -1079,6 +1251,9 @@ class SymlinkedHome(_LayoutBase):
         self.assertAllowed(self.read(hub))
         self.assertDenied(self.write(hub), "outside the coordinator's write areas")
         self.assertDenied(self.bash("git commit -m x", cwd=hub))
+        self.assertDenied(self.bash("git reset --hard", cwd=hub), "primary home clone")
+        self.assertDenied(self.bash(f"git -C {hub} checkout main"), "primary home clone")
+        self.assertAllowed(self.bash(f"git -C {hub} pull --ff-only"))
 
     def test_target_named_like_a_worktree_is_still_primary(self):
         # ~/src/hub -> ~/src/hub-real: the target matches <name>-*, but it is the home.

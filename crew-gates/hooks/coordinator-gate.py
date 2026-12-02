@@ -35,6 +35,17 @@ Rules when active (paths: `~` expanded, relative against payload cwd, realpath'd
                            prefix of the pattern resolved against that root) is REPO or
                            an ANCESTOR of a repo root (~, ~/repos, ~/.t3 ...): they recurse.
   Bash (best effort)       see _bash_reason, _segment_reason, _git_reason, _gh_reason.
+  PRIMARY HOME   the primary HOME clone is readable, and not writable by file tools or
+                 shell writes. Its git commands are limited to PRIMARY_HOME_GIT: reads,
+                 fetch, ls-remote, pull --ff-only, worktree add/remove (no --force)/list/
+                 prune, branch -d/-D and listing, and branch deletes by push. Anything else
+                 (checkout, switch, reset, commit, stash, update-ref, a merge, a pull without
+                 --ff-only, a git alias ...) is denied there; home worktrees keep the
+                 worktree rules.
+  gh pr create -R  allowed only when the value names the same host/owner/repo as the
+                 HOME clone's `origin`. That origin is read with `git remote get-url`
+                 (local, 2 s timeout); when it cannot be read or parsed, the call is DENIED
+                 -- the one fail-closed rule, since a coordinator never opens a PR elsewhere.
 
 Layout: keys workspace_root, coordinator_home, handoffs_dir and t3_worktrees_dir of the
 crew config file, resolved like lib/crew-config.sh: $CREW_CONFIG_FILE, else
@@ -48,7 +59,8 @@ message allows everything until the next genuine user message. Quoting it mid-se
 (as the deny message does) does not count. Off switch: CLAUDE_COORDINATOR_GATE=off.
 
 Design rules, same priority as delegation-gate.py:
-  1. FAIL OPEN on any internal error. Unparseable payload, non-object tool_input, or no
+  1. FAIL OPEN on any internal error (sole exception: `gh pr create -R` with an unreadable
+     home origin, above). Unparseable payload, non-object tool_input, or no
      transcript: silent allow (with no transcript the skill cannot have been loaded).
      Sibling load failure or any exception after the payload parsed: exit 1 with
      `coordinator-gate: internal error` on stderr -- a non-blocking error, so the call
@@ -61,6 +73,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 
 GATE = "coordinator-gate"
@@ -156,6 +169,22 @@ DEST_ONLY = frozenset(("cp", "ln"))
 GIT_MUTATORS = frozenset(("checkout", "switch", "restore", "reset", "pull", "merge",
                           "rebase", "cherry-pick", "revert", "stash", "apply", "am",
                           "clean", "rm", "mv", "add", "tag"))
+# Git subcommands allowed in the PRIMARY home clone, which a coordinator reads, prepares
+# worktrees from and cleans up, but never changes the checkout of. An allow list, so an
+# unknown subcommand or a git alias is denied there. pull, worktree, branch, push and
+# config pass this list and are then narrowed by _git_reason (pull --ff-only only; no
+# forced or admin worktree actions; branch deletes and listing; push deletes; config
+# reads). remote and reflog are limited to PRIMARY_HOME_ACTIONS.
+PRIMARY_HOME_GIT = frozenset((
+    "status", "log", "show", "diff", "blame", "grep", "cat-file", "ls-files", "ls-tree",
+    "rev-parse", "rev-list", "merge-base", "show-ref", "for-each-ref", "describe",
+    "name-rev", "shortlog", "whatchanged", "show-branch", "cherry", "range-diff",
+    "count-objects", "check-ignore", "check-attr", "check-ref-format", "verify-commit",
+    "verify-tag", "var", "version", "help", "config", "remote", "reflog", "ls-remote",
+    "fetch", "pull", "worktree", "branch", "push"))
+# First positional allowed for these in the primary home (None: no positional).
+PRIMARY_HOME_ACTIONS = {"remote": (None, "get-url", "show"),
+                        "reflog": (None, "show", "exists")}
 BRANCH_READONLY = frozenset(("--list", "-l", "-a", "-r", "-v", "-vv", "--all", "--remotes",
                              "--verbose", "--show-current"))
 # Read-only branch filters; each may take the NEXT word as its value (a commit, a format,
@@ -262,8 +291,9 @@ class Paths:
         layout = load_layout()
         self.work = _real(layout["workspace_root"])
         self.t3 = _real(layout["t3_worktrees_dir"])
-        # The coordinator's own repo: its primary clone is readable but not writable, and
-        # its worktrees (<parent>/<name>-*) are the coordinator's to change. The name and
+        # The coordinator's own repo: its primary clone is readable but not writable (its
+        # git commands are limited to PRIMARY_HOME_GIT), and its worktrees
+        # (<parent>/<name>-*) are the coordinator's to change. The name and
         # parent come from the configured path, not its realpath, so a symlinked home keeps
         # the name the user configured. Candidates are realpaths, so the parent is matched
         # in both its configured and canonical forms.
@@ -306,6 +336,9 @@ class Paths:
                 return None
             p = os.path.join(cwd, p)
         return os.path.realpath(p)
+
+    def primary_home(self, p):
+        return bool(p) and _under(p, self.home)
 
     def home_worktree(self, p):
         # The primary home is never one of its worktrees, even when its target's name
@@ -407,9 +440,11 @@ def _is_opt(a):
 
 
 def _git_parse(args, cur, paths):
-    """(effective dir, subcommand, rest) for `git <args>`. -C (separate, `-C=x`, or
-    attached `-Cx`), --work-tree and --git-dir all move the effective dir."""
-    eff, k = cur, 0
+    """(effective dir, subcommand, rest, split dirs) for `git <args>`. -C (separate,
+    `-C=x`, or attached `-Cx`), --work-tree and --git-dir all move the effective dir.
+    split dirs: every --work-tree and --git-dir value, since git uses both however the
+    effective dir ends up."""
+    eff, k, split = cur, 0, []
     while k < len(args) and _is_opt(args[k]):
         a = args[k]
         k += 1
@@ -423,9 +458,10 @@ def _git_parse(args, cur, paths):
             eff = paths.resolve(val, eff)
         elif name in ("--work-tree", "--git-dir"):
             eff = paths.resolve(val, cur)
+            split.append(eff)
     if k >= len(args):
-        return eff, None, []
-    return eff, args[k], args[k + 1:]
+        return eff, None, [], split
+    return eff, args[k], args[k + 1:], split
 
 
 def _mutation_targets(cmd, args):
@@ -454,20 +490,32 @@ def _mutation_targets(cmd, args):
 
 def _git_reason(args, cur, paths):
     """Deny reason for `git <args>` in effective dir cur, or None."""
-    eff, sub, rest = _git_parse(args, cur, paths)
+    eff, sub, rest, split = _git_parse(args, cur, paths)
     where = eff or "unknown dir"
     opts = [a for a in rest if _is_opt(a)]
     pos = [a for a in rest if not _is_opt(a)]
+    # Reads are judged by the effective dir alone, but a change to the primary home's
+    # checkout is denied whichever of the dirs git is pointed at names it.
+    primary = any(paths.primary_home(d) for d in [eff] + split)
 
     def repo_operand(ops):
         return next((o for o in ops if paths.repo(paths.resolve(o, eff))), None)
 
     def mutation(label=None):
         label = label or f"git {sub}"
+        if primary:
+            return (f"`{label}` is not allowed in the primary home clone ({paths.home}): "
+                    "it may change its checkout. Change the home in a home worktree")
         if eff is None or paths.repo(eff):
             return f"`{label}` in {where} would change a repo"
         hit = repo_operand(pos)
         return f"`{label} {hit}` would change a repo" if hit else None
+
+    if primary and sub is not None:
+        action = pos[0] if pos else None
+        if (sub not in PRIMARY_HOME_GIT
+                or action not in PRIMARY_HOME_ACTIONS.get(sub, (action,))):
+            return mutation()
 
     if sub == "push":
         # Branch deletion is close-out, allowed anywhere: `--delete`/`-d`, or every
@@ -489,10 +537,13 @@ def _git_reason(args, cur, paths):
         if action == "remove":
             forced = any(a in ("--force", "-f") or re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*", a)
                          for a in opts)
-            if forced and (eff is None or paths.repo(eff) or repo_operand(pos[1:])):
+            if forced and (primary or eff is None or paths.repo(eff)
+                           or repo_operand(pos[1:])):
                 return f"`git worktree remove --force` in {where} discards repo work"
             return None
         if action in ("add", "move", "lock", "unlock", "repair"):
+            if primary and action != "add":
+                return mutation(f"git worktree {action}")
             if eff is None or paths.repo(eff):
                 return f"`git worktree {action}` in {where} would change a repo"
             hit = repo_operand(pos[1:])
@@ -527,7 +578,8 @@ def _git_reason(args, cur, paths):
         if len(pos) == 1 and not any(o.partition("=")[0] in CONFIG_WRITES for o in opts):
             return None  # `git config <key>` reads the key
         return mutation()
-    if sub in ("pull", "merge") and "--ff-only" in opts:
+    if sub in ("pull", "merge") and "--ff-only" in opts and not (
+            primary and any(o == "-r" or o.startswith("--rebase") for o in opts)):
         return None
     if sub in GIT_MUTATORS:
         return mutation()
@@ -543,9 +595,55 @@ def _git_reason(args, cur, paths):
     return None
 
 
+_REPO_PART = r"[A-Za-z0-9._-]+"
+_REPO_URL = re.compile(r"(?:https?|ssh)://(?:[^@/\s]*@)?([A-Za-z0-9.-]+)(?::\d*)?/(.*)",
+                       re.I)
+_REPO_SCP = re.compile(r"(?:[^@/:\s]+@)?([A-Za-z0-9.-]+):(?!/)(.*)")
+
+
+def _repo_id(value):
+    """(host, owner, repo) named by a git remote URL or a gh -R value, or None.
+    Forms: https:// and ssh:// URLs, scp-style `git@host:owner/repo`, `host/owner/repo`
+    and `owner/repo` (host github.com). Host and owner are lowercased; a trailing `/` and
+    `.git` are dropped. Anything else, nested groups included, is None."""
+    if not isinstance(value, str):
+        return None
+    s = value.strip().strip("'\"")
+    m = _REPO_URL.fullmatch(s) or _REPO_SCP.fullmatch(s)
+    if m:
+        host, path = m.groups()
+        parts = path.rstrip("/").split("/")
+    else:
+        parts = s.rstrip("/").split("/")
+        host = "github.com" if len(parts) == 2 else parts.pop(0) if len(parts) == 3 else ""
+    if len(parts) != 2 or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+        return None
+    owner, repo = parts[0], parts[1].removesuffix(".git")
+    if not all(re.fullmatch(_REPO_PART, x) and x.strip(".") for x in (owner, repo)):
+        return None
+    return host.lower(), owner.lower(), repo
+
+
+def _home_origin(paths):
+    """_repo_id of the coordinator home's `origin`, or None when it cannot be read or
+    parsed. Local only: `git remote get-url` makes no network call. The ceiling stops git
+    from using a parent repo's origin when the home is not a repo itself."""
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=os.path.dirname(paths.home),
+               GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+    try:
+        out = subprocess.run(["git", "-C", paths.home, "remote", "get-url", "origin"],
+                             capture_output=True, text=True, timeout=2, env=env,
+                             stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _repo_id(out.stdout) if out.returncode == 0 else None
+
+
 def _gh_reason(args, cur, paths):
     """Deny reason for `gh <args>`, or None. -R/--repo is lifted out first, wherever it
-    sits, so its value is never mistaken for the subcommand."""
+    sits, so its value is never mistaken for the subcommand. `gh pr create -R` must name
+    the home's origin (host/owner/repo); an unreadable origin denies it (fail closed, see
+    the module docstring)."""
     repo_flag, rest, k = None, [], 0
     while k < len(args):
         a = args[k]
@@ -564,9 +662,13 @@ def _gh_reason(args, cur, paths):
 
     if group == "pr" and action == "create":
         if repo_flag is not None:
-            name = repo_flag.strip().rstrip("/").rsplit("/", 1)[-1]
-            if name.removesuffix(".git") != paths.home_name:
-                return f"`gh pr create -R {repo_flag}` opens a PR outside the home repo"
+            origin = _home_origin(paths)
+            if origin is None:
+                return (f"`gh pr create -R {repo_flag}` cannot be checked: the coordinator "
+                        f"home's origin ({paths.home}) could not be read")
+            if _repo_id(repo_flag) != origin:
+                return (f"`gh pr create -R {repo_flag}` opens a PR outside the home repo "
+                        f"({'/'.join(origin)})")
             return None
         if not paths.home_worktree(cur):
             return (f"`gh pr create` outside a home worktree ({cur or 'unknown dir'}) "
