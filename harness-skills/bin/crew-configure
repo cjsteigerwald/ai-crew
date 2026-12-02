@@ -86,17 +86,24 @@ is_layout_key() {
   esac
 }
 
-# A layout path is checked raw, before any trimming: no leading or trailing
-# whitespace, not empty, absolute or starting with ~/, and its last component
-# (the text after the final /) is a name, not empty, . or .. -- so /, //, /tmp/,
-# /., /tmp/.., ~/ and ~/. are all refused (none of them names a directory of its
-# own; /tmp/.. and /. normalize to /). The skills' step 0 refuses the same values;
-# coordinator-gate falls back to that key's default.
+# A layout path is checked raw, before any trimming: not empty and no leading or
+# trailing whitespace. Trailing /s are then removed, and the rest must be absolute or
+# start with ~/, and its last component (the text after the final /) must be a name,
+# not empty, . or .. -- so /abs/path/ is valid, while /, //, /., /tmp/.., ~/ and ~/.
+# are refused. Finally ~ is expanded and the path resolved (symlinks followed, when it
+# exists): one that resolves to / is refused. The skills' step 0 refuses the same
+# values; coordinator-gate falls back to that key's default.
 valid_layout_value() {
   v="$1"
   case "$v" in
     ""|[[:space:]]*|*[[:space:]]) return 1 ;;
   esac
+  while :; do
+    case "$v" in
+      */) v="${v%/}" ;;
+      *) break ;;
+    esac
+  done
   case "$v" in
     /*|"~/"*) ;;
     *) return 1 ;;
@@ -104,6 +111,13 @@ valid_layout_value() {
   case "${v##*/}" in
     ""|.|..) return 1 ;;
   esac
+  case "$v" in
+    "~/"*) v="$HOME/${v#\~/}" ;;
+  esac
+  if [ -d "$v" ]; then
+    resolved="$(cd -P -- "$v" 2>/dev/null && pwd -P)" || return 1
+    [ "$resolved" != "/" ] || return 1
+  fi
   return 0
 }
 
@@ -221,7 +235,7 @@ cmd_set() {
           exit 2
         fi
         if is_layout_key "$key" && ! valid_layout_value "$val"; then
-          echo "$PROG: invalid $key '$val' (must be absolute or start with ~/, end in a name (not /, . or ..), no surrounding whitespace)" >&2
+          echo "$PROG: invalid $key '$val' (must be absolute or start with ~/, end in a name (not . or ..) after any trailing /, not resolve to /, no surrounding whitespace)" >&2
           exit 2
         fi
         target=".${key}"
