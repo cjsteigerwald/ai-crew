@@ -66,9 +66,9 @@ treat that as a broken gate to fix, not a pass.
 Grep, Glob, read-only Bash — any output size, parallel calls each count); the 3rd is
 denied — dispatch `claude-crew:claude-scout` (search) or `claude-crew:claude-reader`
 (digest), or declare `solo: D<n>` and edit. It resets on a genuine user message, a slash
-command or `Skill` launch, an Agent/Task or MCP delegate dispatch, or a successful edit
-(Edit/Write, or a Bash command that only writes a project file — a Bash call with any
-read in it counts as a read). `solo: D<n>` does NOT lift it. Neutral (neither
+command or `Skill` launch, an Agent/Task or MCP delegate dispatch, or an edit (in flight
+or done: Edit/Write, or a Bash command that only writes a project file — a Bash call
+with any read in it counts as a read). `solo: D<n>` does NOT lift it. Neutral (neither
 count nor reset): `git diff`/`git status`, live cloud reads, memory-file reads, the
 Bash `:` marker, and all other tools.
 

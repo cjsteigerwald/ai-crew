@@ -182,7 +182,9 @@ calls" rule, which the window budget cannot: small results cost it no call, so a
 - **Counted, whatever the output size:** every read-shaped Read/Grep/Glob/Bash call, as
   classified for the window budget — including errored reads, small results, files
   under 4 KB, re-reads after an edit, and a Bash command that also writes (any read
-  segment makes the whole call a read). Parallel calls count individually: each allowed
+  segment makes the whole call a read). `cat` with a file operand or an input redirect
+  reads, whatever its output redirection (`cat f > /dev/stdout`); only an operand-less
+  `cat > file` (the heredoc form) is a pure write. Parallel calls count individually: each allowed
   call holds a run slot in the reservation ledger until it lands, so the 3rd of three
   parallel reads is denied. When the harness has already persisted the current call
   with its siblings, only the calls before it are walked.
@@ -193,9 +195,10 @@ calls" rule, which the window budget cannot: small results cost it no call, so a
   delegation-gate's classifier (so `/tmp` writes do not reset). A reset call that errored
   or was denied did not happen and does not reset; for Bash only a hook denial cancels
   it, since `is_error` there is just a non-zero exit. An in-flight dispatch or edit (no
-  result yet) resets. A pure Bash write also passes through this hook, which records a
-  reset note in the ledger, so a write whose transcript record lags behind a parallel
-  read still resets it; once the write lands the transcript decides.
+  result yet) resets. Resets are read from the transcript only — a Bash write never
+  touches the ledger. Each run reservation remembers the newest transcript reset at
+  the time it was made and counts only while that is still the newest, so reads
+  reserved before an Edit or dispatch that has since landed stop counting.
 - **Neutral (neither counted nor resetting):** `git diff`/`git status`/summary-only
   `git log`, live cloud CLIs, the Bash `:` marker, memory-file reads, calls denied by a
   crew gate, and every other tool — tests and builds, MCP reads, `AskUserQuestion`,
@@ -210,9 +213,11 @@ calls" rule, which the window budget cannot: small results cost it no call, so a
 Known gaps: delegation-gate's classifier finds *potential* writes, so a write-shaped
 Bash call that writes nothing (`true || touch src/x`) still resets the run — it costs a
 call and cannot carry a read. A Bash write rejected at a permission prompt (not by a
-gate) also resets. Only pure Bash writes leave a reset note; an Edit or a dispatch never
-passes through this hook, so one in the same message as reads is not seen until it
-lands (the reads err toward a block).
+gate) also resets. **Accepted lag cost:** a reset (Edit, dispatch or Bash write) counts
+only once its record is in the transcript, so one whose record lags a parallel read can
+cause one false block of that read; a dispatch or a new user message recovers. When the
+payload has no `tool_use_id`, the current call is matched in the transcript by its
+(name, input) among calls with no result yet; a miss only errs toward counting it twice.
 
 ### Coordinator (`coordinator-gate.py`)
 

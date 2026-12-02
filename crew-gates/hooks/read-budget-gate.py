@@ -74,9 +74,12 @@ Rules summary:
         a heuristic: it accepts a cheap write-shaped call as a reset, but a read can
         never ride along with one.
     A reset tool_use whose result is is_error (Bash: a hook denial) did not happen and
-    does not reset; one with no result yet (in flight) does. A pure Bash write also
-    passes through this hook, which notes it in the ledger as a RESET NOTE so a reset
-    whose transcript record lags (a parallel sibling) still counts. Every other tool --
+    does not reset; one with no result yet (in flight) does. Resets are seen ONLY in
+    the transcript: a write or dispatch whose record lags a parallel read can cause one
+    false run block of that read (accepted; a dispatch or user message recovers). Each
+    run reservation carries the newest transcript reset at reservation time ("epoch")
+    and counts only while that is still the newest, so reads reserved before an Edit or
+    dispatch that has since landed stop counting. Every other tool --
     git diff/status, cloud CLIs, the ":" marker, tests/builds, MCP reads,
     AskUserQuestion, ToolSearch, TodoWrite -- is NEUTRAL: it neither extends nor breaks
     the run. That is the safe default: a neutral call cannot be used to launder a run of
@@ -148,8 +151,6 @@ DEFAULT_RUN = 2
 # Set once stdin parsed into a payload; after that, an internal error is surfaced
 # (exit 1, non-blocking) instead of passing silently.
 _PARSED = False
-# Set on the best-effort reset-note path, whose errors stay silent (it never gates).
-_RESET_ONLY = False
 
 READ_COMMANDS = frozenset((
     "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "find",
@@ -424,8 +425,13 @@ def _stage_is_read(norm, depth):
         return False
     first, args = norm
     if first == "cat":
-        # `cat > f` / `cat >> f` is a write (typically a heredoc), not a read.
-        return not any(a.startswith(">") for a in args)
+        # `cat > f` / `cat >> f` with no file operand is a write (typically a heredoc),
+        # not a read. A file operand or an input redirect is a read whatever the output
+        # redirection: `cat /repo/f > /dev/stdout` reads /repo/f.
+        if not any(a.startswith(">") for a in args):
+            return True
+        return bool(_file_operands("cat", args)) or any(
+            a.startswith("<") and not a.startswith("<<") for a in args)
     if first in READ_COMMANDS:
         return True
     if first == "sed":
@@ -586,17 +592,14 @@ def _bash_write(dg, inp, cwd):
     return bool(dg._bash_needs_classification(cmd, cwd if isinstance(cwd, str) else None))
 
 
-def read_run(uses, results, window, dg, cur_id):
-    """Read-shaped main-session calls since the last reset, walking backwards. When the
-    current call is already persisted (parallel siblings are written together), only the
-    tool_uses BEFORE it are walked: a sibling persisted after it is not yet "before" it,
-    whether it is a read (would over-count) or a dispatch (would launder the run).
-    results[tid][4] marks a hook denial (the call never ran)."""
-    if cur_id:
-        for k, use in enumerate(uses):
-            if use[3] == cur_id:
-                uses = uses[:k]
-                break
+def read_run(uses, results, window, dg, cut):
+    """(run, epoch): read-shaped main-session calls since the last reset, walking
+    backwards, and an id for that reset (None = the window start). When the current call
+    is already persisted at uses[cut], only the tool_uses BEFORE it are walked: a sibling
+    persisted after it is not yet "before" it, whether it is a read (would over-count) or
+    a dispatch (would launder the run). results[tid][4] marks a hook denial."""
+    if cut is not None:
+        uses = uses[:cut]
     run = 0
     for i, name, inp, tid in reversed(uses):
         r = results.get(tid) if tid else None
@@ -604,7 +607,7 @@ def read_run(uses, results, window, dg, cur_id):
         if _is_delegate(name) or name in EDIT_TOOLS:
             # An errored Edit ("String not found") or a denied dispatch did not happen.
             if not r or not (r[1] or denied):
-                break
+                return run, tid or f"idx:{i}"
             continue
         if denied or _memory_read(name, inp):
             continue  # neutral
@@ -618,8 +621,8 @@ def read_run(uses, results, window, dg, cur_id):
             # A PURE write (no read segment) resets. is_error on Bash is only a non-zero
             # exit -- the write may well have run (`sed -i ... && make test` failing) --
             # so only a hook denial cancels it.
-            break
-    return run
+            return run, tid or f"idx:{i}"
+    return run, None
 
 
 def _ordinal(n):
@@ -663,42 +666,25 @@ def main():
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         tool_input = {}
-    # A pure Bash write (not read-shaped, a project-file write per delegation-gate) is
-    # never gated here, but it RESETS the read run. Its transcript record lands only after
-    # it runs, so it is noted in the ledger now (see RESET NOTE below). That path is best
-    # effort: it never blocks and never surfaces an error -- a lost note only errs toward
-    # a false run block, which the transcript corrects once the write lands.
-    reset_only = False
+    # A pure Bash write resets the read run, but only through its TRANSCRIPT record
+    # (read_run); it never reaches the ledger. Cost accepted by decision: a write whose
+    # record lags a parallel read can cause one false run block of that read.
     if not is_read_shaped(tool, tool_input):
-        if tool != "Bash" or not isinstance(transcript, str) or not os.path.isfile(transcript):
-            allow(f"not read-shaped: {tool}")
-        try:
-            dg = _load_sibling()
-            is_write = _bash_write(dg, tool_input, payload.get("cwd"))
-        except Exception:
-            allow("not read-shaped: Bash (write classification failed)")
-        if not is_write:
-            allow("not read-shaped: Bash")
-        reset_only = True
-        global _RESET_ONLY
-        _RESET_ONLY = True
-    # Every failure below is surfaced for a gated read; for a reset note it stays silent.
-    fail = (lambda why: allow(f"reset note skipped: {why}")) if reset_only else inactive
+        allow(f"not read-shaped: {tool}")
 
     if transcript is None or transcript == "":
         allow("no transcript_path in payload")  # harness gave none: silent
     if not isinstance(transcript, str) or not os.path.isfile(transcript):
         inactive(f"transcript missing: {transcript!r}")
 
-    if not reset_only:
-        dg = _load_sibling()
+    dg = _load_sibling()
     _content = dg._content
 
     try:
         with open(transcript, "r", errors="ignore") as fh:
             lines = fh.readlines()
     except Exception as exc:
-        fail(f"transcript unreadable: {type(exc).__name__}: {exc}")
+        inactive(f"transcript unreadable: {type(exc).__name__}: {exc}")
     records = []
     for line in lines:
         line = line.strip()
@@ -711,7 +697,7 @@ def main():
         if isinstance(obj, dict):
             records.append(obj)
     if not records:
-        fail(f"no parseable records in {transcript}")
+        inactive(f"no parseable records in {transcript}")
 
     # Window start: boundary 1 is copied from delegation-gate.py main() lines ~313-344
     # (inline there, not importable) and its semantics MUST stay identical: skip
@@ -843,15 +829,28 @@ def main():
     # The other call-count exemptions (small file, re-read after edit, unstatable path)
     # still take part in the read run; they skip only the call and byte checks, as before.
     # A read-shaped call is always in the run, even when it also writes (see read_run).
-    call_counted = not reset_only and not read_exempt(tool, tool_input, edited)
-    run_counted = not reset_only
+    call_counted = not read_exempt(tool, tool_input, edited)
     max_run = _env_int("CLAUDE_READ_BUDGET_RUN", DEFAULT_RUN)
 
     cur_id = payload.get("tool_use_id")
     generated = not isinstance(cur_id, str) or not cur_id
     if generated:
         cur_id = "gen-" + uuid.uuid4().hex
-    run_used = read_run(uses, results, window, dg, None if generated else cur_id)
+    # Where the current call sits if the harness already persisted it (siblings are
+    # written together): by tool_use_id, or -- payload without one -- the newest
+    # same-(name, input) tool_use that has no result yet. An identical answered call is
+    # an earlier one, not this one; a missed match only errs toward counting it twice.
+    cut = None
+    if not generated:
+        cut = next((k for k, u in enumerate(uses) if u[3] == cur_id), None)
+    else:
+        csig = _sig(tool, tool_input)
+        for k in range(len(uses) - 1, -1, -1):
+            _, n, inp, tid = uses[k]
+            if (not tid or tid not in results) and _sig(n, inp) == csig:
+                cut = k
+                break
+    run_used, epoch = read_run(uses, results, window, dg, cut)
 
     used_calls, used_bytes = 0, 0
     for i, name, inp, tid in uses:
@@ -902,50 +901,39 @@ def main():
             if not isinstance(entries, list) or data.get("window") != wkey:
                 entries = []  # prune other windows
             entries = [e for e in entries if live(e)]
-            seq = data.get("seq") if isinstance(data, dict) else None
-            seq = seq if isinstance(seq, int) and data.get("window") == wkey else 0
             # "call"/"run" say which limit a reservation holds a slot in; entries
             # written before the run existed lack both and were counted calls (reads).
             others = [e for e in entries if e["tool_use_id"] != cur_id]
-            inflight = sum(1 for e in others if e.get("call", True) and not e.get("reset"))
+            inflight = sum(1 for e in others if e.get("call", True))
             call_no = used_calls + inflight + 1
-            # RESET NOTE (pure Bash write still in flight): everything before it -- the
-            # transcript run and older run reservations -- is discarded; only run
-            # reservations made after it count. "seq" orders reservations; one without a
-            # seq predates the note. Once the write lands, the note is released like any
-            # reservation and the transcript decides (a denied write then resets nothing).
-            notes = [e.get("seq", 0) for e in others if e.get("reset")]
-            after = max(notes) if notes else -1
-            run_no = ((0 if notes else run_used)
-                      + sum(1 for e in others if e.get("run", True) and not e.get("reset")
-                            and (not notes or e.get("seq", 0) > after))
+            # A run reservation counts only under the reset it was made after: "epoch" is
+            # the newest transcript reset at reservation time. Once a later Edit/dispatch
+            # lands, reads reserved before it (whose own records lag) stop counting. A
+            # reservation without the key predates the run and is the window-start epoch.
+            run_no = (run_used
+                      + sum(1 for e in others
+                            if e.get("run", True) and e.get("epoch") == epoch)
                       + 1)
             # One-call overdraft (DEFECT 2): charged normally, so a large overdraft
             # pushes used_calls past the cap and the next call hard-blocks.
             budget_ok = (not call_counted
                          or (call_no <= max_calls + OVERDRAFT_CALLS
                              and used_bytes < max_bytes))
-            run_ok = not run_counted or run_no <= max_run
+            run_ok = run_no <= max_run
             ok = budget_ok and run_ok
             if ok and not any(e["tool_use_id"] == cur_id for e in entries):
-                seq += 1
                 entry = {"tool_use_id": cur_id, "bytes_unknown": True, "ts": now,
-                         "call": call_counted, "run": run_counted, "seq": seq}
-                if reset_only:
-                    entry["reset"] = True
+                         "call": call_counted, "run": True, "epoch": epoch}
                 if generated:
                     s = _sig(tool, tool_input)
                     entry.update(sig=s, seen=sig_counts.get(s, 0))
                 entries.append(entry)
             fh.seek(0)
             fh.truncate()
-            json.dump({"window": wkey, "entries": entries, "seq": seq}, fh)
+            json.dump({"window": wkey, "entries": entries}, fh)
             fh.flush()
     except OSError as exc:
-        fail(f"ledger I/O failed: {type(exc).__name__}: {exc}")
-
-    if reset_only:
-        allow("pure Bash write: read run reset noted")
+        inactive(f"ledger I/O failed: {type(exc).__name__}: {exc}")
 
     if ok:
         allow(f"within budget: call {call_no}/{max_calls}, {used_bytes}/{max_bytes} chars, "
@@ -982,7 +970,7 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as exc:  # Rule 1: fail open, always -- but surfaced once parsed
-        if _PARSED and not _RESET_ONLY:
+        if _PARSED:
             print(f"read-budget-gate: internal error, gate inactive: "
                   f"{type(exc).__name__}: {exc}", file=sys.stderr)
             sys.exit(1)

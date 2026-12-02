@@ -729,33 +729,70 @@ for k in 1 2 3; do got="$got$(pr launder r$k "$LL") "; done
 if [ "$got" = "0 0 2 " ]; then echo "  PASS  V1: a later sibling Agent does not launder r3 ($got)"; pass=$((pass+1));
 else echo "  FAIL  V1: launder: got $got"; fail=$((fail+1)); fi
 
-echo "== read run: a pure Bash write noted in the ledger before it lands (A3) =="
+echo "== read run: resets come only from the transcript; lag is the accepted cost =="
 pb(){ # fixture id state-dir command -> exit code (a Bash call through the shared ledger)
   local inp; inp=$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "$4")
   printf '{"session_id":"s1","tool_use_id":"%s","tool_name":"Bash","transcript_path":"%s/%s.jsonl","tool_input":%s}' "$2" "$TD" "$1" "$inp" \
     | CLAUDE_READ_BUDGET_STATE_DIR="$3" python3 "$GATE" >/dev/null 2>&1; echo $?; }
 SED_W="sed -i 's/a/b/' /repo/src/a.py"
-LA="$TD/ledger-reset"
-a=$(pr rn2 x0 "$LA"); w=$(pb rn2 w9 "$LA" "$SED_W")
-b=$(pr rn2 x1 "$LA"); c=$(pr rn2 x2 "$LA"); d=$(pr rn2 x3 "$LA")
-if [ "$a$w$b$c$d" = "20002" ]; then echo "  PASS  A3: write in flight resets: before 2, write 0, after 0 0 2"; pass=$((pass+1));
-else echo "  FAIL  A3: lagging write (before $a, write $w, after $b $c $d)"; fail=$((fail+1)); fi
-LB="$TD/ledger-reset-par"
-a=$(pr rn0 y1 "$LB"); b=$(pr rn0 y2 "$LB"); w=$(pb rn0 w8 "$LB" "$SED_W"); c=$(pr rn0 y3 "$LB")
-if [ "$a$b$w$c" = "0000" ]; then echo "  PASS  A3: reads reserved BEFORE the note do not count after it"; pass=$((pass+1));
-else echo "  FAIL  A3: reservations before the note ($a $b $w $c)"; fail=$((fail+1)); fi
-# Once the write lands, the transcript decides: a write denied by delegation-gate reset nothing.
-WDENY="[$U,$(srd x1),$(srd x2),$(err_use w9 Bash "$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "$SED_W")" "$DG_ENV")]"
+LA="$TD/ledger-lag"
+w=$(pb rn2 w9 "$LA" "$SED_W"); nol=1; [ -e "$LA/s1.json" ] && nol=0; b=$(pr rn2 x1 "$LA")
+if [ "$w$b" = "02" ] && [ "$nol" = 1 ]; then
+  echo "  PASS  lagging pure write: allowed, never touches the ledger; next read falsely blocked (documented cost)"; pass=$((pass+1));
+else echo "  FAIL  lagging write (write $w, read $b, ledger $(ls "$LA" 2>/dev/null))"; fail=$((fail+1)); fi
+SED_J=$(python3 -c 'import json,sys; print(json.dumps({"command":sys.argv[1]}))' "$SED_W")
+mk_fx lag_landed "[$U,$(srd n1),$(srd n2),$(ok_use w9 Bash "$SED_J")]"
+b=$(pr lag_landed x2 "$LA")
+if [ "$b" = 0 ]; then echo "  PASS  once the write lands, the transcript resets the run"; pass=$((pass+1));
+else echo "  FAIL  landed write did not reset (exit $b)"; fail=$((fail+1)); fi
+WDENY="[$U,$(srd x1),$(srd x2),$(err_use w9 Bash "$SED_J" "$DG_ENV")]"
 mk_fx rs_landed_deny "$WDENY"
-e=$(pr rs_landed_deny x4 "$LA")
-if [ "$e" = 2 ]; then echo "  PASS  A3: the note is released when the write lands (denied: no reset)"; pass=$((pass+1));
-else echo "  FAIL  A3: released note (exit $e)"; fail=$((fail+1)); fi
-LC2="$TD/ledger-reset-mixed"
-w=$(pb rn2 m9 "$LC2" "$MIX1"); f=$(pr rn2 x5 "$LC2")
-if [ "$w$f" = "22" ]; then echo "  PASS  A3: a mixed read/write call leaves no reset note"; pass=$((pass+1));
-else echo "  FAIL  A3: mixed call note (call $w, next read $f)"; fail=$((fail+1)); fi
-run "A3: pure write with a missing transcript stays silent" 0 "{\"tool_name\":\"Bash\",\"transcript_path\":\"/nope.jsonl\",\"tool_input\":{\"command\":\"touch /repo/a\"}}"
-run "A3: pure write with a ledger I/O failure stays silent" 0 "$(bashp rn2 'touch /repo/a')" CLAUDE_READ_BUDGET_STATE_DIR="$TD/notadir/sub"
+run "a landed write denied by delegation-gate resets nothing" 2 "$(readbig rs_landed_deny)"
+run "a mixed read/write call is read-shaped and denied at run 2" 2 "$(bashp rn2 "$MIX1")"
+
+echo "== read run: reservations made before a landed reset stop counting (item 1) =="
+for R in Edit Agent; do
+  if [ "$R" = Edit ]; then RIN="$EDIT_IN"; else RIN="$AGENT_IN"; fi
+  LE="$TD/ledger-epoch-$R"
+  a=$(pr rn0 e1 "$LE"); b=$(pr rn0 e2 "$LE")   # two reads reserved; records lag
+  mk_fx ep_$R "[$U,$(ok_use z1 "$R" "$RIN")]"   # then a reset lands first
+  c=$(pr ep_$R e3 "$LE"); d=$(pr ep_$R e4 "$LE"); e=$(pr ep_$R e5 "$LE")
+  if [ "$a$b$c$d$e" = "00002" ]; then
+    echo "  PASS  2 lagging reservations then a landed $R: next 2 reads allowed, 3rd denied"; pass=$((pass+1));
+  else echo "  FAIL  epoch after $R ($a $b | $c $d $e)"; fail=$((fail+1)); fi
+done
+LE2="$TD/ledger-epoch-same"
+a=$(pr rs_edit f1 "$LE2"); b=$(pr rs_edit f2 "$LE2"); c=$(pr rs_edit f3 "$LE2")
+if [ "$a$b$c" = "002" ]; then echo "  PASS  reservations under the SAME reset still count (0 0 2)"; pass=$((pass+1));
+else echo "  FAIL  same-epoch reservations ($a $b $c)"; fail=$((fail+1)); fi
+
+echo "== read run: cat with a file operand reads it, whatever the redirection (item 2) =="
+CATR="cat /repo/f > /dev/stdout; true || touch /repo/x"
+run "current 'cat f > /dev/stdout; true || touch x' at run 2 denied" 2 "$(bashp rn2 "$CATR")"
+mk_fx cat_or "[$U,$(srd n1),$(srd n2),$(sbash m1 "$CATR")]"
+run "prior 'cat f > /dev/stdout; true || touch x' does not reset" 2 "$(readbig cat_or)"
+mk_fx cat_or1 "[$U,$(srd n1),$(sbash m1 "$CATR")]"
+run "prior 'cat f > /dev/stdout; ...' counts as a read"           2 "$(readbig cat_or1)"
+run "current 'cat < f > /tmp/o' at run 2 denied"                  2 "$(bashp rn2 'cat < /repo/f > /tmp/o')"
+HEREDOC_W="cat > /repo/src/new.py <<'EOF'
+print(1)
+EOF"
+run "current 'cat > file <<EOF' heredoc is a pure write, not gated" 0 "$(bashp rn2 "$HEREDOC_W")"
+mk_fx cat_hd "[$U,$(srd n1),$(srd n2),$(sbash w1 "$HEREDOC_W")]"
+run "prior 'cat > file <<EOF' heredoc write resets"               0 "$(readbig cat_hd)"
+
+echo "== read run: no tool_use_id -- the persisted current call is matched by (name, input) (item 4) =="
+pg2(){ # fixture state-dir -> exit code, payload WITHOUT tool_use_id
+  printf '{"session_id":"s1","tool_name":"Read","transcript_path":"%s/%s.jsonl","tool_input":{"file_path":"%s"}}' "$TD" "$1" "$BIG" \
+    | CLAUDE_READ_BUDGET_STATE_DIR="$2" python3 "$GATE" >/dev/null 2>&1; echo $?; }
+mk_fx gen_self "[$U,$(srd n1),$(rd cur)]"
+g=$(pg2 gen_self "$TD/ledger-gen-self")
+if [ "$g" = 0 ]; then echo "  PASS  generated id: persisted current call not counted twice"; pass=$((pass+1));
+else echo "  FAIL  generated id counted twice (exit $g)"; fail=$((fail+1)); fi
+mk_fx gen_answered "[$U,$(srd n1),$(srd n2)]"
+g=$(pg2 gen_answered "$TD/ledger-gen-ans")
+if [ "$g" = 2 ]; then echo "  PASS  generated id: an identical ANSWERED call is an earlier one and counts"; pass=$((pass+1));
+else echo "  FAIL  generated id skipped an answered call (exit $g)"; fail=$((fail+1)); fi
 
 echo "== read run: edits between reads let the window caps bind (V4) =="
 EDIT_OTHER=$(use wo Edit "{\"file_path\":\"$TD/other.txt\",\"old_string\":\"a\",\"new_string\":\"b\"}")
