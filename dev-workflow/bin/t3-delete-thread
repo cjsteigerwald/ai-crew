@@ -767,6 +767,14 @@ async function runBatch(argv, d, ctl) {
   return allOk && !revokeFailed ? 0 : 1;
 }
 
+// The exit code once run() has settled. A stream error after run() stopped
+// listening (EPIPE on output still flushing) means the reader may have received
+// no result, so a 0 exit becomes 1; a non-zero exit is kept.
+function exitCodeFor(code, streamErrored) {
+  const c = code || 0;
+  return streamErrored ? Math.max(c, 1) : c;
+}
+
 module.exports = {
   USAGE,
   UsageError,
@@ -787,25 +795,23 @@ module.exports = {
   issueSession,
   findSessionsByLabel,
   formatResult,
+  exitCodeFor,
   run,
 };
 
 if (require.main === module) {
-  run(process.argv.slice(2)).then(
-    (code) => {
-      // run() has stopped listening. A late stream error (EPIPE on output
-      // still flushing) must not crash, and must not leave a 0 exit: the
-      // reader may have received no result.
-      const lateError = () => {
-        if (!process.exitCode) process.exitCode = 1;
-      };
-      process.stdout.on("error", lateError);
-      process.stderr.on("error", lateError);
-      process.exitCode = code || process.exitCode || 0;
-    },
-    (e) => {
-      process.stderr.write(`t3-delete-thread: ${e && e.message ? e.message : e}\n`);
-      process.exitCode = 1;
-    },
-  );
+  // Every write after run() settles is guarded: a stream error must not crash
+  // the process, and it must not leave a 0 exit.
+  const finish = (code) => {
+    const onStreamError = () => {
+      process.exitCode = exitCodeFor(code, true);
+    };
+    process.stdout.on("error", onStreamError);
+    process.stderr.on("error", onStreamError);
+    process.exitCode = exitCodeFor(code, false);
+  };
+  run(process.argv.slice(2)).then(finish, (e) => {
+    finish(1);
+    process.stderr.write(`t3-delete-thread: ${e && e.message ? e.message : e}\n`);
+  });
 }
