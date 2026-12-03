@@ -70,12 +70,19 @@ def deny(reason: str) -> None:
 
 
 def gate_delegate_task(ti: dict) -> None:
-    """T3 `delegate_task`: `target` is an object whose `model` is a free string (schema:
+    """T3 `delegate_task`: `target` is an object, or the same object JSON-encoded as a
+    string (T3 accepts both), whose `model` is a free string (schema:
     target.{model, providerInstanceId, driverKind, options, environmentId, projectId}).
     With no `target.model` the child silently inherits the parent's model, so require
-    one. Any model naming the frontier tier is denied whatever the provider says; every
-    other model (opus, sonnet, other providers' models) is allowed."""
+    one. Full model ids are checked here, not tier aliases: any model naming the frontier
+    tier is denied whatever the provider says; every other model (opus, sonnet, other
+    providers' models) is allowed."""
     target = ti.get("target")
+    if isinstance(target, str):
+        try:
+            target = json.loads(target)
+        except ValueError:
+            target = None
     model = target.get("model") if isinstance(target, dict) else None
     model = model.strip() if isinstance(model, str) else ""
     if not model:

@@ -100,6 +100,29 @@ class DelegateTask(unittest.TestCase):
 
     def test_non_object_target_denied(self):
         self.assertDenied(delegate("claude-opus-5-5"), "target.model")
+        self.assertDenied(delegate(["claude-opus-5-5"]), "target.model")
+
+    # --- target JSON-encoded as a string (T3 accepts this form too) ------------
+    def test_encoded_opus_allowed(self):
+        self.assertAllowed(delegate(json.dumps({"model": "claude-opus-5-5"})))
+
+    def test_encoded_other_provider_allowed(self):
+        self.assertAllowed(delegate(json.dumps({"model": "gpt-6-astra",
+                                                "providerInstanceId": "codex"})))
+
+    def test_encoded_fable_denied(self):
+        self.assertDenied(delegate(json.dumps({"model": "claude-fable-5-2"})),
+                          "frontier tier")
+
+    def test_encoded_without_model_denied(self):
+        self.assertDenied(delegate(json.dumps({"providerInstanceId": "claude"})),
+                          "target.model")
+
+    def test_encoded_bad_json_denied(self):
+        self.assertDenied(delegate("{not json"), "target.model")
+
+    def test_encoded_non_object_denied(self):
+        self.assertDenied(delegate(json.dumps(["claude-opus-5-5"])), "target.model")
 
     def test_null_tool_input_denied(self):
         self.assertDenied({"tool_name": DT, "tool_input": None}, "target.model")

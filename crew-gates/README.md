@@ -304,7 +304,8 @@ the dispatch prompt so the escalation is visible in the transcript.
 
 T3 Code's `mcp__t3-code__delegate_task` starts a child that loads CLAUDE.md, hooks and
 lanes but, without `target.model`, silently inherits the parent's model. The gate
-therefore denies a `delegate_task` call that has no `target` or no `target.model`, and
+therefore denies a `delegate_task` call that has no `target` or no `target.model` (a
+`target` sent as a JSON-encoded string, which T3 also accepts, is decoded first), and
 denies any `target.model` naming the frontier tier (e.g. `claude-fable-5-2`, `fable`)
 whatever `providerInstanceId` or `driverKind` say. Opus and every other model, including
 other providers' models, is allowed; no `escalate:` line is required there. The verifier

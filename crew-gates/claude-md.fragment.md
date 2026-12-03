@@ -93,9 +93,10 @@ frontier-tier model alias to any dispatch except the configured verifier lane (d
 `fresh-verifier`). Enforced
 by `lane-model-gate.py` (PreToolUse on `Agent|Task`): it denies the frontier tier for any
 lane other than the verifier, and denies `model: opus` when the prompt has no
-`escalate:` line. On T3's `mcp__t3-code__delegate_task` it requires an explicit
-`target.model` and denies any frontier-tier model there. Tier aliases only, fails open,
-off switch `CLAUDE_LANE_MODEL_GATE=off`.
+`escalate:` line; use tier aliases there. It also runs on T3's
+`mcp__t3-code__delegate_task`, where it requires an explicit `target.model` (a full
+model id) and denies any frontier-tier model. Fails open, off switch
+`CLAUDE_LANE_MODEL_GATE=off`.
 
 Every dispatch names its lane with a one-line justification.
 
