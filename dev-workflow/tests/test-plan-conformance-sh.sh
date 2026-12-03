@@ -326,6 +326,19 @@ expect_rc wrap10 1
 expect_line wrap10 '^FAIL UNTAGGED [0-9a-f]+: Slice: S1 0 is not a plan slice'
 expect_line wrap10 '^FAIL EMPTY_SLICE S10'
 
+# an embedded carriage return must not glue either: `S1<CR>0` is not S10
+new_case cr10; write_plan
+# shellcheck disable=SC2016 # literal Markdown backticks
+printf '\n## S10: ten\n- Files: `src/ten.sh`\n' >> "$PLAN_DIR/plan.md"
+standard_commits
+printf 'x\n' >> "$REPO/src/ten.sh"; git -C "$REPO" add -A
+printf 'cr ten\n\nSlice: S1\r0\n' > "$TMP/cr-msg"
+git -C "$REPO" commit -q --cleanup=verbatim -F "$TMP/cr-msg"
+run -
+expect_rc cr10 1
+expect_line cr10 '^FAIL UNTAGGED [0-9a-f]+: Slice: S1 0 is not a plan slice'
+expect_line cr10 '^FAIL EMPTY_SLICE S10'
+
 # --- usage errors: exit 2 ---------------------------------------------------
 new_case amend-bad; write_plan; standard_commits
 FULL="$(git -C "$REPO" rev-parse HEAD)"

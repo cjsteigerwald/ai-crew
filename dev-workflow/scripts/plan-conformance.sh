@@ -186,8 +186,9 @@ git -C "$WT" log --no-merges --reverse \
 while IFS="$(printf '\t')" read -r sha tag; do
   [ -n "$sha" ] || continue
   short="$(git -C "$WT" rev-parse --short "$sha")"
-  # trim the ends only: an unfolded `S1` + ` 0` stays `S1 0`, never `S10`
-  tag="$(printf '%s' "$tag" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/[[:space:]]*,[[:space:]]*/,/g')"
+  # trim the ends only: an unfolded `S1` + ` 0`, or `S1<CR>0`, stays `S1 0`,
+  # never `S10` (a CR becomes a space; a trailing CRLF one is trimmed)
+  tag="$(printf '%s' "$tag" | tr '\r' ' ' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/[[:space:]]*,[[:space:]]*/,/g')"
   while IFS="$(printf '\t')" read -r mp msl; do
     [ "$sha" = "$mp" ] && tag="$msl"
   done < "$MAPS"
