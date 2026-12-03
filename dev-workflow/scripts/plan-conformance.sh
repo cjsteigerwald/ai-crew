@@ -194,7 +194,7 @@ while IFS="$(printf '\t')" read -r sha tag; do
     esac
   fi
 
-  git -C "$WT" -c core.quotePath=false diff-tree --no-commit-id --name-only -r "$sha" > "$TMPD/files"
+  git -C "$WT" -c core.quotePath=false diff-tree --no-renames --no-commit-id --name-only -r "$sha" > "$TMPD/files"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     echo "$f" >> "$CHANGED"
@@ -214,7 +214,7 @@ done < "$TMPD/commits"
 # Merge commits are skipped above, so a file a merge alone introduced (a
 # conflict resolution or an extra staged edit) is caught here: every file in
 # the endpoint diff must be exempt or planned, too.
-git -C "$WT" -c core.quotePath=false diff --name-only "$BASE" "$HEAD" > "$TMPD/endpoint" \
+git -C "$WT" -c core.quotePath=false diff --no-renames --name-only "$BASE" "$HEAD" > "$TMPD/endpoint" \
   || usage "git diff failed for $BASE $HEAD"
 while IFS= read -r f; do
   [ -n "$f" ] || continue

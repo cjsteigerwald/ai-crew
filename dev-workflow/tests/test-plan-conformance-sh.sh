@@ -242,6 +242,15 @@ expect_line merge '^FAIL OUT_OF_PLAN evil\.sh .*merge'
 expect_no_line merge 'side\.txt'
 expect_no_line merge 'UNTAGGED'
 
+# --- a rename reports the unplanned old path too -----------------------------------
+new_case rename; write_plan; standard_commits
+git -C "$REPO" mv README src/a.sh.md
+git -C "$REPO" commit -q -m "rename" -m "Slice: S1"
+run -
+expect_rc rename 1
+expect_line rename '^FAIL OUT_OF_PLAN README '
+expect_line rename '^FAIL OUT_OF_PLAN src/a\.sh\.md '
+
 # --- usage errors: exit 2 ---------------------------------------------------
 new_case amend-bad; write_plan; standard_commits
 FULL="$(git -C "$REPO" rev-parse HEAD)"
