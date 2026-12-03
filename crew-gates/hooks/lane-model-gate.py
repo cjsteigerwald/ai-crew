@@ -176,16 +176,26 @@ def parent_model(transcript) -> str:
     if not os.path.isfile(transcript):
         return ""
     for raw in _lines_backward(transcript):
-        if b'"assistant"' not in raw:
+        if b'"assistant"' not in raw and b'"api-request"' not in raw:
             continue
         try:
             rec = json.loads(raw)
         except ValueError:
             continue
-        if not isinstance(rec, dict) or rec.get("type") != "assistant" or rec.get("isSidechain"):
+        if not isinstance(rec, dict) or rec.get("isSidechain"):
             continue
-        msg = rec.get("message")
-        model = msg.get("model") if isinstance(msg, dict) else None
+        # The assistant record that carries a session's FIRST tool_use is written only
+        # after PreToolUse runs (live check, Claude Code 2.1.333), so also read the
+        # `api-request` record written before the call: its params.model is the
+        # session's model (matched the assistant model in 60 of 60 recent transcripts).
+        if rec.get("type") == "assistant":
+            msg = rec.get("message")
+            model = msg.get("model") if isinstance(msg, dict) else None
+        elif rec.get("type") == "api-request":
+            params = rec.get("params")
+            model = params.get("model") if isinstance(params, dict) else None
+        else:
+            continue
         if isinstance(model, str) and model.strip() and not model.startswith("<"):
             return model.strip()
     return ""

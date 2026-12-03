@@ -164,6 +164,20 @@ class DelegateTask(Base):
         self.assertDenied({"tool_name": DT, "tool_input": {"task": "x"},
                            "transcript_path": path}, "Fable must be explicit")
 
+    def test_first_call_reads_api_request_record(self):
+        # Live check: before the first tool call there is no assistant record yet, only
+        # an `api-request` record whose params.model is the session's model.
+        path = os.path.join(Fixture.td.name, "first.jsonl")
+        with open(path, "w") as fh:
+            fh.write(json.dumps({"type": "user", "message": {"content": "go"}}) + "\n")
+            fh.write(json.dumps({"type": "api-request", "querySource": "sdk",
+                                 "params": {"model": FABLE}}) + "\n")
+        self.assertDenied({"tool_name": DT, "tool_input": {"task": "x"},
+                           "transcript_path": path}, "Fable must be explicit")
+        self.assertDenied({"tool_name": "Agent", "transcript_path": path,
+                           "tool_input": {"subagent_type": "general-purpose", "prompt": "p"}},
+                          "Fable must be explicit")
+
     def test_sidechain_record_ignored(self):
         path = Fixture.transcript(OPUS, sidechain_model=FABLE, name="side.jsonl")
         self.assertAllowed({"tool_name": DT, "tool_input": {"task": "x"},
