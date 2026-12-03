@@ -172,7 +172,9 @@ class DelegateTask(Base):
         # Adversary finding: a custom Claude instance id must not count as another provider.
         for target in ({"providerInstanceId": "work-account"},
                        {"providerInstanceId": "work-account", "driverKind": "claudeAgent"},
-                       {"providerInstanceId": "codexish", "driverKind": "claude"}):
+                       {"providerInstanceId": "codexish", "driverKind": "claude"},
+                       {"providerInstanceId": "pinned-account"},
+                       {"providerInstanceId": "pipeline"}, {"providerInstanceId": "fxy"}):
             self.assertDenied(delegate(target, parent=FABLE), "Fable must be explicit")
         self.assertDenied(delegate({"model": "best", "providerInstanceId": "work-account"},
                                    parent=OPUS), "Name the model")
@@ -180,7 +182,8 @@ class DelegateTask(Base):
     def test_other_driver_with_custom_instance_allowed(self):
         self.assertAllowed(delegate({"driverKind": "codex", "providerInstanceId": "work"},
                                     parent=FABLE))
-        self.assertAllowed(delegate({"providerInstanceId": "codex-2"}, parent=FABLE))
+        for instance in ("codex", "codex-2", "codex2", "pi", "kiro_work"):
+            self.assertAllowed(delegate({"providerInstanceId": instance}, parent=FABLE))
 
     def test_oversized_newest_record_still_read(self):
         # Adversary finding: a record larger than any fixed tail must not hide the model.

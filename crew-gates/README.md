@@ -315,12 +315,18 @@ must be explicit**:
   reach the frontier tier without naming it. Other providers use `default` as a real
   model id, so it is allowed there.
 - A child with no model and another provider named (`codex`, ...) runs that provider's
-  default, and is allowed.
+  default, and is allowed. The provider counts as another one when `driverKind` /
+  `modelSelection.provider` names a non-Claude driver, or, with no driver given, when the
+  instance id is a known non-Claude driver name, alone or followed by `-`, `_`, `.`, `:`
+  or a digit (`codex`, `codex-2`). Anything else, including a custom Claude instance id
+  such as `work-account`, counts as Claude, so the parent-model check runs.
 - A child with no model on the Claude provider (or none) runs on the parent's model. It
   is denied when that model is the frontier tier, with a message saying to name the
   model, and allowed otherwise (Opus parents, including poteto-mode research delegates
   that omit `target`). The parent's model is the newest main-session assistant record's
-  `message.model` in the transcript. `ANTHROPIC_MODEL` is not used: a haiku
+  `message.model` in the transcript, read backward to the start if needed; a call made
+  from a subagent reads the parent session's transcript (`<session>.jsonl` beside its
+  `subagents/` directory). `ANTHROPIC_MODEL` is not used: a haiku
   delegate_task child was observed with `ANTHROPIC_MODEL=claude-opus-5-5`. When the
   model cannot be read, the call is allowed (fail open).
 

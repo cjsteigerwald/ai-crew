@@ -43,6 +43,9 @@ CREATE_THREADS = "mcp__t3-code__create_threads"
 FLOATING_ALIASES = {"default", "best"}
 OTHER_DRIVERS = ("codex", "cursor", "grok", "opencode", "antigravity", "fx", "kiro",
                  "muse", "pi")
+# An instance id names another driver only as the whole id or followed by a separator
+# or digit (`codex`, `codex-2`), so `pinned-account` is not `pi`.
+RE_OTHER_INSTANCE = re.compile(r"^(?:%s)(?:$|[-_.:\d])" % "|".join(OTHER_DRIVERS))
 SCAN_CHUNK_BYTES = 1024 * 1024           # parent-model scan reads backward in chunks
 
 
@@ -148,7 +151,7 @@ def is_claude_provider(provider) -> bool:
         return True
     if driver:
         return False
-    return not instance.startswith(OTHER_DRIVERS)
+    return not RE_OTHER_INSTANCE.match(instance)
 
 
 def parent_model(transcript) -> str:
