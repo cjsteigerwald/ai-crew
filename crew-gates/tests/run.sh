@@ -51,6 +51,14 @@ for event in data.get("hooks", {}).values():
         for h in entry.get("hooks", []):
             cmds.append(h.get("command", ""))
 ok = len(cmds) == 5
+import re
+lmg = [e.get("matcher", "") for e in data["hooks"].get("PreToolUse", [])
+       if any("lane-model-gate.py" in h.get("command", "") for h in e.get("hooks", []))]
+for tool, want in (("Agent", True), ("Task", True), ("mcp__t3-code__delegate_task", True),
+                   ("TaskCreate", False), ("mcp__t3-code__t3_thread_launch", False)):
+    if len(lmg) != 1 or bool(re.search(lmg[0], tool)) != want:
+        ok = False
+        print(f"FAIL: lane-model-gate matcher {lmg} {'misses' if want else 'matches'} {tool}")
 for c in cmds:
     if "${CLAUDE_PLUGIN_ROOT}/hooks/" not in c:
         ok = False

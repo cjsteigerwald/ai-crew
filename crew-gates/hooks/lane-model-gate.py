@@ -23,6 +23,9 @@ import sys
 FRONTIER = "fable"                       # tier alias; full ids look like claude-fable-*
 DEFAULT_VERIFIER = "fresh-verifier"      # exempt by name; its frontmatter pins the model
 DELEGATE_TASK = "mcp__t3-code__delegate_task"   # T3 Code's child-agent tool
+# Aliases that resolve per account and can land on the frontier tier; delegate_task
+# must name a fixed model instead.
+FLOATING_ALIASES = {"default", "best"}
 RE_ESCALATE = re.compile(r"^\s*escalate:\s*\S", re.I | re.M)
 
 
@@ -92,10 +95,11 @@ def gate_delegate_task(ti: dict) -> None:
              "`orchestrator_capabilities`, e.g. sonnet or a Codex model). The frontier "
              f"tier (`{FRONTIER}`) is not allowed.")
         return
-    if FRONTIER in model.lower():
+    if FRONTIER in model.lower() or model.lower() in FLOATING_ALIASES:
         deny(f"lane-model-gate: `delegate_task` may not start a child on the frontier "
-             f"tier (`{model}`). Set `target.model` to an Opus or lower model, e.g. "
-             f"`claude-opus-5-5`, or another provider's model.")
+             f"tier, or on an alias that can resolve to it (`{model}`). Set "
+             f"`target.model` to a fixed Opus or lower model, e.g. `claude-opus-5-5`, "
+             f"or another provider's model.")
 
 
 def main() -> int:

@@ -91,7 +91,7 @@ frontier-pinned lane, or pass `model: opus`, and in either case the prompt's fir
 is `escalate: <reason>` so the choice is visible in the transcript. Never pass the
 frontier-tier model alias to any dispatch except the configured verifier lane (default
 `fresh-verifier`). Enforced
-by `lane-model-gate.py` (PreToolUse on `Agent|Task`): it denies the frontier tier for any
+by `lane-model-gate.py` (PreToolUse on `Agent|Task|mcp__t3-code__delegate_task`): it denies the frontier tier for any
 lane other than the verifier, and denies `model: opus` when the prompt has no
 `escalate:` line; use tier aliases there. It also runs on T3's
 `mcp__t3-code__delegate_task`, where it requires an explicit `target.model` (a full

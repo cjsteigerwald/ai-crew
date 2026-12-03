@@ -79,6 +79,10 @@ class DelegateTask(unittest.TestCase):
     def test_fable_with_context_suffix_denied(self):
         self.assertDenied(delegate({"model": "claude-fable-5-2[1m]"}), "frontier tier")
 
+    def test_floating_aliases_denied(self):
+        for alias in ("default", "Best", " DEFAULT "):
+            self.assertDenied(delegate({"model": alias}), "frontier tier")
+
     def test_fable_not_exempt_for_verifier_title(self):
         self.assertDenied(delegate({"model": "fable"}, title="fresh-verifier",
                                    role="review"), "frontier tier")
