@@ -952,13 +952,13 @@ prb_chk "AC-7" "$prb_row" 'pr-body.md'
 prb_chk "AC-7" "$prb_row" 'Adapted from mattpocock/skills (MIT'
 prb_ac_done "AC-7 README opening-pull-requests row mentions the template and the adaptation credit"
 
-# AC-8: version 0.2.14 in the plugin manifest and the dev-workflow marketplace entry.
+# AC-8: version 0.2.15 in the plugin manifest and the dev-workflow marketplace entry.
 if python3 - "$ROOT/.claude-plugin/plugin.json" "$ROOT/../.claude-plugin/marketplace.json" <<'PY'
 import json, sys
 plugin = json.load(open(sys.argv[1]))
 market = json.load(open(sys.argv[2]))
 entry = [p for p in market["plugins"] if p.get("name") == "dev-workflow"]
-ok = plugin.get("version") == "0.2.14" and len(entry) == 1 and entry[0].get("version") == "0.2.14"
+ok = plugin.get("version") == "0.2.15" and len(entry) == 1 and entry[0].get("version") == "0.2.15"
 if not ok:
     print("plugin.json=%s marketplace=%s" % (plugin.get("version"), [e.get("version") for e in entry]))
 sys.exit(0 if ok else 1)
@@ -966,9 +966,9 @@ PY
 then
   :
 else
-  pfail "AC-8: dev-workflow version is not 0.2.14 in both plugin.json and marketplace.json"
+  pfail "AC-8: dev-workflow version is not 0.2.15 in both plugin.json and marketplace.json"
 fi
-prb_ac_done "AC-8 dev-workflow is 0.2.14 in plugin.json and marketplace.json"
+prb_ac_done "AC-8 dev-workflow is 0.2.15 in plugin.json and marketplace.json"
 
 echo "== setting-up-project-boards agent docs =="
 # Static structure checks only (NFR-4). Local counters, same convention as the PR-body section.
@@ -1312,6 +1312,23 @@ for t in review-ledger codex-cap-gate verifier-dispatch-gate; do
     fail "$t.test.sh reported a failure (see above)"
   fi
 done
+
+echo "== t3-delete-thread =="
+[ -x "$ROOT/bin/t3-delete-thread" ] || fail "bin/t3-delete-thread is missing or not executable"
+# The tool needs Node 22+ (global WebSocket). CI provisions it with
+# actions/setup-node, so there a missing or older node fails; locally it skips.
+node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+if [ "$node_major" -ge 22 ] 2>/dev/null; then
+  if node --test "$HERE/t3-delete-thread.test.mjs"; then
+    echo "ok: t3-delete-thread tests pass"
+  else
+    fail "t3-delete-thread.test.mjs reported a failure (see above)"
+  fi
+elif [ -n "${CI:-}" ]; then
+  fail "t3-delete-thread tests need Node 22+ and found major version '$node_major'"
+else
+  echo "skip: t3-delete-thread tests need Node 22+ (found major version '$node_major')"
+fi
 
 echo "== Result =="
 if [ "$FAIL" -ne 0 ]; then

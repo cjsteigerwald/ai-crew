@@ -1,0 +1,811 @@
+#!/usr/bin/env node
+// t3-delete-thread: delete T3 Code threads through the local server's
+// orchestration WebSocket. Node 22 or newer (global WebSocket); no npm deps.
+//
+// Flow: read each thread with `t3 thread show <id> --json` and run the guards
+// (not the caller's own thread, not running, no pending requests, settled);
+// mint ONE short-lived bearer session for the batch, keep its token in a 0600
+// temp file and never print it; send `thread.delete` per thread over
+// ws://127.0.0.1:<port>/ws?orchestrationProtocol=2; confirm with
+// `t3 thread show <id>` that it is "no longer available"; revoke the session
+// and remove the temp file in a finally path and on SIGINT/SIGTERM/SIGHUP.
+//
+// Framing is Effect RPC JSON, one message per frame:
+//   -> {"_tag":"Request","id":"1","tag":"orchestration.dispatchCommand","payload":<command>,"headers":[]}
+//   <- {"_tag":"Exit","requestId":"1","exit":{"_tag":"Success","value":{"sequence":N}}}
+//
+// CommonJS on purpose: an extensionless file loads as CommonJS on every Node,
+// and the tests require() the exported functions from this same file.
+"use strict";
+
+const childProcess = require("node:child_process");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+
+const USAGE = `Usage: t3-delete-thread [options] <threadId>...
+
+Delete T3 Code threads on the local T3 server. Each thread is refused when it
+is the caller's own thread ($T3CODE_THREAD_ID), is running, has pending
+requests (approvals or user input), or is not settled. The guards run once for
+the batch and again just before each thread's delete.
+
+Side chats: the server deletes a thread's side chats with it and cancels their
+runs. No read-only t3 surface lists side chats, so the guards cannot see them:
+a thread whose side chat is still working passes the guards and that side
+chat's run is cancelled.
+
+Options:
+  --dry-run          Run the guards and report what would be deleted; mint no session.
+  --only-if-unused   Ask the server to delete only threads that were never used.
+  --allow-unsettled  Delete threads that are not settled (still refuses running ones).
+  --port N           T3 server port. Default: $T3_PORT, else the running server's
+                     port from $T3CODE_HOME/userdata/server-runtime.json
+                     (T3CODE_HOME defaults to ~/.t3), else lsof, else 3773.
+  --json             One JSON object per thread: {"threadId","status","reason"}.
+  -h, --help         Show this help.
+
+Status per thread: deleted, would-delete, refused, not-found (the id does not
+exist; it may already be deleted) or failed.
+
+Exit status:
+  0      every thread was deleted (or would be, with --dry-run)
+  1      any thread was not deleted, the session could not be revoked, or
+         stdout/stderr was closed (EPIPE; remaining deletes are skipped)
+  2      bad usage, or an invalid $T3_PORT
+  128+n  stopped by signal n (129 SIGHUP, 130 SIGINT, 143 SIGTERM), after
+         revoking the session
+
+The t3 CLI is $T3CODE_CLI_PATH, else t3 on PATH.
+`;
+
+const DEFAULT_PORT = 3773;
+const SESSION_TTL = "30m";
+const SESSION_LABEL = "t3-delete-thread";
+const WS_PATH = "/ws?orchestrationProtocol=2";
+// `t3 thread show` for an unknown id exits non-zero with this on stderr. Only
+// that pair means "gone": a live thread's own messages can quote the phrase.
+const NOT_FOUND_RE = /^Thread .* is no longer available/m;
+const isNotFound = (r) => r.code !== 0 && NOT_FOUND_RE.test(r.stderr);
+
+// Thread status is `idle` or a run status (OrchestrationV2RunStatus). These are
+// the live ones; the server's own LIVE_LISTED_THREAD_STATUSES is the same set.
+const LIVE_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+const IDLE_STATUSES = new Set(["idle", "completed", "interrupted", "failed", "cancelled", "rolled_back"]);
+
+const SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
+
+class UsageError extends Error {}
+
+function parsePort(value, source) {
+  const s = String(value).trim();
+  const n = /^\d+$/.test(s) ? Number(s) : NaN;
+  if (!Number.isInteger(n) || n < 1 || n > 65535) {
+    throw new UsageError(`${source}: not a valid port: "${value}"`);
+  }
+  return n;
+}
+
+function parseArgs(argv) {
+  const opts = {
+    help: false,
+    dryRun: false,
+    onlyIfUnused: false,
+    allowUnsettled: false,
+    json: false,
+    port: null,
+    ids: [],
+  };
+  // --help wins over everything else, including bad flags.
+  if (argv.includes("-h") || argv.includes("--help")) {
+    opts.help = true;
+    return opts;
+  }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--") {
+      opts.ids.push(...argv.slice(i + 1));
+      break;
+    } else if (a === "--dry-run") opts.dryRun = true;
+    else if (a === "--only-if-unused") opts.onlyIfUnused = true;
+    else if (a === "--allow-unsettled") opts.allowUnsettled = true;
+    else if (a === "--json") opts.json = true;
+    else if (a === "--port") {
+      if (i + 1 >= argv.length) throw new UsageError("--port needs a value");
+      opts.port = parsePort(argv[++i], "--port");
+    } else if (a.startsWith("--port=")) {
+      opts.port = parsePort(a.slice("--port=".length), "--port");
+    } else if (a.startsWith("-")) {
+      throw new UsageError(`unknown option: ${a}`);
+    } else {
+      opts.ids.push(a);
+    }
+  }
+  if (opts.ids.some((id) => id.trim() === "")) throw new UsageError("empty thread id");
+  opts.ids = [...new Set(opts.ids)];
+  if (opts.ids.length === 0) throw new UsageError("at least one thread id is required");
+  return opts;
+}
+
+// Returns null when the thread may be deleted, else every reason it may not.
+function evaluateGuards(thread, { selfThreadId, allowUnsettled }) {
+  if (!thread || typeof thread !== "object" || typeof thread.threadId !== "string") {
+    return "unexpected `t3 thread show --json` output (no thread.threadId)";
+  }
+  if (selfThreadId && thread.threadId === selfThreadId) {
+    return "is the caller's own thread ($T3CODE_THREAD_ID)";
+  }
+  const reasons = [];
+  const live = [];
+  if (thread.activeRunId != null) live.push("has an active run");
+  if (LIVE_STATUSES.has(thread.status)) live.push(`status is ${thread.status}`);
+  else if (!IDLE_STATUSES.has(thread.status)) live.push(`unknown status ${JSON.stringify(thread.status)}`);
+  if (thread.blockedOnThreadWait === true) live.push("is blocked waiting on another thread");
+  const bg = Array.isArray(thread.pendingBackgroundTasks) ? thread.pendingBackgroundTasks.length : 0;
+  if (bg > 0) live.push(`has ${bg} pending background task(s)`);
+  if (live.length) reasons.push(`running (${live.join(", ")})`);
+  if (Number(thread.pendingRequestCount) > 0) {
+    reasons.push(`has ${thread.pendingRequestCount} pending request(s) (approval or user input)`);
+  }
+  if (thread.settled !== true && !allowUnsettled) {
+    reasons.push("not settled (pass --allow-unsettled to delete anyway)");
+  }
+  return reasons.length ? reasons.join("; ") : null;
+}
+
+function firstLine(s) {
+  return String(s || "").trim().split("\n")[0].slice(0, 300);
+}
+
+// -> { state: "found", thread } | { state: "missing" } | { state: "error", detail }
+async function readThread(exec, cli, threadId) {
+  const r = await exec(cli, ["thread", "show", threadId, "--json", "--messages", "1"]);
+  if (r.code !== 0) {
+    if (isNotFound(r)) return { state: "missing" };
+    return { state: "error", detail: `t3 thread show failed: ${firstLine(r.stderr) || `exit ${r.code}`}` };
+  }
+  try {
+    const parsed = JSON.parse(r.stdout);
+    return { state: "found", thread: parsed && parsed.thread };
+  } catch {
+    return { state: "error", detail: "t3 thread show --json printed unreadable JSON" };
+  }
+}
+
+async function verifyDeleted(exec, cli, threadId, { attempts = 5, delayMs = 400, sleep }) {
+  for (let i = 0; i < attempts; i++) {
+    const r = await exec(cli, ["thread", "show", threadId]);
+    if (isNotFound(r)) return true;
+    if (i < attempts - 1) await sleep(delayMs);
+  }
+  return false;
+}
+
+// lsof -Fpcn output: p<pid>, c<command>, n<host:port> lines.
+function parseLsof(out) {
+  const ports = [];
+  let cmd = "";
+  for (const line of String(out).split("\n")) {
+    if (line.startsWith("c")) cmd = line.slice(1);
+    else if (line.startsWith("p")) cmd = "";
+    else if (line.startsWith("n") && /^(t3\b|T3 Code)/i.test(cmd)) {
+      const m = /:(\d+)$/.exec(line.slice(1));
+      if (m) ports.push(Number(m[1]));
+    }
+  }
+  if (ports.length === 0) return null;
+  return ports.includes(DEFAULT_PORT) ? DEFAULT_PORT : ports[0];
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+// --port is handled by the caller. Order: $T3_PORT, server-runtime.json (the
+// file the t3 CLI itself writes for the running server), lsof, 3773.
+async function discoverPort({ env, exec, readFile, homedir, pidAlive }) {
+  if (env.T3_PORT) return { port: parsePort(env.T3_PORT, "T3_PORT"), source: "$T3_PORT" };
+  const home = env.T3CODE_HOME || path.join(homedir, ".t3");
+  try {
+    const st = JSON.parse(readFile(path.join(home, "userdata", "server-runtime.json")));
+    if (Number.isInteger(st.port) && st.port > 0 && (!st.pid || pidAlive(st.pid))) {
+      return { port: st.port, source: "server-runtime.json" };
+    }
+  } catch {
+    // no runtime file; fall through
+  }
+  const r = await exec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]);
+  const p = r.code === 0 ? parseLsof(r.stdout) : null;
+  if (p) return { port: p, source: "lsof" };
+  return { port: DEFAULT_PORT, source: "default" };
+}
+
+function buildDeleteRequest({ requestId, threadId, onlyIfUnused, commandId }) {
+  return {
+    _tag: "Request",
+    id: String(requestId),
+    tag: "orchestration.dispatchCommand",
+    payload: {
+      type: "thread.delete",
+      commandId,
+      threadId,
+      ...(onlyIfUnused ? { onlyIfUnused: true } : {}),
+    },
+    headers: [],
+  };
+}
+
+function decodeFrames(data) {
+  const text = typeof data === "string" ? data : Buffer.from(data).toString("utf8");
+  const decoded = JSON.parse(text);
+  return Array.isArray(decoded) ? decoded : [decoded];
+}
+
+// Short human summary of an Effect Cause / defect / protocol error payload.
+function describeCause(cause) {
+  const found = [];
+  const walk = (v, depth) => {
+    if (found.length >= 3 || depth > 6 || v == null) return;
+    if (typeof v === "string") {
+      if (depth === 0) found.push(v);
+      return;
+    }
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1));
+    if (typeof v !== "object") return;
+    if (typeof v.message === "string" && v.message) {
+      found.push(typeof v._tag === "string" && !/^(Fail|Die)$/.test(v._tag) ? `${v._tag}: ${v.message}` : v.message);
+      return;
+    }
+    for (const k of Object.keys(v)) walk(v[k], depth + 1);
+  };
+  walk(cause, 0);
+  let s = [...new Set(found)].join("; ");
+  if (!s) {
+    try {
+      s = JSON.stringify(cause);
+    } catch {
+      s = String(cause);
+    }
+  }
+  return s && s.length > 300 ? `${s.slice(0, 297)}...` : s || "no detail";
+}
+
+// -> { reply?: object, result?: { ok, sequence?, reason? } }
+function handleServerMessage(msg, requestId) {
+  if (!msg || typeof msg !== "object") return {};
+  switch (msg._tag) {
+    case "Ping":
+      return { reply: { _tag: "Pong" } };
+    case "Exit": {
+      if (String(msg.requestId) !== String(requestId)) return {};
+      const exit = msg.exit || {};
+      if (exit._tag === "Success") {
+        const sequence = exit.value && exit.value.sequence;
+        return { result: { ok: true, sequence: sequence == null ? null : sequence } };
+      }
+      if (exit._tag === "Failure") {
+        return { result: { ok: false, reason: `server rejected the delete: ${describeCause(exit.cause)}` } };
+      }
+      return { result: { ok: false, reason: `unexpected exit from server: ${describeCause(exit)}` } };
+    }
+    case "Defect":
+      return { result: { ok: false, reason: `server defect: ${describeCause(msg.defect)}` } };
+    case "ClientProtocolError":
+      return { result: { ok: false, reason: `client protocol error: ${describeCause(msg.error)}` } };
+    default:
+      return {}; // Chunk, Pong and anything else: not ours to act on
+  }
+}
+
+// -> Promise<{ ok: true, sequence } | { ok: false, reason, connectFailed? }>
+function dispatchDelete({ WebSocketImpl, url, token, request, timeoutMs, signal }) {
+  return new Promise((resolve) => {
+    let done = false;
+    let opened = false;
+    let ws = null;
+    let timer = null;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+      try {
+        if (ws) ws.close();
+      } catch {
+        // already closed
+      }
+      resolve(result);
+    };
+    const onAbort = () => finish({ ok: false, reason: "interrupted" });
+    if (signal) {
+      if (signal.aborted) return resolve({ ok: false, reason: "interrupted" });
+      signal.addEventListener("abort", onAbort);
+    }
+    timer = setTimeout(() => {
+      const s = Math.round(timeoutMs / 1000);
+      finish(
+        opened
+          ? { ok: false, reason: `no reply from the server within ${s}s` }
+          : { ok: false, reason: `could not connect within ${s}s`, connectFailed: true },
+      );
+    }, timeoutMs);
+    try {
+      ws = new WebSocketImpl(url, { headers: { Authorization: `Bearer ${token}` } });
+      ws.binaryType = "arraybuffer";
+    } catch (e) {
+      return finish({ ok: false, reason: `could not open the WebSocket: ${e.message}`, connectFailed: true });
+    }
+    ws.addEventListener("open", () => {
+      opened = true;
+      ws.send(JSON.stringify(request));
+    });
+    ws.addEventListener("message", (ev) => {
+      let frames;
+      try {
+        frames = decodeFrames(ev.data);
+      } catch {
+        return finish({ ok: false, reason: "unreadable frame from the server" });
+      }
+      for (const msg of frames) {
+        const action = handleServerMessage(msg, request.id);
+        if (action.reply) ws.send(JSON.stringify(action.reply));
+        if (action.result) return finish(action.result);
+      }
+    });
+    ws.addEventListener("error", () => {
+      finish(
+        opened
+          ? { ok: false, reason: "WebSocket error before the server replied" }
+          : { ok: false, reason: "WebSocket connection failed", connectFailed: true },
+      );
+    });
+    ws.addEventListener("close", (ev) => {
+      const why = `code ${ev.code}${ev.reason ? `: ${ev.reason}` : ""}`;
+      finish(
+        opened
+          ? { ok: false, reason: `connection closed (${why}) before the server replied` }
+          : { ok: false, reason: `connection closed (${why}) during the handshake`, connectFailed: true },
+      );
+    });
+  });
+}
+
+// Node's WebSocket hides the HTTP status of a failed upgrade, so on a connect
+// failure repeat the handshake once with node:http to learn why.
+// -> { status } | { errorCode }
+function probeUpgrade({ port, token, timeoutMs = 5000 }) {
+  return new Promise((resolve) => {
+    const req = http.request({
+      host: "127.0.0.1",
+      port,
+      path: WS_PATH,
+      method: "GET",
+      headers: {
+        Connection: "Upgrade",
+        Upgrade: "websocket",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": crypto.randomBytes(16).toString("base64"),
+        Authorization: `Bearer ${token}`,
+      },
+      timeout: timeoutMs,
+    });
+    req.on("upgrade", (res, socket) => {
+      socket.destroy();
+      resolve({ status: 101 });
+    });
+    req.on("response", (res) => {
+      res.resume();
+      resolve({ status: res.statusCode });
+    });
+    req.on("timeout", () => {
+      req.destroy();
+      resolve({ errorCode: "ETIMEDOUT" });
+    });
+    req.on("error", (e) => resolve({ errorCode: e.code || e.message }));
+    req.end();
+  });
+}
+
+function describeConnectFailure(probe, port) {
+  if (!probe) return null;
+  if (probe.errorCode === "ECONNREFUSED") {
+    return `no T3 server is listening on 127.0.0.1:${port}; pass --port or set T3_PORT`;
+  }
+  if (probe.errorCode) return `cannot reach 127.0.0.1:${port} (${probe.errorCode})`;
+  if (probe.status === 401 || probe.status === 403) {
+    return `the server rejected the session token (HTTP ${probe.status})`;
+  }
+  if (probe.status === 426) {
+    return "the server refused the WebSocket upgrade (HTTP 426); its orchestration protocol may not be version 2";
+  }
+  if (probe.status === 101) return null; // the handshake works now; keep the original reason
+  return `the server refused the WebSocket upgrade (HTTP ${probe.status}); is port ${port} the T3 server?`;
+}
+
+// -> { ok, token, sessionId, detail }. A failed, timed-out or truncated issue
+// may still have created a session, so pull whatever id and token the output
+// holds; the caller revokes that id, or searches by `label` when there is none.
+async function issueSession(exec, cli, label) {
+  const r = await exec(cli, [
+    "auth", "session", "issue",
+    "--scope", "orchestration:read",
+    "--scope", "orchestration:operate",
+    "--ttl", SESSION_TTL,
+    "--label", label,
+    "--json",
+  ]);
+  // Never echo r.stdout: it can hold the token.
+  let parsed = null;
+  try {
+    parsed = JSON.parse(r.stdout);
+  } catch {
+    // truncated or empty; fall back to the regex below
+  }
+  const pick = (key) => {
+    if (parsed && typeof parsed[key] === "string") return parsed[key];
+    const m = new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]+)"`).exec(String(r.stdout || ""));
+    return m ? m[1] : "";
+  };
+  const token = pick("token");
+  const sessionId = pick("sessionId");
+  if (r.code === 0 && parsed && token && sessionId) return { ok: true, token, sessionId, detail: "" };
+  let detail;
+  if (r.code !== 0) detail = firstLine(r.stderr) || `exit ${r.code}`;
+  else if (!parsed) detail = "`t3 auth session issue --json` printed unreadable JSON";
+  else detail = "`t3 auth session issue --json` returned no token or no sessionId";
+  return { ok: false, token, sessionId, detail };
+}
+
+// Ids of active sessions carrying this run's label, or null when the list fails.
+async function findSessionsByLabel(exec, cli, label) {
+  const r = await exec(cli, ["auth", "session", "list", "--json"]);
+  if (r.code !== 0) return null;
+  try {
+    const list = JSON.parse(r.stdout);
+    if (!Array.isArray(list)) return null;
+    return list.filter((s) => s && s.client && s.client.label === label && typeof s.sessionId === "string").map((s) => s.sessionId);
+  } catch {
+    return null;
+  }
+}
+
+async function revokeSession(exec, cli, sessionId) {
+  const r = await exec(cli, ["auth", "session", "revoke", sessionId]);
+  return r.code === 0;
+}
+
+function formatResult(result, json) {
+  if (json) {
+    return `${JSON.stringify({
+      threadId: result.threadId,
+      status: result.status,
+      reason: result.reason == null ? null : result.reason,
+      ...(result.sequence != null ? { sequence: result.sequence } : {}),
+    })}\n`;
+  }
+  return `${result.status} ${result.threadId}${result.reason ? `: ${result.reason}` : ""}\n`;
+}
+
+function defaultExec(cmd, args, { timeoutMs = 60000 } = {}) {
+  return new Promise((resolve) => {
+    childProcess.execFile(
+      cmd,
+      args,
+      { maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, encoding: "utf8" },
+      (err, stdout, stderr) => {
+        if (err && err.code === "ENOENT") {
+          return resolve({ code: 127, stdout: "", stderr: `${cmd}: command not found` });
+        }
+        const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
+        resolve({ code, stdout: stdout || "", stderr: stderr || "" });
+      },
+    );
+  });
+}
+
+function withDefaults(deps) {
+  return {
+    env: process.env,
+    exec: defaultExec,
+    WebSocketImpl: globalThis.WebSocket,
+    probe: probeUpgrade,
+    stdout: (s) => process.stdout.write(s),
+    stderr: (s) => process.stderr.write(s),
+    readFile: (p) => fs.readFileSync(p, "utf8"),
+    homedir: os.homedir(),
+    tmpdir: os.tmpdir(),
+    outputStreams: { stdout: process.stdout, stderr: process.stderr },
+    pidAlive: isAlive,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    signals: process,
+    exit: (code) => process.exit(code),
+    uuid: () => crypto.randomUUID(),
+    dispatchTimeoutMs: 20000,
+    verifyAttempts: 5,
+    verifyDelayMs: 400,
+    ...deps,
+  };
+}
+
+async function run(argv, deps = {}) {
+  const d = withDefaults(deps);
+  // A closed stdout or stderr (EPIPE) stops further deletes; the batch then
+  // cleans up as usual and never writes to the broken stream again.
+  const ctl = { broken: { stdout: false, stderr: false }, stopReason: null, abort: new AbortController() };
+  const listeners = Object.entries(d.outputStreams || {})
+    .filter(([, stream]) => stream && typeof stream.on === "function")
+    .map(([name, stream]) => {
+      const h = (e) => {
+        ctl.broken[name] = true;
+        if (!ctl.stopReason) ctl.stopReason = `${name} closed (${(e && e.code) || "error"})`;
+      };
+      stream.on("error", h);
+      return [stream, h];
+    });
+  try {
+    const code = await runBatch(argv, d, ctl);
+    return ctl.broken.stdout || ctl.broken.stderr ? Math.max(code, 1) : code;
+  } finally {
+    for (const [stream, h] of listeners) stream.removeListener("error", h);
+  }
+}
+
+async function runBatch(argv, d, ctl) {
+  let secret = null;
+  const redact = (s) => (secret ? String(s).split(secret).join("[redacted]") : String(s));
+  const out = (s) => {
+    if (!ctl.broken.stdout) d.stdout(redact(s));
+  };
+  const err = (s) => {
+    if (!ctl.broken.stderr) d.stderr(redact(s));
+  };
+
+  let opts;
+  try {
+    opts = parseArgs(argv);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    err(`t3-delete-thread: ${e.message}\n\n${USAGE}`);
+    return 2;
+  }
+  if (opts.help) {
+    out(USAGE);
+    return 0;
+  }
+
+  const cli = d.env.T3CODE_CLI_PATH || "t3";
+  const selfThreadId = d.env.T3CODE_THREAD_ID || "";
+  let allOk = true;
+  const report = (result) => {
+    if (result.status !== "deleted" && result.status !== "would-delete") allOk = false;
+    out(formatResult(result, opts.json));
+  };
+
+  // Guards from the thread's current state: null when it may be deleted, else
+  // the result to report. Run for the whole batch, then again per thread just
+  // before its delete, since a thread can start running in between.
+  const inspect = async (threadId) => {
+    if (selfThreadId && threadId === selfThreadId) {
+      return { threadId, status: "refused", reason: "is the caller's own thread ($T3CODE_THREAD_ID)" };
+    }
+    const read = await readThread(d.exec, cli, threadId);
+    if (read.state === "missing") {
+      return { threadId, status: "not-found", reason: "thread not found; it may already be deleted" };
+    }
+    if (read.state === "error") return { threadId, status: "failed", reason: read.detail };
+    const refusal = evaluateGuards(read.thread, { selfThreadId, allowUnsettled: opts.allowUnsettled });
+    return refusal ? { threadId, status: "refused", reason: refusal } : null;
+  };
+
+  // 1. Guards for the batch.
+  const candidates = [];
+  for (const threadId of opts.ids) {
+    const blocked = await inspect(threadId);
+    if (blocked) {
+      report(blocked);
+      continue;
+    }
+    if (opts.dryRun) report({ threadId, status: "would-delete", reason: null });
+    else candidates.push(threadId);
+  }
+  if (candidates.length === 0) return allOk ? 0 : 1;
+
+  // 2. Port, before any side effect.
+  let port;
+  try {
+    if (opts.port != null) port = opts.port;
+    else {
+      const found = await discoverPort(d);
+      port = found.port;
+      if (found.source === "default") err(`t3-delete-thread: no running T3 server found; trying port ${port}\n`);
+    }
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    err(`t3-delete-thread: ${e.message}\n`);
+    return 2;
+  }
+  const url = `ws://127.0.0.1:${port}${WS_PATH}`;
+  if (typeof d.WebSocketImpl !== "function") {
+    err(`t3-delete-thread: needs Node 22 or newer (global WebSocket); this is ${process.version}\n`);
+    for (const threadId of candidates) report({ threadId, status: "failed", reason: "no WebSocket support in this Node" });
+    return 1;
+  }
+
+  // 3. One session for the batch; revoked in `cleanup`, which the finally
+  // block and the signal handler share.
+  // The label is unique per run so an issue whose output is lost can still be
+  // found in `t3 auth session list` and revoked.
+  const session = { issuing: null, label: `${SESSION_LABEL}-${d.uuid()}`, tokenDir: "" };
+  const abort = ctl.abort;
+  let revokeFailed = false;
+  let cleanupPromise = null;
+  const cleanup = () => {
+    if (!cleanupPromise) {
+      cleanupPromise = (async () => {
+        const issued = session.issuing ? await session.issuing.catch(() => null) : null;
+        if (session.tokenDir) {
+          try {
+            fs.rmSync(session.tokenDir, { recursive: true, force: true });
+          } catch {
+            err(`t3-delete-thread: could not remove ${session.tokenDir}\n`);
+          }
+        }
+        if (!session.issuing) return;
+        let ids = issued && issued.sessionId ? [issued.sessionId] : [];
+        if (ids.length === 0) {
+          const found = await findSessionsByLabel(d.exec, cli, session.label);
+          if (found === null) {
+            revokeFailed = true;
+            err(
+              `t3-delete-thread: could not list sessions to find one labelled ${session.label}; ` +
+                `if the issue created one, it expires in ${SESSION_TTL}\n`,
+            );
+          } else ids = found;
+        }
+        for (const sessionId of ids) {
+          if (!(await revokeSession(d.exec, cli, sessionId))) {
+            revokeFailed = true;
+            err(
+              `t3-delete-thread: could not revoke session ${sessionId}; ` +
+                `run \`t3 auth session revoke ${sessionId}\` (it expires in ${SESSION_TTL} anyway)\n`,
+            );
+          }
+        }
+      })();
+    }
+    return cleanupPromise;
+  };
+  let interrupted = null;
+  const onSignal = (sig) => {
+    if (interrupted) return;
+    interrupted = sig;
+    if (!ctl.stopReason) ctl.stopReason = sig;
+    abort.abort();
+    err(`t3-delete-thread: ${sig}; revoking the session\n`);
+    cleanup().finally(() => d.exit(128 + (SIGNAL_NUMBERS[sig] || 0)));
+  };
+  const handlers = Object.keys(SIGNAL_NUMBERS).map((sig) => [sig, () => onSignal(sig)]);
+  for (const [sig, h] of handlers) d.signals.on(sig, h);
+
+  try {
+    session.issuing = issueSession(d.exec, cli, session.label);
+    const issued = await session.issuing;
+    if (issued.token) secret = issued.token;
+    if (!issued.ok) {
+      // `cleanup` revokes the recovered id, or searches by label.
+      err(`t3-delete-thread: could not issue a session: ${issued.detail}\n`);
+      for (const threadId of candidates) report({ threadId, status: "failed", reason: "could not issue a session" });
+      return 1;
+    }
+    session.tokenDir = fs.mkdtempSync(path.join(d.tmpdir, "t3-delete-thread-"));
+    const tokenFile = path.join(session.tokenDir, "token");
+    fs.writeFileSync(tokenFile, issued.token, { mode: 0o600, flag: "wx" });
+
+    let requestId = 0;
+    const stopped = (threadId) => {
+      if (!ctl.stopReason) return false;
+      report({ threadId, status: "failed", reason: `not attempted: ${interrupted ? `interrupted (${interrupted})` : ctl.stopReason}` });
+      return true;
+    };
+    for (const threadId of candidates) {
+      if (stopped(threadId)) continue;
+      const changed = await inspect(threadId);
+      if (stopped(threadId)) continue;
+      if (changed) {
+        report({ ...changed, reason: `re-checked before delete: ${changed.reason}` });
+        continue;
+      }
+      requestId += 1;
+      const request = buildDeleteRequest({ requestId, threadId, onlyIfUnused: opts.onlyIfUnused, commandId: d.uuid() });
+      const token = fs.readFileSync(tokenFile, "utf8");
+      const res = await dispatchDelete({
+        WebSocketImpl: d.WebSocketImpl,
+        url,
+        token,
+        request,
+        timeoutMs: d.dispatchTimeoutMs,
+        signal: abort.signal,
+      });
+      if (!res.ok) {
+        let reason = res.reason === "interrupted" ? `interrupted (${interrupted})` : res.reason;
+        if (res.connectFailed) {
+          const why = describeConnectFailure(await d.probe({ port, token }), port);
+          if (why) reason = why;
+        }
+        report({ threadId, status: "failed", reason });
+        continue;
+      }
+      const gone = await verifyDeleted(d.exec, cli, threadId, {
+        attempts: d.verifyAttempts,
+        delayMs: d.verifyDelayMs,
+        sleep: d.sleep,
+      });
+      if (gone) report({ threadId, status: "deleted", reason: null, sequence: res.sequence });
+      else {
+        report({
+          threadId,
+          status: "failed",
+          reason: `the server accepted the delete (sequence ${res.sequence}) but the thread is still visible` +
+            (opts.onlyIfUnused ? "; with --only-if-unused a used thread is kept" : ""),
+        });
+      }
+    }
+  } catch (e) {
+    err(`t3-delete-thread: ${e && e.message ? e.message : e}\n`);
+    allOk = false;
+  } finally {
+    await cleanup();
+    for (const [sig, h] of handlers) d.signals.removeListener(sig, h);
+  }
+  return allOk && !revokeFailed ? 0 : 1;
+}
+
+module.exports = {
+  USAGE,
+  UsageError,
+  parseArgs,
+  parsePort,
+  evaluateGuards,
+  readThread,
+  verifyDeleted,
+  parseLsof,
+  discoverPort,
+  buildDeleteRequest,
+  decodeFrames,
+  describeCause,
+  handleServerMessage,
+  dispatchDelete,
+  probeUpgrade,
+  describeConnectFailure,
+  issueSession,
+  findSessionsByLabel,
+  formatResult,
+  run,
+};
+
+if (require.main === module) {
+  run(process.argv.slice(2)).then(
+    (code) => {
+      // run() has stopped listening. A late stream error (EPIPE on output
+      // still flushing) must not crash, and must not leave a 0 exit: the
+      // reader may have received no result.
+      const lateError = () => {
+        if (!process.exitCode) process.exitCode = 1;
+      };
+      process.stdout.on("error", lateError);
+      process.stderr.on("error", lateError);
+      process.exitCode = code || process.exitCode || 0;
+    },
+    (e) => {
+      process.stderr.write(`t3-delete-thread: ${e && e.message ? e.message : e}\n`);
+      process.exitCode = 1;
+    },
+  );
+}
