@@ -165,6 +165,14 @@ else
   fail "test-audit-sh.sh reported a failure (see above)"
 fi
 
+echo "== plan-conformance.sh behavior =="
+
+if bash "$HERE/test-plan-conformance-sh.sh"; then
+  :
+else
+  fail "test-plan-conformance-sh.sh reported a failure (see above)"
+fi
+
 echo "== review-policy skill =="
 
 # Content pin on the skill BODY (everything after the frontmatter's closing

@@ -104,7 +104,8 @@ Design: <sketch path / none>. Phases: <phase list path / single phase>.
 
 ## S<id>: <goal in plain words>
 - AC: <AC ids>
-- Files: <paths it expects to touch>
+- Files: <paths it expects to touch, comma-separated, each in backticks>
+- Tests paths: <adjacent test paths or globs this slice may add or change (a path ending in / covers everything beneath) / none>
 - Suggested playbook: <feature / bug-fix / refactoring> (a hint; poteto-mode routes)
 - Sub-issue: <owner/repo#N / none (single slice)>; Blocked by: <S<id> / none>
 
@@ -118,3 +119,27 @@ Design: <sketch path / none>. Phases: <phase list path / single phase>.
 Every active AC in exactly one slice, proved by a check in its Verification block; deferred and
 dropped AC in none: <pass / what fails>
 ```
+
+`dev-workflow/scripts/plan-conformance.sh <plan.md> <amendments.md|-> <worktree> <base> <head>`
+checks a diff against this plan: each `## S<id>:` heading starts a slice, and its `Files:` and
+`Tests paths:` lines are the paths that slice may change. Adjacent tests belong under
+`Tests paths:`, so a slice's own tests are never a deviation. Every commit carries a git
+trailer `Slice: S<id>`, or `Slice: docs` for the `docs/specs/<docKey>-*` copies.
+
+## amendments.md skeleton
+
+Write `<handoffs_dir>/<docKey>/amendments.md` from this block when the owner approves the first
+deviation; until then pass `-` to the checker. A separate file keeps plan.md and its plan-pass
+hash unchanged. Step 7 copies it into the PR as `docs/specs/<docKey>-amendments.md`. One line per
+approved deviation, appended, never edited.
+
+```markdown
+# <docKey> amendments
+
+A-<n>: S<id> +<path or behaviour>: <why it is needed> (owner, <YYYY-MM-DD>)
+A-<n>: commit <sha prefix> Slice: <S<id> | docs>: <why> (owner, <YYYY-MM-DD>)
+```
+
+A single-word `+<path>` (a glob, or a path ending in `/`, also works) allows that path for S<id>;
+a `+<behaviour>` with spaces records the approval and allows no file. A `commit` line tags a commit
+that was pushed without a `Slice:` trailer, since history is never rewritten.

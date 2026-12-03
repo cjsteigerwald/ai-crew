@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Tests for dev-workflow/scripts/plan-conformance.sh: each of the five report
+# kinds (OUT_OF_PLAN, UNTAGGED, EMPTY_SLICE, CROSS_SLICE, UNTOUCHED), the
+# docs/specs/<docKey>-* exemption, adjacent tests via `Tests paths:`, amendments
+# (an added path and a commit-to-slice mapping) and usage errors (exit 2).
+#
+# Every case builds a throwaway git repo under a temp dir.
+# Bash 3.2 compatible.
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT="$HERE/../scripts/plan-conformance.sh"
+
+PASS=0
+FAIL=0
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+ok()  { PASS=$((PASS + 1)); echo "ok: $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1" >&2; }
+
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
+export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+# new_case <name> — fresh repo at $TMP/<name>/repo with one base commit, and
+# the plan dir $TMP/<name>/demo-key (docKey = demo-key). Sets REPO, PLAN_DIR,
+# BASE.
+new_case() {
+  REPO="$TMP/$1/repo"
+  PLAN_DIR="$TMP/$1/demo-key"
+  mkdir -p "$REPO" "$PLAN_DIR"
+  git -C "$REPO" init -q -b main
+  echo base > "$REPO/README"
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -q -m "base"
+  BASE="$(git -C "$REPO" rev-parse HEAD)"
+}
+
+# commit_files <slice-or-empty> <subject> <path>... — write each path and commit
+# with a `Slice:` trailer (none when the first argument is empty).
+commit_files() {
+  slice="$1"; subject="$2"; shift 2
+  for p in "$@"; do
+    mkdir -p "$REPO/$(dirname "$p")"
+    echo "$subject $RANDOM" >> "$REPO/$p"
+    git -C "$REPO" add -- "$p"
+  done
+  if [ -n "$slice" ]; then
+    git -C "$REPO" commit -q -m "$subject" -m "Slice: $slice"
+  else
+    git -C "$REPO" commit -q -m "$subject"
+  fi
+}
+
+# write_plan — the standard two-slice plan.
+write_plan() {
+  cat > "$PLAN_DIR/plan.md" <<'EOF'
+# demo-key plan
+
+Tier: Full (new script). Endpoint: one draft PR.
+
+## S1: add the tool
+- AC: AC-1
+- Files: `src/a.sh`, `src/lib.sh` (new)
+- Tests paths: `tests/test-a*.sh`, `tests/fixtures/a/`
+- Suggested playbook: feature
+
+### Verification
+- Tests: tests/test-a.sh: proves the tool runs
+
+## S2: document it
+- AC: AC-2
+- Files: docs/guide.md
+- Tests paths: none
+
+### Verification
+- Tests: none: docs only
+
+## Coverage check
+- Files: `not/a/slice.md`
+EOF
+}
+
+# standard_commits — commits that satisfy write_plan exactly.
+standard_commits() {
+  commit_files S1 "add a" src/a.sh src/lib.sh tests/test-a.sh tests/fixtures/a/in.txt
+  commit_files S2 "doc" docs/guide.md
+  commit_files docs "copy plan" docs/specs/demo-key-plan.md
+}
+
+# run <amendments|-> — runs the script; sets OUT and RC.
+run() {
+  HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
+  OUT="$(bash "$SCRIPT" "$PLAN_DIR/plan.md" "$1" "$REPO" "$BASE" HEAD 2>&1)"
+  RC=$?
+}
+
+expect_rc() { if [ "$RC" -eq "$2" ]; then ok "$1: exit $2"; else bad "$1: exit $RC, want $2. Output:
+$OUT"; fi; }
+expect_line() { if printf '%s\n' "$OUT" | grep -qE -- "$2"; then ok "$1: has /$2/"; else bad "$1: missing /$2/. Output:
+$OUT"; fi; }
+expect_no_line() { if printf '%s\n' "$OUT" | grep -qE -- "$2"; then bad "$1: unexpected /$2/. Output:
+$OUT"; else ok "$1: no /$2/"; fi; }
+
+if [ ! -f "$SCRIPT" ]; then
+  bad "script missing: $SCRIPT"
+  echo "== test-plan-conformance-sh: $PASS passed, $FAIL failed =="
+  exit 1
+fi
+
+# --- clean pass: planned files, adjacent tests (glob + dir), docs exemption --
+new_case pass; write_plan; standard_commits; run -
+expect_rc pass 0
+expect_line pass "^plan-conformance: PASS 0 deviations @$HEAD_SHA\$"
+expect_no_line pass '^(FAIL|WARN) '
+if [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 1 ]; then ok "pass: one line"; else bad "pass: more than one line:
+$OUT"; fi
+
+# --- OUT_OF_PLAN ----------------------------------------------------------
+new_case oop; write_plan; standard_commits
+commit_files S1 "extra" src/extra.sh tests/other.sh not/a/slice.md
+run -
+expect_rc oop 1
+expect_line oop "^plan-conformance: FAIL 3 deviations @$HEAD_SHA\$"
+expect_line oop '^FAIL OUT_OF_PLAN src/extra\.sh '
+expect_line oop '^FAIL OUT_OF_PLAN tests/other\.sh '
+expect_line oop '^FAIL OUT_OF_PLAN not/a/slice\.md '
+
+# --- docs exemption is scoped to this docKey --------------------------------
+new_case docs; write_plan; standard_commits
+commit_files docs "amendments copy" docs/specs/demo-key-amendments.md
+commit_files docs "other key" docs/specs/other-key-plan.md
+run -
+expect_rc docs 1
+expect_line docs '^FAIL OUT_OF_PLAN docs/specs/other-key-plan\.md '
+expect_no_line docs 'demo-key-amendments'
+
+# --- UNTAGGED: no trailer, and a trailer naming no plan slice ---------------
+new_case untagged; write_plan; standard_commits
+commit_files "" "no trailer" src/a.sh
+NOTRAILER="$(git -C "$REPO" rev-parse --short HEAD)"
+commit_files S9 "bad slice" src/lib.sh
+BADSLICE="$(git -C "$REPO" rev-parse --short HEAD)"
+run -
+expect_rc untagged 1
+expect_line untagged "^FAIL UNTAGGED $NOTRAILER"
+expect_line untagged "^FAIL UNTAGGED $BADSLICE.*S9"
+expect_line untagged '^plan-conformance: FAIL 2 deviations'
+
+# --- EMPTY_SLICE ------------------------------------------------------------
+new_case empty; write_plan
+commit_files S1 "add a" src/a.sh src/lib.sh
+run -
+expect_rc empty 1
+expect_line empty '^FAIL EMPTY_SLICE S2'
+expect_line empty '^WARN UNTOUCHED S2 docs/guide\.md'
+
+# --- CROSS_SLICE (warn only) ------------------------------------------------
+new_case cross; write_plan; standard_commits
+commit_files S1 "touch doc from S1" docs/guide.md
+CROSS="$(git -C "$REPO" rev-parse --short HEAD)"
+run -
+expect_rc cross 0
+expect_line cross "^WARN CROSS_SLICE $CROSS S1 docs/guide\.md .*S2"
+expect_line cross '^plan-conformance: PASS 0 deviations'
+
+# --- UNTOUCHED (warn only) --------------------------------------------------
+new_case untouched; write_plan
+commit_files S1 "add a only" src/a.sh
+commit_files S2 "doc" docs/guide.md
+run -
+expect_rc untouched 0
+expect_line untouched '^WARN UNTOUCHED S1 src/lib\.sh'
+
+# --- amendments: an added path, and a commit mapped to a slice ----------------
+new_case amend; write_plan; standard_commits
+commit_files S1 "extra" src/extra.sh
+commit_files "" "untagged fixup" src/a.sh
+FIXUP="$(git -C "$REPO" rev-parse --short HEAD)"
+cat > "$PLAN_DIR/amendments.md" <<EOF
+# Amendments: demo
+
+A-1: S1 +src/extra.sh: the helper needs it (owner, 2026-12-03)
+A-2: S1 +retry on timeout: behaviour only, no path (owner, 2026-12-03)
+A-3: commit $FIXUP Slice: S1: untagged fixup belongs to S1 (owner, 2026-12-03)
+EOF
+run "$PLAN_DIR/amendments.md"
+expect_rc amend 0
+expect_line amend '^plan-conformance: PASS 0 deviations'
+# the same diff without the amendments fails
+run -
+expect_rc amend-without 1
+
+# an amendment for one slice does not cover a commit from the other slice
+new_case amend-x; write_plan; standard_commits
+commit_files S2 "extra from S2" src/extra.sh
+printf 'A-1: S1 +src/extra.sh: why (owner, 2026-12-03)\n' > "$PLAN_DIR/amendments.md"
+run "$PLAN_DIR/amendments.md"
+expect_rc amend-x 0
+expect_line amend-x '^WARN CROSS_SLICE .* S2 src/extra\.sh .*S1'
+
+# --- usage errors: exit 2 ---------------------------------------------------
+new_case usage; write_plan; standard_commits
+OUT="$(bash "$SCRIPT" 2>&1)"; RC=$?
+expect_rc "usage no-args" 2
+expect_line "usage no-args" '^usage: '
+OUT="$(bash "$SCRIPT" "$PLAN_DIR/nope.md" - "$REPO" "$BASE" HEAD 2>&1)"; RC=$?
+expect_rc "usage missing-plan" 2
+OUT="$(bash "$SCRIPT" "$PLAN_DIR/plan.md" "$PLAN_DIR/nope.md" "$REPO" "$BASE" HEAD 2>&1)"; RC=$?
+expect_rc "usage missing-amendments" 2
+OUT="$(bash "$SCRIPT" "$PLAN_DIR/plan.md" - "$TMP" "$BASE" HEAD 2>&1)"; RC=$?
+expect_rc "usage not-a-repo" 2
+OUT="$(bash "$SCRIPT" "$PLAN_DIR/plan.md" - "$REPO" no-such-rev HEAD 2>&1)"; RC=$?
+expect_rc "usage bad-base" 2
+printf '# Plan\n\nno slices here\n' > "$PLAN_DIR/plan.md"
+OUT="$(bash "$SCRIPT" "$PLAN_DIR/plan.md" - "$REPO" "$BASE" HEAD 2>&1)"; RC=$?
+expect_rc "usage no-slices" 2
+
+echo "== test-plan-conformance-sh: $PASS passed, $FAIL failed =="
+[ "$FAIL" -eq 0 ]
