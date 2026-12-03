@@ -28,7 +28,8 @@
 #
 # Path entries are comma-separated; a backticked entry is taken whole, otherwise
 # its first word. An entry ending in `/` covers everything beneath it; other
-# entries are shell globs (`*` also crosses `/`). `none` / `n/a` are ignored.
+# entries may use the globs `*` (which also crosses `/`) and `?`; `[` and `]`
+# are literal, as in `app/[id]/page.tsx`. `none` / `n/a` are ignored.
 #
 # Amendment lines (anything else in the file is ignored, except a malformed
 # `A-<n>:` line, which is a usage error):
@@ -162,8 +163,10 @@ pat_match() {
   case "$2" in
     */) case "$1" in "$2"*) return 0 ;; esac; return 1 ;;
   esac
+  local pat
+  pat="$(printf '%s' "$2" | sed 's/\[/\\[/g')"   # [ is literal, not a class
   # shellcheck disable=SC2254 # the pattern is a glob on purpose
-  case "$1" in $2) return 0 ;; esac
+  case "$1" in $pat) return 0 ;; esac
   return 1
 }
 
@@ -238,7 +241,7 @@ done < "$SLICES"
 
 while IFS="$(printf '\t')" read -r s kind p; do
   [ "$kind" = F ] || continue
-  case "$p" in */|*'*'*|*'?'*|*'['*) continue ;; esac
+  case "$p" in */|*'*'*|*'?'*) continue ;; esac
   grep -qxF -- "$p" "$CHANGED" || echo "WARN UNTOUCHED $s $p" >> "$WARNS"
 done < "$PATS"
 

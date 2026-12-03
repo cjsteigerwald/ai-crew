@@ -275,6 +275,11 @@ commit_files S2 "bracket" 'app/[id]/page.tsx'
 run -
 expect_rc quoted 0
 expect_no_line quoted 'OUT_OF_PLAN|UNTOUCHED'
+# [ ] are literal: a planned app/[id]/page.tsx does not cover app/i/page.tsx
+commit_files S2 "not the bracket path" app/i/page.tsx
+run -
+expect_rc quoted-glob 1
+expect_line quoted-glob '^FAIL OUT_OF_PLAN app/i/page\.tsx '
 
 # --- a file added then removed on the branch is still reported ------------------
 new_case addrm; write_plan; standard_commits
