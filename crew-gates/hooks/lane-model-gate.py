@@ -108,8 +108,8 @@ def check_explicit_model(model: str) -> bool:
 
 def check_frontier_model(model: str) -> bool:
     """Rule: delegate_task may not name the frontier tier, or an alias that can resolve
-    to it, whatever the provider fields say. Full model ids are checked here, not tier
-    aliases. Every other model (opus, sonnet, other providers') passes. Returns True
+    to it, whatever the provider fields say. It checks full model ids and the aliases
+    that can reach the frontier tier (`fable`, `default`, `best`). Every other model (opus, sonnet, other providers') passes. Returns True
     when it denied."""
     if not (FRONTIER in model.lower() or model.lower() in FLOATING_ALIASES):
         return False

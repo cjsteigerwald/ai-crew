@@ -356,6 +356,7 @@ Each gate can be disabled independently, per session:
 - `CLAUDE_DELEGATION_GATE=off`
 - `CLAUDE_READ_BUDGET=off`
 - `CLAUDE_LANE_MODEL_GATE=off`
+- `CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL=off` (only the `delegate_task` require-model rule)
 - `CLAUDE_COORDINATOR_GATE=off`
 
 ## Install
