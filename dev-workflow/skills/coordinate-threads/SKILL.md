@@ -34,7 +34,7 @@ The crew-gates `coordinator-gate` hook enforces this once the skill loads, and t
 
 Finish all four before the first launch.
 
-1. **Pin this thread**: `t3_thread_organize` with action `pin` and no `threadId`, so the user can always find the coordinator. It stays pinned through close-out unless the user says otherwise. Also append this thread's link `t3-thread://v1/<threadId>` (the ID is `currentThreadId` in any `t3_thread_list` result) and the date to `<handoffs_dir>/active-coordinators.md` (create it if missing), so a thread tidy (`tidy-threads`, if your workspace provides it) never archives an active coordinator.
+1. **Pin this thread**: `t3_thread_organize` with action `pin` and no `threadId`, so the user can always find the coordinator. It stays pinned through close-out unless the user says otherwise, or until a handoff ("Resuming" step 5) unpins it. Also append this thread's link `t3-thread://v1/<threadId>` (the ID is `currentThreadId` in any `t3_thread_list` result) and the date to `<handoffs_dir>/active-coordinators.md` (create it if missing), so a thread tidy (`tidy-threads`, if your workspace provides it) never archives an active coordinator.
 2. **Ask the user**, in one message:
    - **Scope**: which repos and what each worker delivers.
    - **Ownership** of each repo: read-only, another team's (ask before changing) or ours. Take it from the user or, when `<coordinator_home>` has one, its repo index entry. An overlay existing says nothing about ownership.
@@ -120,11 +120,12 @@ The first body line of a coordinator's handoff and resume memory is `Role: coord
 The **old** (retiring) coordinator does steps 1-4:
 
 1. **Write the handoff note** at `<handoffs_dir>/<slug>.md`, starting with the role line above, then the **Handoff checklist** (template below) with one re-point line per running child. Tick each line in the note as its step completes, so a reader of the note alone sees what has and has not happened. The note always lists:
+   - this (old) coordinator's thread ID and link, which step 5 waits on, reads, unpins and settles;
    - each running child, from the worker record (section 2): thread ID and link (or `taskId` for a `delegate_task` child), its task, its branch, worktree path and PR URL with state, and the last message relayed to or from it;
    - what to do when each child reports `DONE:`, including every owner pre-approval in force (for example "owner approved merging #N after fix X");
    - the owner rules in force, the queued work, and what is done.
 2. **Save a resume memory** so "continue <slug>" in any session points to the handoff note, as your user instructions describe when they define a handoff resume slug.
-3. **Launch the new coordinator** with `t3_thread_launch` in the coordinator home's T3 project, briefed with "continue <slug>", the handoff note's absolute path, and this skill's `SKILL.md` absolute path. Right after the launch returns, pin the new thread: `t3_thread_organize`, action `pin`, with the new threadId, as section 1 pins a coordinator. When the launch fails, nothing has moved: this thread stays coordinator, keeps its line in `active-coordinators.md`, marks the launch line `launch failed: <error>` (so a reader of the note or the resume memory sees no takeover happened), skips step 4, and asks the owner whether to retry; a retry repeats step 3.
+3. **Launch the new coordinator** with `t3_thread_launch` in the coordinator home's T3 project, briefed with "continue <slug>", the handoff note's absolute path, `Old coordinator threadId: <this thread's ID>`, and this skill's `SKILL.md` absolute path. Right after the launch returns, pin the new thread: `t3_thread_organize`, action `pin`, with the new threadId, as section 1 pins a coordinator. When the launch fails, nothing has moved: this thread stays coordinator, keeps its line in `active-coordinators.md`, marks the launch line `launch failed: <error>` (so a reader of the note or the resume memory sees no takeover happened), skips step 4, and asks the owner whether to retry; a retry repeats step 3.
 4. **Re-point every running child**, right after the launch returns the new threadId: `t3_thread_send`, mode `queue`, to each listed `t3_thread_launch` child, message "Coordinator moved: report to `<new threadId>`; send all future OWNER QUESTION:/DONE: there." This later message supersedes the ID in the child's brief. A `delegate_task` child cannot receive a send; its result lands in this thread. Tick each child's re-point line in the checklist with the send's result (`sent`, or the error). Last, tick `old: handoff done` and `t3_thread_send` the new threadId, mode `queue`, "Handoff complete: steps 1-4 done; see the checklist in <note path>." Then end the turn. From now on, when a late child message or `delegate_task` result wakes this thread, forward it to the new threadId with `t3_thread_send`, as `Forwarded from <old threadId>:` followed by the verbatim message, and take no other action.
 
 The **new** coordinator does step 5 and finishes the protocol:
@@ -142,9 +143,11 @@ The **new** coordinator does step 5 and finishes the protocol:
 ```markdown
 ## Handoff checklist
 
+Old coordinator: <old thread link>
+
 - [ ] old: note written (step 1)
 - [ ] old: resume memory saved: "continue <slug>" (step 2)
-- [ ] old: new coordinator launched: <new thread link> (step 3)
+- [ ] old: new coordinator launched: <new thread link | launch failed: error> (step 3)
 - [ ] old: new coordinator pinned (step 3)
 - [ ] old: re-pointed <child thread link>: <sent | error> (step 4; one line per running t3_thread_launch child)
 - [ ] old: handoff done; "Handoff complete" sent to the new coordinator (step 4)
