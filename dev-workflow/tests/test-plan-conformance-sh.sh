@@ -281,6 +281,20 @@ run -
 expect_rc quoted-glob 1
 expect_line quoted-glob '^FAIL OUT_OF_PLAN app/i/page\.tsx '
 
+# a backslash in a planned path is literal too, and cannot re-arm [ ]
+new_case backslash; write_plan
+# shellcheck disable=SC2016 # the backticks are literal Markdown
+sed -i.bak 's#^- Files: docs/guide.md#- Files: docs/guide.md, `lit/a\\b`, `app/\\[id]/page.tsx`#' "$PLAN_DIR/plan.md"
+standard_commits
+commit_files S2 "literal" 'lit/a\b' 'app/\[id]/page.tsx'
+run -
+expect_rc backslash-literal 0
+commit_files S2 "lookalikes" lit/ab 'app/\i/page.tsx'
+run -
+expect_rc backslash-lookalike 1
+expect_line backslash-lookalike '^FAIL OUT_OF_PLAN lit/ab '
+expect_line backslash-lookalike '^FAIL OUT_OF_PLAN app/.i/page\.tsx '
+
 # --- a file added then removed on the branch is still reported ------------------
 new_case addrm; write_plan; standard_commits
 commit_files S1 "add tmp" tmp.sh
@@ -296,8 +310,21 @@ git -C "$REPO" commit -q -m "wrapped" -m "Slice: S1
  continued"
 run -
 expect_rc wrap 1
-expect_line wrap '^FAIL UNTAGGED [0-9a-f]+: Slice: S1continued is not a plan slice'
+expect_line wrap '^FAIL UNTAGGED [0-9a-f]+: Slice: S1 continued is not a plan slice'
 expect_no_line wrap 'fatal|UNTAGGED :'
+
+# a continuation must not glue onto the id: `S1` + ` 0` is not S10
+new_case wrap10; write_plan
+# shellcheck disable=SC2016 # literal Markdown backticks
+printf '\n## S10: ten\n- Files: `src/ten.sh`\n' >> "$PLAN_DIR/plan.md"
+standard_commits
+printf 'x\n' >> "$REPO/src/ten.sh"; git -C "$REPO" add -A
+git -C "$REPO" commit -q -m "wrapped ten" -m "Slice: S1
+ 0"
+run -
+expect_rc wrap10 1
+expect_line wrap10 '^FAIL UNTAGGED [0-9a-f]+: Slice: S1 0 is not a plan slice'
+expect_line wrap10 '^FAIL EMPTY_SLICE S10'
 
 # --- usage errors: exit 2 ---------------------------------------------------
 new_case amend-bad; write_plan; standard_commits

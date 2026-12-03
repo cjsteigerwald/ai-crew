@@ -28,8 +28,8 @@
 #
 # Path entries are comma-separated; a backticked entry is taken whole, otherwise
 # its first word. An entry ending in `/` covers everything beneath it; other
-# entries may use the globs `*` (which also crosses `/`) and `?`; `[` and `]`
-# are literal, as in `app/[id]/page.tsx`. `none` / `n/a` are ignored.
+# entries may use the globs `*` (which also crosses `/`) and `?`; `[`, `]` and
+# `\` are literal, as in `app/[id]/page.tsx`. `none` / `n/a` are ignored.
 #
 # Amendment lines (anything else in the file is ignored, except a malformed
 # `A-<n>:` line, which is a usage error):
@@ -164,7 +164,7 @@ pat_match() {
     */) case "$1" in "$2"*) return 0 ;; esac; return 1 ;;
   esac
   local pat
-  pat="$(printf '%s' "$2" | sed 's/\[/\\[/g')"   # [ is literal, not a class
+  pat="$(printf '%s' "$2" | sed 's/[\\[]/\\&/g')"   # \ and [ are literal
   # shellcheck disable=SC2254 # the pattern is a glob on purpose
   case "$1" in $pat) return 0 ;; esac
   return 1
@@ -186,7 +186,8 @@ git -C "$WT" log --no-merges --reverse \
 while IFS="$(printf '\t')" read -r sha tag; do
   [ -n "$sha" ] || continue
   short="$(git -C "$WT" rev-parse --short "$sha")"
-  tag="$(printf '%s' "$tag" | tr -d ' \t\r')"
+  # trim the ends only: an unfolded `S1` + ` 0` stays `S1 0`, never `S10`
+  tag="$(printf '%s' "$tag" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/[[:space:]]*,[[:space:]]*/,/g')"
   while IFS="$(printf '\t')" read -r mp msl; do
     [ "$sha" = "$mp" ] && tag="$msl"
   done < "$MAPS"
