@@ -242,6 +242,20 @@ expect_line merge '^FAIL OUT_OF_PLAN evil\.sh .*merge'
 expect_no_line merge 'side\.txt'
 expect_no_line merge 'UNTAGGED'
 
+# --- a submodule pointer added only by a merge, with diff.ignoreSubmodules=all ---
+new_case submod; write_plan; standard_commits
+git -C "$REPO" config diff.ignoreSubmodules all
+git -C "$REPO" checkout -q -b side2 "$BASE"
+echo s > "$REPO/s.txt"; git -C "$REPO" add -A; git -C "$REPO" commit -q -m s2
+git -C "$REPO" checkout -q main
+git -C "$REPO" merge -q --no-ff --no-commit side2 >/dev/null 2>&1
+git -C "$REPO" update-index --add --cacheinfo "160000,$BASE,vendor/sub"
+git -C "$REPO" commit -q -m "merge side2"
+BASE="$(git -C "$REPO" rev-parse side2)"
+run -
+expect_rc submod 1
+expect_line submod '^FAIL OUT_OF_PLAN vendor/sub .*merge'
+
 # --- a rename reports the unplanned old path too -----------------------------------
 new_case rename; write_plan; standard_commits
 git -C "$REPO" mv README src/a.sh.md
@@ -250,6 +264,35 @@ run -
 expect_rc rename 1
 expect_line rename '^FAIL OUT_OF_PLAN README '
 expect_line rename '^FAIL OUT_OF_PLAN src/a\.sh\.md '
+
+# --- git-quoted file names and literal [ ] in a planned path --------------------
+new_case quoted; write_plan
+# shellcheck disable=SC2016
+sed -i.bak 's#^- Files: docs/guide.md#- Files: docs/guide.md, `app/[id]/page.tsx`#' "$PLAN_DIR/plan.md"
+standard_commits
+commit_files S1 "quoted" 'tests/fixtures/a/q"b\c.json'
+commit_files S2 "bracket" 'app/[id]/page.tsx'
+run -
+expect_rc quoted 0
+expect_no_line quoted 'OUT_OF_PLAN|UNTOUCHED'
+
+# --- a file added then removed on the branch is still reported ------------------
+new_case addrm; write_plan; standard_commits
+commit_files S1 "add tmp" tmp.sh
+git -C "$REPO" rm -q tmp.sh; git -C "$REPO" commit -q -m "rm tmp" -m "Slice: S1"
+run -
+expect_rc addrm 1
+expect_line addrm '^FAIL OUT_OF_PLAN tmp\.sh '
+
+# --- a wrapped trailer value is not a valid slice -------------------------------
+new_case wrap; write_plan; standard_commits
+printf 'x\n' >> "$REPO/src/a.sh"; git -C "$REPO" add -A
+git -C "$REPO" commit -q -m "wrapped" -m "Slice: S1
+ continued"
+run -
+expect_rc wrap 1
+expect_line wrap '^FAIL UNTAGGED [0-9a-f]+: Slice: S1continued is not a plan slice'
+expect_no_line wrap 'fatal|UNTAGGED :'
 
 # --- usage errors: exit 2 ---------------------------------------------------
 new_case amend-bad; write_plan; standard_commits
@@ -268,6 +311,11 @@ done
 printf 'A-1: commit %s Slice: S1: a (owner, d)\nA-2: commit %s Slice: S2: b (owner, d)\n' "$FULL" "$FULL" > "$PLAN_DIR/amendments.md"
 run "$PLAN_DIR/amendments.md"
 expect_rc "amend-bad conflicting" 2
+# a ref named like a sha prefix must not stand in for the commit
+git -C "$REPO" tag deadbee "$BASE"
+printf 'A-1: commit deadbee Slice: S1: ref, not a sha (owner, d)\n' > "$PLAN_DIR/amendments.md"
+run "$PLAN_DIR/amendments.md"
+expect_rc "amend-bad ref-name" 2
 
 new_case notanc; write_plan; standard_commits
 git -C "$REPO" checkout -q -b other "$BASE"

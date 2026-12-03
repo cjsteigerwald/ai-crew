@@ -132,8 +132,13 @@ if [ "$AMEND" != "-" ]; then
           usage "malformed amendment $id (want commit <7+ hex> Slice: <slice>:): $line"
         fi
         [ "$sl" = docs ] || is_slice "$sl" || usage "amendment $id names unknown slice $sl"
-        full="$(git -C "$WT" rev-parse --verify --quiet "$sha^{commit}" 2>&1)" \
+        # stdout only: a git warning on stderr must not become part of the sha
+        full="$(git -C "$WT" rev-parse --verify --quiet "$sha^{commit}")" \
           || usage "amendment $id: $sha is not exactly one commit"
+        # a ref (tag, branch) named like the prefix resolves elsewhere: reject it
+        case "$full" in "$sha"*) ;; *) usage "amendment $id: $sha names a ref, not a commit sha" ;; esac
+        printf '%s' "$full" | grep -qE '^([0-9a-f]{40}|[0-9a-f]{64})$' \
+          || usage "amendment $id: $sha did not resolve to one object id"
         prev="$(awk -F'\t' -v s="$full" '$1 == s { print $2 }' "$MAPS")"
         [ -z "$prev" ] || [ "$prev" = "$sl" ] || usage "amendment $id maps $sha to $sl, an earlier line to $prev"
         printf '%s\t%s\n' "$full" "$sl" >> "$MAPS"
@@ -153,6 +158,7 @@ fi
 
 # pat_match <file> <pattern>
 pat_match() {
+  [ "$1" = "$2" ] && return 0
   case "$2" in
     */) case "$1" in "$2"*) return 0 ;; esac; return 1 ;;
   esac
@@ -171,7 +177,7 @@ owners() {
 # --- walk commits ------------------------------------------------------------
 TAGGED="$TMPD/tagged"; : > "$TAGGED"
 git -C "$WT" log --no-merges --reverse \
-  --format='%H%x09%(trailers:key=Slice,valueonly,separator=%x2C)' "$BASE..$HEAD" > "$TMPD/commits" \
+  --format='%H%x09%(trailers:key=Slice,valueonly,unfold,separator=%x2C)' "$BASE..$HEAD" > "$TMPD/commits" \
   || usage "git log failed for $BASE..$HEAD"
 
 while IFS="$(printf '\t')" read -r sha tag; do
@@ -194,8 +200,8 @@ while IFS="$(printf '\t')" read -r sha tag; do
     esac
   fi
 
-  git -C "$WT" -c core.quotePath=false diff-tree --no-renames --no-commit-id --name-only -r "$sha" > "$TMPD/files"
-  while IFS= read -r f; do
+  git -C "$WT" -c core.quotePath=false diff-tree -z --no-renames --ignore-submodules=none --no-commit-id --name-only -r "$sha" > "$TMPD/files"
+  while IFS= read -r -d '' f; do
     [ -n "$f" ] || continue
     echo "$f" >> "$CHANGED"
     case "$f" in "docs/specs/$DOCKEY-"*) continue ;; esac
@@ -214,9 +220,9 @@ done < "$TMPD/commits"
 # Merge commits are skipped above, so a file a merge alone introduced (a
 # conflict resolution or an extra staged edit) is caught here: every file in
 # the endpoint diff must be exempt or planned, too.
-git -C "$WT" -c core.quotePath=false diff --no-renames --name-only "$BASE" "$HEAD" > "$TMPD/endpoint" \
+git -C "$WT" -c core.quotePath=false diff -z --no-renames --ignore-submodules=none --name-only "$BASE" "$HEAD" > "$TMPD/endpoint" \
   || usage "git diff failed for $BASE $HEAD"
-while IFS= read -r f; do
+while IFS= read -r -d '' f; do
   [ -n "$f" ] || continue
   case "$f" in "docs/specs/$DOCKEY-"*) continue ;; esac
   grep -qxF -- "$f" "$SEEN_OOP" && continue
