@@ -71,6 +71,11 @@ Every brief contains:
 
 - **Answer** an `OWNER QUESTION:` from context you already hold, and send the answer back. Take to the user only facts and decisions only they have: ownership, scope, merge order, anything outward-facing.
 - **Batch** what one worker found for another (glossary terms, repo-map edges from an audit) into one message, so the receiver runs one review round.
+- **Context budget.** At each `DONE:`, `OWNER QUESTION:` or relay, read this thread's context use and each running `t3_thread_launch` child's. The budget per thread is the one your user instructions or memory give; with none set, use 150K tokens. T3 exposes no tool for it, so query its state DB read-only, never read-write (the schema is internal to T3 and may change):
+  ```
+  sqlite3 -readonly "file:$HOME/.t3/userdata/statev2.sqlite?mode=ro" "select json_extract(payload_json,'$.contextUsage.usedTokens'), json_extract(payload_json,'$.contextUsage.maxTokens') from orchestration_v2_projection_provider_threads where thread_id='<threadId>' and json_extract(payload_json,'$.contextUsage') is not null order by updated_at desc limit 1;"
+  ```
+  If the query fails or returns nothing, use the last usage entry in that thread's session transcript; if that is unavailable too, tell the owner which thread could not be read. When this thread is over budget, hand off by the "Resuming" protocol. When a child is over budget, tell it (`t3_thread_send`, mode `queue`) to finish its current step, then write a worker handoff and continue in a fresh thread, with its first `t3_thread_send` here naming the fresh threadId; update its worker record to the fresh thread. Record the readings in the handoff checklist's `Context at handoff` line.
 - **Verify** before acting on a claim: re-run its pass/fail check yourself, or have a worker read the file on the default branch (`git show origin/<default>:<path>` after a fetch), since a local clone may sit on a feature branch.
 - **Explain** to the user what a script or file does, from a worker's report, before you propose a change to it.
 - **Confirm** a vague instruction with the user before acting on a guess.
@@ -145,6 +150,7 @@ The **new** coordinator does step 5 and finishes the protocol:
 ## Handoff checklist
 
 Old coordinator: <old thread link>
+Context at handoff (section 4): <thread link>: <usedTokens>/<maxTokens> or <unread: reason> (this thread and each running child)
 
 - [ ] old: note written (step 1)
 - [ ] old: resume memory saved: "continue <slug>" (step 2)

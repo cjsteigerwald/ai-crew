@@ -418,6 +418,7 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      ## Handoff checklist
 
      Old runner: <this thread's link>
+     Context at handoff: <usedTokens>/<maxTokens> or <unread: reason>
 
      - [ ] old: handoff.md written; resume memory saved or skipped (step 6)
      - [ ] old: fresh thread launched: <fresh thread link | launch failed: error>
@@ -436,8 +437,13 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      with the date and 1-2 lines of state. Add or refresh its line in that directory's
      `MEMORY.md` index. With no memory directory, skip this and say so.
    - Log `step 6 | handoff written | head <sha> | handoff <path> memory <path or "skipped: no memory directory">`.
-   - Ask ONE question (**Controls**): continue in this thread (Recommended while this thread's
-     context is still small), or launch a fresh thread. Skip counts as this thread.
+   - Read this thread's context use with the **Context budget** check in
+     `dev-workflow:coordinate-threads` section 4 (read-only query, same fallbacks and budget,
+     150K tokens when none is set) and write the reading on the checklist's `Context at handoff`
+     line.
+   - Ask ONE question (**Controls**): continue in this thread (Recommended while the reading is
+     under budget), or launch a fresh thread (Recommended once it is over budget, or when it
+     could not be read). Skip counts as the Recommended option.
    - **This thread:** log the choice and go to step 7.
    - **Fresh thread:** first log `step 6 | handoff: launching fresh thread | head <sha> |`,
      then `t3_thread_launch` in the coordinator home's T3 project (`t3_project_list`) with the
