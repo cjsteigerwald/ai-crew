@@ -409,32 +409,69 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      Then the state a fresh thread needs: absolute paths of `requirements.md` (its Run log
      included), `plan.md` and `snapshot.md`; the run branch `<docKey lowercase>/main` (created
      in step 7); the sub-issues (and a Jira item's GitHub parent); the Config values; this
-     thread's link; the coordinator's threadId, when the run has one.
+     thread's link; the coordinator's threadId, when the run has one. Right after the role line,
+     add the `## Handoff checklist` below, trimmed from the `dev-workflow:coordinate-threads`
+     "Resuming" template to what an intake runner does; tick each line as it completes, and keep
+     both in step when either changes. It matters only on the **Fresh thread** path; on
+     **This thread** leave it unticked.
+     ```markdown
+     ## Handoff checklist
+
+     Old runner: <this thread's link>
+     Context at handoff: <usedTokens>/<maxTokens> or <unread: reason>
+
+     - [ ] old: handoff.md written; resume memory saved or skipped (step 6)
+     - [ ] old: fresh thread launched: <fresh thread link | launch failed: error>
+     - [ ] old: fresh thread pinned
+     - [ ] old: re-pointed <helper thread link>: <sent | error> (one line per helper)
+     - [ ] old: handoff done; releasing the Owner lock
+     - [ ] new: lock claimed (Takeover); pinned (step 0 backstop); old line marked forwarding
+     - [ ] new: gap check of the old thread done; anything unhandled handled
+     - [ ] new: re-sent "Coordinator moved" where a re-point failed or never went out (or: none needed)
+     - [ ] new: ACK from <helper thread link>: <acked | re-sent | owner told> (one line per helper)
+     - [ ] new: old thread unpinned, then settled; user told it is ready to delete (caveat until drained)
+     - [ ] new: old thread drained; its active-coordinators.md line removed; deleted, or user told "ready to delete now"
+     ```
    - When the harness gives this session a memory directory, write a resume memory there named
      `<docKey lowercase>`: "continue <docKey>" resumes pstack-intake from `<handoff.md path>`,
      with the date and 1-2 lines of state. Add or refresh its line in that directory's
      `MEMORY.md` index. With no memory directory, skip this and say so.
    - Log `step 6 | handoff written | head <sha> | handoff <path> memory <path or "skipped: no memory directory">`.
-   - Ask ONE question (**Controls**): continue in this thread (Recommended while this thread's
-     context is still small), or launch a fresh thread. Skip counts as this thread.
+   - Read this thread's context use with the **Context budget** check in
+     `dev-workflow:coordinate-threads` section 4 (read-only query, same fallbacks, same budget:
+     20% of the window by default, or the fraction or token count the user sets) and write the reading on the checklist's `Context at handoff`
+     line.
+   - Ask ONE question (**Controls**): continue in this thread (Recommended while the reading is
+     under budget), or launch a fresh thread (Recommended once it is over budget, or when it
+     could not be read). Skip counts as the Recommended option.
    - **This thread:** log the choice and go to step 7.
    - **Fresh thread:** first log `step 6 | handoff: launching fresh thread | head <sha> |`,
      then `t3_thread_launch` in the coordinator home's T3 project (`t3_project_list`) with the
      brief `continue <docKey>` and the absolute path of `handoff.md`. Before launching, list in
      `handoff.md` every helper thread that reports to this thread (threadId, link, task, open
-     PRs); the fresh thread re-points them (**Takeover**). When this run is a
+     PRs). When this run is a
      coordinator's child (its own brief names a `Coordinator threadId`), also put that line in
      `handoff.md` and the launch brief, so the fresh thread reports to the coordinator as
-     `dev-workflow:coordinate-threads` section 3 describes. When the launch fails,
-     this thread still holds the lock: ask whether to retry it or continue here. As it
-     returns, log `step 6 | handoff: fresh thread <link> | head <sha> |`. Then **Release**
-     the **Owner lock**. The link line is this thread's last write, logged before the release,
-     so nothing is written without the lock. End the turn, still registered. If a helper's
-     late report wakes this thread afterwards, forward it to the fresh thread and do nothing
-     else, as `dev-workflow:coordinate-threads` "Resuming" item 4 describes (the
-     `Forwarded from <old threadId>:` prefix). The new thread
-     runs **Resume** (step 0 first) and **Takeover**, which claims the lock and removes this
-     thread's line.
+     `dev-workflow:coordinate-threads` section 3 describes.
+     **Launch fails:** nothing has moved and this thread still holds the lock. Log
+     `step 6 | handoff: launch failed | head <sha> | <error>`, mark the checklist launch line
+     `launch failed: <error>`, then ask ONE question: retry the
+     launch (repeat this **Fresh thread** bullet from its first log line, so **Takeover**
+     still sees a pending handoff), or continue here (go to step 7).
+     **Launch succeeds:** log `step 6 | handoff: fresh thread <link> | head <sha> |`. Right
+     after it, pin the fresh thread (`t3_thread_organize`, action `pin`, with its threadId; its
+     own step 0 pin stays as a backstop), then re-point every helper `handoff.md` lists, with the
+     message and ACK request `dev-workflow:coordinate-threads` "Resuming" step 4 gives
+     (`t3_thread_send`, mode `queue`, "Coordinator moved: report to `<fresh threadId>`" … reply
+     `ACK coordinator moved`). Tick the matching checklist lines (each helper's with `sent` or
+     the send's error), then `old: handoff done`. Then **Release** the **Owner lock**. The
+     checklist ticks are this thread's last writes, made before the release, so nothing is
+     written without the lock. End the
+     turn, still registered. If a helper's late report wakes this thread afterwards, forward it
+     to the fresh thread and do nothing else (the `Forwarded from <old threadId>:` prefix of
+     "Resuming" step 4). The new thread
+     runs **Resume** (step 0 first) and **Takeover**, which claims the lock and marks this
+     thread's `active-coordinators.md` line as forwarding until close-out.
    - **Continue here** (the user comes back to this thread after a release): **Claim** the
      lock first. When the claim fails, another thread owns the run: tell the user which (its
      link from `<lock>/owner`) and stop. When it succeeds, re-read the Run log; when another
@@ -757,9 +794,13 @@ Resume runs step 0 first: pin and register this thread, and check `gh`.
 
 Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |` when
 another thread held the run before, and remove that thread's line from
-`<handoffs_dir>/active-coordinators.md` (step 0 registered this one). After a pending-handoff
-takeover, re-point the helpers `handoff.md` lists, as `dev-workflow:coordinate-threads`
-"Resuming" describes, before any other action.
+`<handoffs_dir>/active-coordinators.md` (step 0 registered this one); after a pending-handoff
+takeover, mark it `forwarding to <this thread's link>` instead, and remove it at close-out. After a pending-handoff
+takeover, run the gap check in `dev-workflow:coordinate-threads` "Resuming" step 5 before any other
+action: the old thread already re-pointed the helpers `handoff.md` lists (step 6),
+so re-send "Coordinator moved" only to a helper whose re-point the Run log, `handoff.md` or the
+old thread shows failed or never went out. Record helper ACKs and close out the old thread as
+"Resuming" step 5 says, ticking the `new:` lines of the `handoff.md` checklist as each completes.
 
 1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`.
    On a diff, apply **Freshness rules** and rewrite the snapshot. If the snapshot file is missing,
