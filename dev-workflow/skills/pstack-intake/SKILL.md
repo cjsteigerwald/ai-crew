@@ -726,7 +726,7 @@ never remove this thread's own checkout.
    says otherwise.
 10. Log `<date time> | step 12 | cleanup | head <default branch sha> | removed <paths>; kept <paths and reasons>`
    in the handoff doc's Run log, and report the same list to the user, with any thread links
-   the user must delete in T3.
+   `t3-delete-thread` could not delete.
 
 ## Review tiers
 
