@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse gate on Agent|Task and T3's delegate_task: no lane runs on the frontier tier.
+"""PreToolUse gate on Agent|Task and T3's child-starting tools: model-tier rules.
 
 Rules for Agent|Task (see the crew-gates README, § Worker lane ladder):
   - model == FRONTIER (alias or full id)  -> deny unless subagent_type is EXEMPT
@@ -8,13 +8,20 @@ Rules for Agent|Task (see the crew-gates README, § Worker lane ladder):
   - anything else (haiku/sonnet/absent)    -> allow; the env default and lane
                                               frontmatter pick the tier
 Tier ALIASES only; never a dated model id.
-Rules for mcp__t3-code__delegate_task:
-  - no `target.model`                      -> deny (child would inherit the parent model);
-                                              CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL=off
-                                              turns off this rule only
-  - `target.model` names FRONTIER, or the  -> deny, whatever the provider fields say
-    floating aliases default/best
-  - anything else (opus, other providers)  -> allow
+
+Rules for T3's mcp__t3-code__delegate_task, mcp__t3-code__t3_thread_launch and
+mcp__t3-code__create_threads ("Fable must be explicit"):
+  - the child names a model                -> allow, Fable included: an explicit choice
+                                              is visible in the transcript
+  - the child names `default` / `best` on  -> deny: an alias that can resolve to the
+    the Claude provider                       frontier tier is not an explicit choice
+  - no model, another provider named       -> allow: that provider's default runs, not
+                                              the parent's model
+  - no model, Claude (or no) provider      -> the child runs on the parent's model: deny
+                                              when that is FRONTIER, else allow. Parent
+                                              model = newest main-session assistant
+                                              `message.model` in the transcript; unknown
+                                              -> allow (fail open)
 Fails open on any internal error.
 Off switch: CLAUDE_LANE_MODEL_GATE=off.
 """
@@ -25,12 +32,16 @@ import sys
 
 FRONTIER = "fable"                       # tier alias; full ids look like claude-fable-*
 DEFAULT_VERIFIER = "fresh-verifier"      # exempt by name; its frontmatter pins the model
-DELEGATE_TASK = "mcp__t3-code__delegate_task"   # T3 Code's child-agent tool
-# Aliases that resolve per account and can land on the frontier tier; delegate_task
-# must name a fixed model instead.
-FLOATING_ALIASES = {"default", "best"}
-REQUIRE_MODEL_ENV = "CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL"   # "off" drops that rule only
 RE_ESCALATE = re.compile(r"^\s*escalate:\s*\S", re.I | re.M)
+
+# T3 Code's child-starting tools.
+DELEGATE_TASK = "mcp__t3-code__delegate_task"
+THREAD_LAUNCH = "mcp__t3-code__t3_thread_launch"
+CREATE_THREADS = "mcp__t3-code__create_threads"
+# Aliases that resolve per account on the Claude provider and can land on the frontier
+# tier. Other providers use `default` as a real model id, so only Claude is checked.
+FLOATING_ALIASES = {"default", "best"}
+TRANSCRIPT_TAIL_BYTES = 512 * 1024       # parent-model scan reads at most this much
 
 
 def load_exempt():
@@ -76,54 +87,105 @@ def deny(reason: str) -> None:
     }}))
 
 
-def delegate_task_model(ti: dict) -> str:
-    """`target.model` of a T3 `delegate_task` call, stripped, or "" when absent.
-    `target` is an object, or the same object JSON-encoded as a string (T3 accepts both)
-    (schema: target.{model, providerInstanceId, driverKind, options, environmentId,
-    projectId}). A non-object, undecodable or model-less target yields ""."""
-    target = ti.get("target")
-    if isinstance(target, str):
+# --- T3 child-starting tools ------------------------------------------------------
+
+def _as_object(value):
+    """T3 accepts a target either as an object or as the same object JSON-encoded as a
+    string. Returns the object, or None for anything else."""
+    if isinstance(value, str):
         try:
-            target = json.loads(target)
+            value = json.loads(value)
         except ValueError:
-            target = None
-    model = target.get("model") if isinstance(target, dict) else None
-    return model.strip() if isinstance(model, str) else ""
+            return None
+    return value if isinstance(value, dict) else None
 
 
-def check_explicit_model(model: str) -> bool:
-    """Rule: delegate_task must name `target.model`; without it the child silently
-    inherits the parent's model. Separate from the frontier check so it can be relaxed
-    on its own: CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL=off turns only this rule off.
-    Returns True when it denied."""
-    if model or os.environ.get(REQUIRE_MODEL_ENV, "").lower() == "off":
-        return False
-    deny("lane-model-gate: `delegate_task` needs an explicit `target.model`; without "
-         "it the child inherits this session's model. Add `target: {model: "
-         "\"claude-opus-5-5\"}` (or the provider's model id from "
-         "`orchestrator_capabilities`, e.g. sonnet or a Codex model). The frontier "
-         f"tier (`{FRONTIER}`) is not allowed.")
-    return True
+def _text(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
 
 
-def check_frontier_model(model: str) -> bool:
-    """Rule: delegate_task may not name the frontier tier, or an alias that can resolve
-    to it, whatever the provider fields say. It checks full model ids and the aliases
-    that can reach the frontier tier (`fable`, `default`, `best`). Every other model (opus, sonnet, other providers') passes. Returns True
-    when it denied."""
-    if not (FRONTIER in model.lower() or model.lower() in FLOATING_ALIASES):
-        return False
-    deny(f"lane-model-gate: `delegate_task` may not start a child on the frontier "
-         f"tier, or on an alias that can resolve to it (`{model}`). Set "
-         f"`target.model` to a fixed Opus or lower model, e.g. `claude-opus-5-5`, "
-         f"or another provider's model.")
-    return True
+def child_specs(tool: str, ti: dict):
+    """(model, provider) for each child the call would start; "" when not given.
+    Schemas (read from the loaded T3 tools, 2026-12-03):
+      delegate_task  target: {model, providerInstanceId, driverKind, options, ...}
+      create_threads threads[]: {target: <same as delegate_task>, prompt, title, ...}
+      t3_thread_launch modelSelection: {model (required), provider, instanceId, options}
+    An absent target / modelSelection means the child inherits the parent's model."""
+    if tool == THREAD_LAUNCH:
+        sel = _as_object(ti.get("modelSelection")) or {}
+        return [(_text(sel.get("model")),
+                 _text(sel.get("instanceId")) or _text(sel.get("provider")))]
+    if tool == CREATE_THREADS:
+        threads = ti.get("threads")
+        items = threads if isinstance(threads, list) else []
+        targets = [(_as_object(t.get("target")) if isinstance(t, dict) else None)
+                   for t in items] or [None]
+    else:
+        targets = [_as_object(ti.get("target"))]
+    specs = []
+    for target in targets:
+        target = target or {}
+        specs.append((_text(target.get("model")),
+                      _text(target.get("providerInstanceId")) or _text(target.get("driverKind"))))
+    return specs
 
 
-def gate_delegate_task(ti: dict) -> None:
-    """T3 `delegate_task`: two independent rules, first deny wins."""
-    model = delegate_task_model(ti)
-    check_explicit_model(model) or check_frontier_model(model)
+def is_claude_provider(provider: str) -> bool:
+    """No provider means the parent's, and hooks run only in Claude sessions. T3's
+    Claude provider instance is `claudeAgent` (orchestrator_capabilities, 2026-12-03)."""
+    return not provider or "claude" in provider.lower()
+
+
+def parent_model(transcript) -> str:
+    """Model of the session making the call: the newest main-session (non-sidechain)
+    assistant record's `message.model` in the transcript tail. "" when unknown.
+    ANTHROPIC_MODEL is NOT used: a probe on 2026-12-03 showed a haiku delegate_task
+    child with ANTHROPIC_MODEL=claude-opus-5-5."""
+    if not isinstance(transcript, str) or not os.path.isfile(transcript):
+        return ""
+    with open(transcript, "rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        size = fh.tell()
+        fh.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
+        lines = fh.read().splitlines()
+    for raw in reversed(lines):
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or rec.get("type") != "assistant" or rec.get("isSidechain"):
+            continue
+        msg = rec.get("message")
+        model = msg.get("model") if isinstance(msg, dict) else None
+        if isinstance(model, str) and model.strip() and not model.startswith("<"):
+            return model.strip()
+    return ""
+
+
+def gate_t3_child(tool: str, ti: dict, transcript) -> None:
+    """Fable must be explicit: deny only a child that would reach the frontier tier
+    without naming it."""
+    short = tool.rsplit("__", 1)[-1]
+    inherited = None                     # parent model, read at most once
+    for model, provider in child_specs(tool, ti):
+        if model:
+            if is_claude_provider(provider) and model.lower() in FLOATING_ALIASES:
+                deny(f"lane-model-gate: `{short}` names `{model}`, an alias that can "
+                     f"resolve to the frontier tier. Name the model, e.g. "
+                     f"`claude-opus-5-5` (or `claude-fable-5-2` if you mean Fable).")
+                return
+            continue
+        if not is_claude_provider(provider):
+            continue                     # that provider's default, not the parent's model
+        if inherited is None:
+            inherited = parent_model(transcript)
+        if FRONTIER in inherited.lower():
+            field = "modelSelection.model" if tool == THREAD_LAUNCH else "target.model"
+            deny(f"lane-model-gate: `{short}` names no model, so the child would inherit "
+                 f"this session's frontier-tier model (`{inherited}`). Fable must be "
+                 f"explicit: set `{field}`, e.g. `claude-opus-5-5`, or `{inherited}` if "
+                 f"you mean it.")
+            return
 
 
 def main() -> int:
@@ -131,9 +193,9 @@ def main() -> int:
         return 0
     payload = json.loads(sys.stdin.read() or "{}")
     tool = payload.get("tool_name")
-    if tool == DELEGATE_TASK:
+    if tool in (DELEGATE_TASK, THREAD_LAUNCH, CREATE_THREADS):
         ti = payload.get("tool_input")
-        gate_delegate_task(ti if isinstance(ti, dict) else {})
+        gate_t3_child(tool, ti if isinstance(ti, dict) else {}, payload.get("transcript_path"))
         return 0
     if tool not in ("Agent", "Task"):
         return 0

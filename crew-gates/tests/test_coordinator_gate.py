@@ -107,7 +107,14 @@ class Base(unittest.TestCase):
         self.assertTrue(reason.startswith(
             "coordinator-gate: this session is a coordinator (coordinate-threads is "
             "loaded). "), reason)
-        self.assertIn("Hand it to a worker (delegate_task or t3_thread_launch).", reason)
+        # Reads (Read/Grep/Glob) are routed to the read-only Agent lanes only; anything
+        # else names those lanes for lookups and a worker for edits.
+        self.assertIn("claude-crew:claude-scout", reason)
+        if "Send the lookup to a read-only Agent lane" in reason:
+            self.assertNotIn("delegate_task", reason)
+        else:
+            self.assertIn("hand edits and other work to a worker (delegate_task or "
+                          "t3_thread_launch).", reason)
         self.assertIn('by sending a line "coordinator: solo"', reason)
         self.assertIn("CLAUDE_COORDINATOR_GATE=off", reason)
         if fragment:
@@ -141,6 +148,13 @@ class Activation(Base):
 
     def test_active_via_skill_tool_use(self):
         self.assertDenied(self.repo_read())
+
+    def test_read_denial_routes_to_agent_read_lanes(self):
+        # A blocked read points at claude-scout / claude-reader, never delegate_task.
+        self.assertDenied(self.repo_read(),
+                          "Send the lookup to a read-only Agent lane: claude-crew:claude-scout")
+        self.assertDenied(self.run_hook("Write", {"file_path": os.path.join(self.repo, "a")}),
+                          "hand edits and other work to a worker")
 
     def test_active_via_plugin_qualified_skill(self):
         for name in ("home:coordinate-threads", "dev-workflow:coordinate-threads"):

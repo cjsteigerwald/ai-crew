@@ -121,6 +121,8 @@ import uuid
 # is censored -- blocked and delegated reads are missing and true demand is higher.
 # Re-measure before retuning: /tmp/calib.py in the round-4 session, or re-derive from
 # is_read_shaped over ~/.claude/projects/*/*.jsonl.
+# T3CODE_THREAD_ID prefix of a T3 `delegate_task` child (see Rule 3 in main()).
+T3_DELEGATE_CHILD_PREFIX = "thread:delegated-task:"
 DEFAULT_CALLS = 8
 DEFAULT_BYTES = 35000
 SOLO_CALLS = 25
@@ -655,6 +657,10 @@ def main():
         allow("subagent invocation (agent_id or agent_type present)")
     if isinstance(transcript, str) and "/subagents/" in transcript:
         allow("subagent transcript path")
+    # A T3 `delegate_task` child is a leaf worker, so it reads like a subagent. Signal
+    # and probe evidence: see delegation-gate.py, the same check.
+    if os.environ.get("T3CODE_THREAD_ID", "").startswith(T3_DELEGATE_CHILD_PREFIX):
+        allow("T3 delegate_task child")
 
     tool = payload.get("tool_name")
     tool_input = payload.get("tool_input")

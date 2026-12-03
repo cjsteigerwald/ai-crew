@@ -238,9 +238,19 @@ def allow(reason=""):
     sys.exit(0)
 
 
-def deny(what):
+READ_TOOLS = ("Read", "Grep", "Glob")
+
+
+def deny(what, tool=None):
+    if tool in READ_TOOLS:
+        route = ("Send the lookup to a read-only Agent lane: claude-crew:claude-scout to "
+                 "find things, claude-crew:claude-reader to digest them")
+    else:
+        route = ("Send a lookup or digest to a read-only Agent lane (claude-crew:claude-scout "
+                 "/ claude-crew:claude-reader); hand edits and other work to a worker "
+                 "(delegate_task or t3_thread_launch)")
     reason = (f"{GATE}: this session is a coordinator ({SKILL} is loaded). {what}. "
-              "Hand it to a worker (delegate_task or t3_thread_launch). The user can lift "
+              f"{route}. The user can lift "
               "this for one turn by sending a line \"coordinator: solo\", or for the "
               "session with CLAUDE_COORDINATOR_GATE=off.")
     print(json.dumps({"hookSpecificOutput": {
@@ -1162,7 +1172,7 @@ def main():
         allow("not a coordinator session")
     if overridden(records, dg):
         allow("coordinator: solo in the latest user message")
-    deny(why)
+    deny(why, tool)
 
 
 if __name__ == "__main__":
