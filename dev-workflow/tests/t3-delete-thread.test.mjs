@@ -51,9 +51,25 @@ function makeWorld({ threads = {}, issue = "ok", revoke = "ok", verify = "ok" } 
       return { code: 0, stdout: `${id}\nstatus: completed\n> verify it says "no longer available"\n`, stderr: "" };
     }
     if (a.startsWith("auth session issue")) {
+      world.label = args[args.indexOf("--label") + 1];
+      const full = JSON.stringify({ sessionId: SESSION_ID, token: TOKEN, method: "bearer-access-token" }, null, 2);
       if (issue === "fail") return { code: 1, stdout: "", stderr: "server says no\n" };
+      // Timed out mid-print: exit non-zero with the JSON cut short.
+      if (issue === "truncated") return { code: 1, stdout: full.slice(0, full.indexOf('"method"')), stderr: "" };
       if (issue === "no-id") return { code: 0, stdout: JSON.stringify({ token: TOKEN }), stderr: "" };
-      return { code: 0, stdout: JSON.stringify({ sessionId: SESSION_ID, token: TOKEN, method: "bearer-access-token" }), stderr: "" };
+      return { code: 0, stdout: full, stderr: "" };
+    }
+    if (a === "auth session list --json") {
+      if (world.listFails) return { code: 1, stdout: "", stderr: "list failed\n" };
+      return {
+        code: 0,
+        stdout: JSON.stringify([
+          { sessionId: "sess-orphan", client: { label: world.label, deviceType: "bot" } },
+          { sessionId: "sess-other", client: { label: "t3-delete-thread-someone-else", deviceType: "bot" } },
+          { sessionId: "sess-desktop", client: { label: "T3 Code Desktop" } },
+        ]),
+        stderr: "",
+      };
     }
     if (a.startsWith("auth session revoke")) {
       return revoke === "ok"
@@ -64,6 +80,7 @@ function makeWorld({ threads = {}, issue = "ok", revoke = "ok", verify = "ok" } 
     return { code: 2, stdout: "", stderr: `unexpected call: ${cmd} ${a}\n` };
   };
   world.issued = () => world.calls.filter((c) => c.slice(1, 4).join(" ") === "auth session issue").length;
+  world.listed = () => world.calls.filter((c) => c.slice(1, 4).join(" ") === "auth session list").length;
   world.revoked = () => world.calls.filter((c) => c.slice(1, 4).join(" ") === "auth session revoke").map((c) => c[4]);
   return world;
 }
@@ -122,6 +139,7 @@ function deps(world, extra = {}) {
       exec: world.exec,
       stdout: io.stdout,
       stderr: io.stderr,
+      outputStreams: {},
       tmpdir: tmp,
       sleep: async () => {},
       signals: new EventEmitter(),
@@ -324,7 +342,8 @@ test("run: deletes a batch with one session, revokes it, never prints the token"
   const reqs = log.sent.filter((s) => s._tag === "Request");
   assert.deepEqual(reqs.map((r) => [r.id, r.payload.threadId, r.payload.onlyIfUnused]), [["1", "a", true], ["2", "b", true]]);
   const issue = world.calls.find((c) => c[3] === "issue");
-  assert.deepEqual(issue.slice(1), ["auth", "session", "issue", "--scope", "orchestration:read", "--scope", "orchestration:operate", "--ttl", "30m", "--label", "t3-delete-thread", "--json"]);
+  assert.deepEqual(issue.slice(1), ["auth", "session", "issue", "--scope", "orchestration:read", "--scope", "orchestration:operate", "--ttl", "30m", "--label", "t3-delete-thread-cmd-0001", "--json"]);
+  assert.equal(world.listed(), 0, "a clean issue never lists sessions");
   assert.ok(!a.io.out.includes(TOKEN) && !a.io.err.includes(TOKEN));
 });
 
@@ -418,22 +437,101 @@ test("readThread/verifyDeleted: only a non-zero exit with the CLI's stderr line 
   assert.match((await m.readThread(ex(down), "t3", "x")).detail, /ECONNREFUSED/);
 });
 
-test("run: issue failure fails every candidate; nothing to revoke", async () => {
+test("run: a failed issue with no output revokes the session found by this run's label", async () => {
   const world = makeWorld({ threads: { a: thread("a") }, issue: "fail" });
   const { deps: d, io } = deps(world);
   assert.equal(await m.run(["a"], d), 1);
   assert.match(io.err, /could not issue a session: server says no/);
   assert.equal(io.out, "failed a: could not issue a session\n");
-  assert.deepEqual(world.revoked(), []);
+  assert.equal(world.label, "t3-delete-thread-cmd-0001", "label is unique per run (carries the run's uuid)");
+  assert.equal(world.listed(), 1);
+  assert.deepEqual(world.revoked(), ["sess-orphan"], "only the session with this run's label");
 });
 
-test("run: an issue response without a sessionId is not used", async () => {
+test("run: a timed-out issue with truncated JSON revokes the id it printed", async () => {
+  const world = makeWorld({ threads: { a: thread("a") }, issue: "truncated" });
+  const { FakeWs, log } = makeFakeWs(world, succeed(world));
+  const { deps: d, io } = deps(world, { WebSocketImpl: FakeWs });
+  assert.equal(await m.run(["a"], d), 1);
+  assert.equal(log.constructed.length, 0, "an ambiguous session is never used");
+  assert.deepEqual(world.revoked(), [SESSION_ID]);
+  assert.equal(world.listed(), 0);
+  assert.ok(!io.out.includes(TOKEN) && !io.err.includes(TOKEN));
+});
+
+test("run: an issue response without a sessionId is not used; found by label and revoked", async () => {
   const world = makeWorld({ threads: { a: thread("a") }, issue: "no-id" });
   const { FakeWs, log } = makeFakeWs(world, succeed(world));
   const { deps: d, io } = deps(world, { WebSocketImpl: FakeWs });
   assert.equal(await m.run(["a"], d), 1);
   assert.equal(log.constructed.length, 0);
+  assert.deepEqual(world.revoked(), ["sess-orphan"]);
   assert.ok(!io.out.includes(TOKEN) && !io.err.includes(TOKEN));
+});
+
+test("run: when the label search itself fails, says so and exits 1", async () => {
+  const world = makeWorld({ threads: { a: thread("a") }, issue: "fail" });
+  world.listFails = true;
+  const { deps: d, io } = deps(world);
+  assert.equal(await m.run(["a"], d), 1);
+  assert.match(io.err, /could not list sessions to find one labelled t3-delete-thread-cmd-0001/);
+  assert.deepEqual(world.revoked(), []);
+});
+
+test("issueSession: recovers the id from truncated output, never reports the token as detail", async () => {
+  const r = await m.issueSession(async () => ({ code: 1, stdout: `{\n  "sessionId": "s-9",\n  "token": "${TOKEN}`, stderr: "" }), "t3", "L");
+  assert.equal(r.ok, false);
+  assert.equal(r.sessionId, "s-9");
+  assert.ok(!r.detail.includes(TOKEN));
+});
+
+test("run: guards are re-checked before each delete (a later thread started running)", async () => {
+  const world = makeWorld({ threads: { a: thread("a"), b: thread("b"), c: thread("c") } });
+  const { FakeWs, log } = makeFakeWs(world, (req, ws) => {
+    if (req.payload.threadId === "a") {
+      // After the batch inspection, b starts a run and c is deleted elsewhere.
+      Object.assign(world.threads.b, { status: "running", activeRunId: "run:2" });
+      delete world.threads.c;
+    }
+    succeed(world)(req, ws);
+  });
+  const { deps: d, io } = deps(world, { WebSocketImpl: FakeWs });
+  assert.equal(await m.run(["a", "b", "c"], d), 1);
+  assert.equal(
+    io.out,
+    "deleted a\n" +
+      "refused b: re-checked before delete: running (has an active run, status is running)\n" +
+      "not-found c: re-checked before delete: thread not found; it may already be deleted\n",
+  );
+  assert.deepEqual(log.sent.filter((x) => x._tag === "Request").map((x) => x.payload.threadId), ["a"]);
+  assert.deepEqual(world.revoked(), [SESSION_ID]);
+});
+
+test("run: EPIPE on stdout stops further deletes, revokes, and never writes stdout again", async () => {
+  const world = makeWorld({ threads: { a: thread("a"), b: thread("b") } });
+  const { FakeWs, log } = makeFakeWs(world, succeed(world));
+  const stdoutStream = new EventEmitter();
+  const lines = [];
+  let writesAfterError = 0;
+  let broken = false;
+  const { deps: d } = deps(world, {
+    WebSocketImpl: FakeWs,
+    outputStreams: { stdout: stdoutStream },
+    stdout: (s) => {
+      if (broken) writesAfterError += 1;
+      lines.push(s);
+      if (lines.length === 1) {
+        broken = true;
+        stdoutStream.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+      }
+    },
+  });
+  assert.equal(await m.run(["a", "b"], d), 1);
+  assert.deepEqual(lines, ["deleted a\n"]);
+  assert.equal(writesAfterError, 0);
+  assert.deepEqual(log.sent.filter((x) => x._tag === "Request").map((x) => x.payload.threadId), ["a"]);
+  assert.deepEqual(world.revoked(), [SESSION_ID]);
+  assert.equal(stdoutStream.listenerCount("error"), 0, "listener removed");
 });
 
 test("run: a failed revoke makes the exit non-zero", async () => {
@@ -463,8 +561,8 @@ test("run: mixed outcomes, one line per thread, JSON lines", async () => {
   assert.equal(byId.ok.sequence, 7);
   assert.equal(byId.busy.status, "refused");
   assert.match(byId.busy.reason, /running/);
-  assert.equal(byId.gone.status, "failed");
-  assert.match(byId.gone.reason, /not found/);
+  assert.equal(byId.gone.status, "not-found");
+  assert.match(byId.gone.reason, /may already be deleted/);
   assert.equal(byId["self-thread"].status, "refused");
   assert.equal(byId.bad.status, "failed");
   assert.match(byId.bad.reason, /server defect: kaboom/);
@@ -500,7 +598,7 @@ test("run: a signal mid-batch revokes the session and exits 128+n", async () => 
   assert.equal(exitCode, 143);
   assert.equal(rc, 1);
   assert.deepEqual(world.revoked(), [SESSION_ID], "revoked exactly once");
-  assert.match(io.out, /failed a: interrupted \(SIGTERM\)\nfailed b: interrupted \(SIGTERM\)\n/);
+  assert.match(io.out, /failed a: interrupted \(SIGTERM\)\nfailed b: not attempted: interrupted \(SIGTERM\)\n/);
   assert.deepEqual(fs.readdirSync(tmp), []);
   assert.equal(signals.listenerCount("SIGTERM"), 0, "handlers removed");
 });
@@ -653,6 +751,20 @@ function binEnv(dir, port) {
   };
 }
 
+test("run: an invalid $T3_PORT exits 2 before any session", async () => {
+  const world = makeWorld({ threads: { a: thread("a") } });
+  const { deps: d, io } = deps(world);
+  d.env = { ...d.env, T3_PORT: "nope" };
+  assert.equal(await m.run(["a"], d), 2);
+  assert.match(io.err, /T3_PORT: not a valid port/);
+  assert.equal(world.issued(), 0);
+});
+
+test("USAGE documents side chats and every exit code", () => {
+  assert.match(m.USAGE, /side chats/);
+  for (const re of [/^ {2}0 /m, /^ {2}1 .*revoked/ms, /^ {2}2 .*\$T3_PORT/m, /128\+n/, /143 SIGTERM/, /not-found/]) assert.match(m.USAGE, re);
+});
+
 test("executable: --help exits 0, bad usage exits 2", () => {
   const h = spawnSync(process.execPath, [BIN, "--help"], { encoding: "utf8" });
   assert.equal(h.status, 0);
@@ -684,6 +796,40 @@ test("executable: deletes through the fake server; token absent from output", { 
     assert.ok(!out.includes(TOKEN) && !err.includes(TOKEN));
     const calls = fs.readFileSync(path.join(dir, "calls.log"), "utf8");
     assert.match(calls, /"revoke","sess-sub"/);
+    assert.deepEqual(fs.readdirSync(path.join(dir, "tmp")), []);
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("executable: stdout closed after the first line skips the rest and still revokes", { skip: !hasWebSocket && "needs Node 22+" }, async () => {
+  const dir = fakeCliDir({ a: thread("a"), b: thread("b"), c: thread("c") });
+  const requested = [];
+  const { server, port } = await startWsServer((msg, send) => {
+    if (msg._tag !== "Request") return;
+    requested.push(msg.payload.threadId);
+    const st = JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
+    st.deleted.push(msg.payload.threadId);
+    fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify(st));
+    // Hold b's reply so the reader has closed stdout before b's line is written.
+    setTimeout(() => send({ _tag: "Exit", requestId: msg.id, exit: { _tag: "Success", value: { sequence: 1 } } }), msg.payload.threadId === "a" ? 0 : 300);
+  });
+  try {
+    const child = spawn(process.execPath, [BIN, "a", "b", "c"], { env: binEnv(dir, port) });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (c) => {
+      out += c;
+      if (out.includes("\n")) child.stdout.destroy();
+    });
+    child.stderr.on("data", (c) => (err += c));
+    const code = await new Promise((r) => child.on("close", r));
+    assert.equal(out, "deleted a\n");
+    assert.equal(code, 1, err);
+    assert.doesNotMatch(err, /Unhandled|at .*\(node:/, "no crash trace");
+    assert.deepEqual(requested, ["a", "b"], "c is never dispatched");
+    assert.match(fs.readFileSync(path.join(dir, "calls.log"), "utf8"), /"revoke","sess-sub"/);
     assert.deepEqual(fs.readdirSync(path.join(dir, "tmp")), []);
   } finally {
     server.close();

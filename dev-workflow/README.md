@@ -55,17 +55,33 @@ t3-delete-thread [--dry-run] [--only-if-unused] [--allow-unsettled] [--port N] [
 
 - **Guards** (each refusal is reported per thread): never the caller's own thread
   (`$T3CODE_THREAD_ID`), never a running thread or one with pending approvals or user
-  input, and never an unsettled one unless `--allow-unsettled`.
+  input, and never an unsettled one unless `--allow-unsettled`. They run for the whole
+  batch, then again just before each thread's delete.
+- **Side chats are deleted with their parent.** The server deletes a thread's side
+  chats along with it and cancels their runs. No read-only `t3` command lists side
+  chats (`thread show --json` has no field for them and `thread list` leaves them
+  out), so the guards cannot see them. A thread whose side chat is still working
+  passes the guards, and that side chat's run is cancelled.
 - **`--dry-run`** runs the guards and prints `would-delete` lines. It issues no session.
 - **Session**: one bearer session per batch (`orchestration:read` and
   `orchestration:operate`, 30-minute TTL), with the token kept in a 0600 temp file and
   never printed. It is revoked and the file removed on exit, on failure and on
-  SIGINT/SIGTERM/SIGHUP.
+  SIGINT/SIGTERM/SIGHUP. Each run labels its session uniquely. If the issue fails,
+  times out or prints truncated JSON, the tool revokes the id it can read. When there
+  is none, it revokes any session in `t3 auth session list` that carries the label.
 - **Verification**: a thread counts as deleted only once `t3 thread show <id>` says it
   is no longer available.
-- **Output**: one line per thread, `deleted`, `would-delete`, `refused` or `failed`
-  with a reason. `--json` prints one `{"threadId","status","reason"}` object per line.
-  Exit 0 only when every thread succeeded, 1 otherwise, 2 on bad usage.
+- **Output**: one line per thread, `deleted`, `would-delete`, `refused`, `not-found`
+  (the id does not exist and may already be deleted) or `failed`, with a reason.
+  `--json` prints one `{"threadId","status","reason"}` object per line.
+- **Exit status**:
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | Every thread was deleted (or would be, with `--dry-run`). |
+  | 1 | A thread was not deleted, the session could not be revoked, or stdout or stderr was closed (EPIPE). On EPIPE the remaining deletes are skipped and the session is still revoked. |
+  | 2 | Bad usage, or an invalid `$T3_PORT`. |
+  | 128+n | Stopped by signal n (129 SIGHUP, 130 SIGINT, 143 SIGTERM), after revoking the session. |
 - **Port**: `--port`, else `$T3_PORT`, else the running server's
   `$T3CODE_HOME/userdata/server-runtime.json` (default `~/.t3`), else `lsof`, else 3773.
 

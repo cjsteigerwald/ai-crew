@@ -29,7 +29,13 @@ const USAGE = `Usage: t3-delete-thread [options] <threadId>...
 
 Delete T3 Code threads on the local T3 server. Each thread is refused when it
 is the caller's own thread ($T3CODE_THREAD_ID), is running, has pending
-requests (approvals or user input), or is not settled.
+requests (approvals or user input), or is not settled. The guards run once for
+the batch and again just before each thread's delete.
+
+Side chats: the server deletes a thread's side chats with it and cancels their
+runs. No read-only t3 surface lists side chats, so the guards cannot see them:
+a thread whose side chat is still working passes the guards and that side
+chat's run is cancelled.
 
 Options:
   --dry-run          Run the guards and report what would be deleted; mint no session.
@@ -41,9 +47,18 @@ Options:
   --json             One JSON object per thread: {"threadId","status","reason"}.
   -h, --help         Show this help.
 
-Status per thread: deleted, would-delete, refused or failed.
-Exit status: 0 when every thread was deleted (or would be, with --dry-run),
-1 otherwise, 2 on bad usage. The t3 CLI is $T3CODE_CLI_PATH, else t3 on PATH.
+Status per thread: deleted, would-delete, refused, not-found (the id does not
+exist; it may already be deleted) or failed.
+
+Exit status:
+  0      every thread was deleted (or would be, with --dry-run)
+  1      any thread was not deleted, the session could not be revoked, or
+         stdout/stderr was closed (EPIPE; remaining deletes are skipped)
+  2      bad usage, or an invalid $T3_PORT
+  128+n  stopped by signal n (129 SIGHUP, 130 SIGINT, 143 SIGTERM), after
+         revoking the session
+
+The t3 CLI is $T3CODE_CLI_PATH, else t3 on PATH.
 `;
 
 const DEFAULT_PORT = 3773;
@@ -414,26 +429,51 @@ function describeConnectFailure(probe, port) {
   return `the server refused the WebSocket upgrade (HTTP ${probe.status}); is port ${port} the T3 server?`;
 }
 
-async function issueSession(exec, cli) {
+// -> { ok, token, sessionId, detail }. A failed, timed-out or truncated issue
+// may still have created a session, so pull whatever id and token the output
+// holds; the caller revokes that id, or searches by `label` when there is none.
+async function issueSession(exec, cli, label) {
   const r = await exec(cli, [
     "auth", "session", "issue",
     "--scope", "orchestration:read",
     "--scope", "orchestration:operate",
     "--ttl", SESSION_TTL,
-    "--label", SESSION_LABEL,
+    "--label", label,
     "--json",
   ]);
-  // Never echo r.stdout: on success it holds the token.
-  if (r.code !== 0) throw new Error(`could not issue a session: ${firstLine(r.stderr) || `exit ${r.code}`}`);
-  let parsed;
+  // Never echo r.stdout: it can hold the token.
+  let parsed = null;
   try {
     parsed = JSON.parse(r.stdout);
   } catch {
-    throw new Error("could not issue a session: `t3 auth session issue --json` printed unreadable JSON");
+    // truncated or empty; fall back to the regex below
   }
-  const token = parsed && typeof parsed.token === "string" ? parsed.token : "";
-  const sessionId = parsed && typeof parsed.sessionId === "string" ? parsed.sessionId : "";
-  return { token, sessionId };
+  const pick = (key) => {
+    if (parsed && typeof parsed[key] === "string") return parsed[key];
+    const m = new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]+)"`).exec(String(r.stdout || ""));
+    return m ? m[1] : "";
+  };
+  const token = pick("token");
+  const sessionId = pick("sessionId");
+  if (r.code === 0 && parsed && token && sessionId) return { ok: true, token, sessionId, detail: "" };
+  let detail;
+  if (r.code !== 0) detail = firstLine(r.stderr) || `exit ${r.code}`;
+  else if (!parsed) detail = "`t3 auth session issue --json` printed unreadable JSON";
+  else detail = "`t3 auth session issue --json` returned no token or no sessionId";
+  return { ok: false, token, sessionId, detail };
+}
+
+// Ids of active sessions carrying this run's label, or null when the list fails.
+async function findSessionsByLabel(exec, cli, label) {
+  const r = await exec(cli, ["auth", "session", "list", "--json"]);
+  if (r.code !== 0) return null;
+  try {
+    const list = JSON.parse(r.stdout);
+    if (!Array.isArray(list)) return null;
+    return list.filter((s) => s && s.client && s.client.label === label && typeof s.sessionId === "string").map((s) => s.sessionId);
+  } catch {
+    return null;
+  }
 }
 
 async function revokeSession(exec, cli, sessionId) {
@@ -481,6 +521,7 @@ function withDefaults(deps) {
     readFile: (p) => fs.readFileSync(p, "utf8"),
     homedir: os.homedir(),
     tmpdir: os.tmpdir(),
+    outputStreams: { stdout: process.stdout, stderr: process.stderr },
     pidAlive: isAlive,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     signals: process,
@@ -495,10 +536,36 @@ function withDefaults(deps) {
 
 async function run(argv, deps = {}) {
   const d = withDefaults(deps);
+  // A closed stdout or stderr (EPIPE) stops further deletes; the batch then
+  // cleans up as usual and never writes to the broken stream again.
+  const ctl = { broken: { stdout: false, stderr: false }, stopReason: null, abort: new AbortController() };
+  const listeners = Object.entries(d.outputStreams || {})
+    .filter(([, stream]) => stream && typeof stream.on === "function")
+    .map(([name, stream]) => {
+      const h = (e) => {
+        ctl.broken[name] = true;
+        if (!ctl.stopReason) ctl.stopReason = `${name} closed (${(e && e.code) || "error"})`;
+      };
+      stream.on("error", h);
+      return [stream, h];
+    });
+  try {
+    const code = await runBatch(argv, d, ctl);
+    return ctl.broken.stdout || ctl.broken.stderr ? Math.max(code, 1) : code;
+  } finally {
+    for (const [stream, h] of listeners) stream.removeListener("error", h);
+  }
+}
+
+async function runBatch(argv, d, ctl) {
   let secret = null;
   const redact = (s) => (secret ? String(s).split(secret).join("[redacted]") : String(s));
-  const out = (s) => d.stdout(redact(s));
-  const err = (s) => d.stderr(redact(s));
+  const out = (s) => {
+    if (!ctl.broken.stdout) d.stdout(redact(s));
+  };
+  const err = (s) => {
+    if (!ctl.broken.stderr) d.stderr(redact(s));
+  };
 
   let opts;
   try {
@@ -521,25 +588,28 @@ async function run(argv, deps = {}) {
     out(formatResult(result, opts.json));
   };
 
-  // 1. Guards, from each thread's current state.
-  const candidates = [];
-  for (const threadId of opts.ids) {
+  // Guards from the thread's current state: null when it may be deleted, else
+  // the result to report. Run for the whole batch, then again per thread just
+  // before its delete, since a thread can start running in between.
+  const inspect = async (threadId) => {
     if (selfThreadId && threadId === selfThreadId) {
-      report({ threadId, status: "refused", reason: "is the caller's own thread ($T3CODE_THREAD_ID)" });
-      continue;
+      return { threadId, status: "refused", reason: "is the caller's own thread ($T3CODE_THREAD_ID)" };
     }
     const read = await readThread(d.exec, cli, threadId);
     if (read.state === "missing") {
-      report({ threadId, status: "failed", reason: "thread not found (no longer available)" });
-      continue;
+      return { threadId, status: "not-found", reason: "thread not found; it may already be deleted" };
     }
-    if (read.state === "error") {
-      report({ threadId, status: "failed", reason: read.detail });
-      continue;
-    }
+    if (read.state === "error") return { threadId, status: "failed", reason: read.detail };
     const refusal = evaluateGuards(read.thread, { selfThreadId, allowUnsettled: opts.allowUnsettled });
-    if (refusal) {
-      report({ threadId, status: "refused", reason: refusal });
+    return refusal ? { threadId, status: "refused", reason: refusal } : null;
+  };
+
+  // 1. Guards for the batch.
+  const candidates = [];
+  for (const threadId of opts.ids) {
+    const blocked = await inspect(threadId);
+    if (blocked) {
+      report(blocked);
       continue;
     }
     if (opts.dryRun) report({ threadId, status: "would-delete", reason: null });
@@ -570,15 +640,16 @@ async function run(argv, deps = {}) {
 
   // 3. One session for the batch; revoked in `cleanup`, which the finally
   // block and the signal handler share.
-  const session = { issuing: null, id: "", tokenDir: "" };
-  const abort = new AbortController();
+  // The label is unique per run so an issue whose output is lost can still be
+  // found in `t3 auth session list` and revoked.
+  const session = { issuing: null, label: `${SESSION_LABEL}-${d.uuid()}`, tokenDir: "" };
+  const abort = ctl.abort;
   let revokeFailed = false;
   let cleanupPromise = null;
   const cleanup = () => {
     if (!cleanupPromise) {
       cleanupPromise = (async () => {
         const issued = session.issuing ? await session.issuing.catch(() => null) : null;
-        const sessionId = session.id || (issued && issued.sessionId) || "";
         if (session.tokenDir) {
           try {
             fs.rmSync(session.tokenDir, { recursive: true, force: true });
@@ -586,12 +657,26 @@ async function run(argv, deps = {}) {
             err(`t3-delete-thread: could not remove ${session.tokenDir}\n`);
           }
         }
-        if (sessionId && !(await revokeSession(d.exec, cli, sessionId))) {
-          revokeFailed = true;
-          err(
-            `t3-delete-thread: could not revoke session ${sessionId}; ` +
-              `run \`t3 auth session revoke ${sessionId}\` (it expires in ${SESSION_TTL} anyway)\n`,
-          );
+        if (!session.issuing) return;
+        let ids = issued && issued.sessionId ? [issued.sessionId] : [];
+        if (ids.length === 0) {
+          const found = await findSessionsByLabel(d.exec, cli, session.label);
+          if (found === null) {
+            revokeFailed = true;
+            err(
+              `t3-delete-thread: could not list sessions to find one labelled ${session.label}; ` +
+                `if the issue created one, it expires in ${SESSION_TTL}\n`,
+            );
+          } else ids = found;
+        }
+        for (const sessionId of ids) {
+          if (!(await revokeSession(d.exec, cli, sessionId))) {
+            revokeFailed = true;
+            err(
+              `t3-delete-thread: could not revoke session ${sessionId}; ` +
+                `run \`t3 auth session revoke ${sessionId}\` (it expires in ${SESSION_TTL} anyway)\n`,
+            );
+          }
         }
       })();
     }
@@ -601,6 +686,7 @@ async function run(argv, deps = {}) {
   const onSignal = (sig) => {
     if (interrupted) return;
     interrupted = sig;
+    if (!ctl.stopReason) ctl.stopReason = sig;
     abort.abort();
     err(`t3-delete-thread: ${sig}; revoking the session\n`);
     cleanup().finally(() => d.exit(128 + (SIGNAL_NUMBERS[sig] || 0)));
@@ -609,22 +695,12 @@ async function run(argv, deps = {}) {
   for (const [sig, h] of handlers) d.signals.on(sig, h);
 
   try {
-    session.issuing = issueSession(d.exec, cli);
-    let issued;
-    try {
-      issued = await session.issuing;
-    } catch (e) {
-      err(`t3-delete-thread: ${e.message}\n`);
-      for (const threadId of candidates) report({ threadId, status: "failed", reason: "could not issue a session" });
-      return 1;
-    }
+    session.issuing = issueSession(d.exec, cli, session.label);
+    const issued = await session.issuing;
     if (issued.token) secret = issued.token;
-    session.id = issued.sessionId;
-    if (!issued.token || !issued.sessionId) {
-      err(
-        "t3-delete-thread: `t3 auth session issue --json` returned no token or no sessionId; " +
-          `not using it (any session it issued expires in ${SESSION_TTL})\n`,
-      );
+    if (!issued.ok) {
+      // `cleanup` revokes the recovered id, or searches by label.
+      err(`t3-delete-thread: could not issue a session: ${issued.detail}\n`);
       for (const threadId of candidates) report({ threadId, status: "failed", reason: "could not issue a session" });
       return 1;
     }
@@ -633,9 +709,17 @@ async function run(argv, deps = {}) {
     fs.writeFileSync(tokenFile, issued.token, { mode: 0o600, flag: "wx" });
 
     let requestId = 0;
+    const stopped = (threadId) => {
+      if (!ctl.stopReason) return false;
+      report({ threadId, status: "failed", reason: `not attempted: ${interrupted ? `interrupted (${interrupted})` : ctl.stopReason}` });
+      return true;
+    };
     for (const threadId of candidates) {
-      if (abort.signal.aborted) {
-        report({ threadId, status: "failed", reason: `interrupted (${interrupted})` });
+      if (stopped(threadId)) continue;
+      const changed = await inspect(threadId);
+      if (stopped(threadId)) continue;
+      if (changed) {
+        report({ ...changed, reason: `re-checked before delete: ${changed.reason}` });
         continue;
       }
       requestId += 1;
@@ -701,6 +785,7 @@ module.exports = {
   probeUpgrade,
   describeConnectFailure,
   issueSession,
+  findSessionsByLabel,
   formatResult,
   run,
 };
@@ -708,6 +793,9 @@ module.exports = {
 if (require.main === module) {
   run(process.argv.slice(2)).then(
     (code) => {
+      // run() has stopped listening; swallow a late EPIPE instead of crashing.
+      process.stdout.on("error", () => {});
+      process.stderr.on("error", () => {});
       process.exitCode = code;
     },
     (e) => {
