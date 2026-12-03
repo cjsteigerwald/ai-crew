@@ -10,7 +10,11 @@ Rules for Agent|Task (see the crew-gates README, § Worker lane ladder):
                                               CLAUDE_CODE_SUBAGENT_MODEL, else the
                                               parent's model; deny only when that is the
                                               parent's FRONTIER (Fable must be explicit),
-                                              unless subagent_type is EXEMPT
+                                              unless subagent_type is EXEMPT. Built-ins
+                                              pinned in Claude Code (statusline-setup,
+                                              claude-code-guide) and Explore (capped at
+                                              opus on first-party) pass; a `fork` always
+                                              runs on the parent's model, `model` or not
   - anything else (haiku/sonnet)           -> allow
 Tier ALIASES only; never a dated model id.
 
@@ -250,7 +254,11 @@ def gate_t3_child(tool: str, ti: dict, transcript) -> None:
 
 # --- Agent|Task with no `model` param ------------------------------------------------
 
-RE_MODEL_KEY = re.compile(r"""^(["']?)model\1[ \t]*:(.*)$""")
+RE_MODEL_KEY = re.compile(r"""^(["']?)model\1[ \t]*:(?=[ \t]|$)(.*)$""")
+# Built-in agents with a model pinned inside Claude Code itself (no definition file);
+# read from the 2.1.333 binary. general-purpose / Plan are `inherit`; Explore is
+# handled by explore_capped().
+BUILTIN_PINS = {"statusline-setup": "sonnet", "claude-code-guide": "haiku"}
 RE_PLAIN_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]*")
 UNPINNED_VALUES = {"inherit", "null", "~"}
 
@@ -363,7 +371,7 @@ def gate_agent_inherit(lane: str, transcript, cwd) -> None:
     else the parent's model. A definition pin or the env var is an explicit choice and
     passes (fresh-verifier-high pins Fable that way). Deny only when the lane would
     inherit a frontier-tier parent; the verifier lane stays exempt."""
-    if definition_pins_model(lane, cwd):
+    if lane in BUILTIN_PINS or definition_pins_model(lane, cwd):
         return
     env_model = os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL", "").strip()
     if env_model and env_model.lower() != "inherit":    # the binary treats inherit as unset

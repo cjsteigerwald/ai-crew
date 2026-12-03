@@ -386,6 +386,16 @@ class AgentInheritFable(Base):
             self.assertDenied(self.agent("Explore", FABLE), "Fable must be explicit",
                               env_extra=env)
 
+    def test_builtin_pinned_lanes_allowed(self):
+        # Pins read from the Claude Code 2.1.333 binary (verifier fv-6).
+        self.assertAllowed(self.agent("statusline-setup", FABLE))
+        self.assertAllowed(self.agent("claude-code-guide", FABLE))
+
+    def test_model_key_needs_space_after_colon(self):
+        # `model:sonnet` is a plain YAML string, not a key (verifier fv-7).
+        self.agent_md(os.path.join(Fixture.td.name, "agents", "nospace.md"), raw="model:sonnet")
+        self.assertDenied(self.agent("nospace", FABLE), "Fable must be explicit")
+
     def test_subagent_model_env_inherit_is_unset(self):
         # The binary treats CLAUDE_CODE_SUBAGENT_MODEL=inherit as unset (verifier fv-2).
         for value in ("inherit", "INHERIT", "  "):
