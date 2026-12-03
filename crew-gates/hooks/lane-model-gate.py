@@ -166,7 +166,9 @@ def is_claude_provider(provider) -> bool:
 
 def parent_model(transcript) -> str:
     """Model of the session making the call: the newest main-session (non-sidechain)
-    assistant record's `message.model` in the transcript tail. "" when unknown.
+    record that names it -- an assistant record's `message.model` or an `api-request`
+    record's `params.model` (written before the call, so it also covers a session's
+    first tool call and a /model switch). "" when unknown.
     ANTHROPIC_MODEL is NOT used: a probe on 2026-12-03 showed a haiku delegate_task
     child with ANTHROPIC_MODEL=claude-opus-5-5."""
     if not isinstance(transcript, str):
@@ -335,12 +337,6 @@ def definition_model(path: str) -> str:
     return value
 
 
-def definition_pins_model(lane: str, cwd) -> bool:
-    """True only when the lane has a definition and every candidate pins a model."""
-    paths = agent_definitions(lane, cwd)
-    return bool(paths) and all(definition_model(p) for p in paths)
-
-
 THIRD_PARTY_ENV = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
                    "CLAUDE_CODE_USE_FOUNDRY")
 
@@ -371,7 +367,11 @@ def gate_agent_inherit(lane: str, transcript, cwd) -> None:
     else the parent's model. A definition pin or the env var is an explicit choice and
     passes (fresh-verifier-high pins Fable that way). Deny only when the lane would
     inherit a frontier-tier parent; the verifier lane stays exempt."""
-    if lane in BUILTIN_PINS or definition_pins_model(lane, cwd):
+    definitions = agent_definitions(lane, cwd)
+    if definitions:                      # a custom agent overrides a same-named built-in
+        if all(definition_model(p) for p in definitions):
+            return
+    elif lane in BUILTIN_PINS:
         return
     env_model = os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL", "").strip()
     if env_model and env_model.lower() != "inherit":    # the binary treats inherit as unset

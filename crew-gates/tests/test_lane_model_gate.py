@@ -178,6 +178,19 @@ class DelegateTask(Base):
                            "tool_input": {"subagent_type": "general-purpose", "prompt": "p"}},
                           "Fable must be explicit")
 
+    def test_newer_api_request_wins_after_model_switch(self):
+        # /model switch mid-session: the newest record decides (re-review, informational 3).
+        path = os.path.join(Fixture.td.name, "switch.jsonl")
+        with open(path, "w") as fh:
+            fh.write(json.dumps({"type": "assistant", "message": {"model": OPUS}}) + "\n")
+            fh.write(json.dumps({"type": "api-request", "params": {"model": FABLE}}) + "\n")
+        self.assertDenied({"tool_name": DT, "tool_input": {"task": "x"},
+                           "transcript_path": path}, "Fable must be explicit")
+        with open(path, "a") as fh:
+            fh.write(json.dumps({"type": "api-request", "params": {"model": OPUS}}) + "\n")
+        self.assertAllowed({"tool_name": DT, "tool_input": {"task": "x"},
+                            "transcript_path": path})
+
     def test_sidechain_record_ignored(self):
         path = Fixture.transcript(OPUS, sidechain_model=FABLE, name="side.jsonl")
         self.assertAllowed({"tool_name": DT, "tool_input": {"task": "x"},
@@ -390,6 +403,17 @@ class AgentInheritFable(Base):
         # Pins read from the Claude Code 2.1.333 binary (verifier fv-6).
         self.assertAllowed(self.agent("statusline-setup", FABLE))
         self.assertAllowed(self.agent("claude-code-guide", FABLE))
+
+    def test_custom_agent_named_like_builtin_is_checked(self):
+        # A user agent overriding statusline-setup with no model must not pass on the
+        # built-in's pin (bounded re-review, informational 2).
+        path = os.path.join(Fixture.td.name, "agents", "statusline-setup.md")
+        self.agent_md(path)
+        try:
+            self.assertDenied(self.agent("statusline-setup", FABLE), "Fable must be explicit")
+        finally:
+            os.remove(path)
+        self.assertAllowed(self.agent("statusline-setup", FABLE))
 
     def test_model_key_needs_space_after_colon(self):
         # `model:sonnet` is a plain YAML string, not a key (verifier fv-7).
