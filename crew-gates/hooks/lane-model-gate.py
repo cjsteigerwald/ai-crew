@@ -240,51 +240,87 @@ def gate_t3_child(tool: str, ti: dict, transcript) -> None:
 
 # --- Agent|Task with no `model` param ------------------------------------------------
 
-RE_FRONTMATTER_MODEL = re.compile(r"^model:\s*[\"']?([^\"'\s#]+)", re.M)
+RE_MODEL_KEY = re.compile(r"""^(["']?)model\1[ \t]*:(.*)$""")
+RE_PLAIN_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]*")
+UNPINNED_VALUES = {"inherit", "null", "~"}
 
 
-def agent_definition(lane: str, cwd) -> str:
-    """Path of the agent definition file for `lane`, or "" when none is found (built-in
-    lanes such as general-purpose / Explore have none). A '<plugin>:<name>' lane is
-    looked up in the installed plugin cache, newest file first; an unqualified one in
-    the project's .claude/agents, then the user's agents dir, then any plugin."""
+def _installed_paths(config_dir: str, plugin: str):
+    """installPath of every install of `plugin` (any marketplace, any scope) recorded in
+    <config>/plugins/installed_plugins.json (version 2: {"plugins": {"name@mkt":
+    [{"scope", "installPath", ...}]}}). None when the file is missing or unreadable."""
+    path = os.path.join(config_dir, "plugins", "installed_plugins.json")
+    try:
+        with open(path, "r") as fh:
+            plugins = json.load(fh).get("plugins")
+    except Exception:
+        return None
+    if not isinstance(plugins, dict):
+        return None
+    paths = []
+    for key, entries in plugins.items():
+        if not isinstance(key, str) or (plugin and key.split("@", 1)[0] != plugin):
+            continue
+        for entry in entries if isinstance(entries, list) else []:
+            install = entry.get("installPath") if isinstance(entry, dict) else None
+            if isinstance(install, str) and install:
+                paths.append(install)
+    return paths
+
+
+def agent_definitions(lane: str, cwd):
+    """Every definition file that could back `lane`; [] when none (built-in lanes such
+    as general-purpose / Explore have none). A project or user agent shadows plugins
+    for an unqualified lane. Plugin agents come from the installs recorded in
+    installed_plugins.json (all scopes, since which one applies isn't knowable here),
+    falling back to every cached version only when that metadata is unreadable."""
     config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
-    cache = os.path.join(config_dir, "plugins", "cache")
     plugin, sep, name = lane.rpartition(":")
-    if not name or os.sep in name or name.startswith("."):
-        return ""
-    if sep:
-        candidates = glob.glob(os.path.join(glob.escape(cache), "*", glob.escape(plugin),
-                                            "*", "agents", glob.escape(name) + ".md"))
-    else:
+    if not name or "/" in name or os.sep in name or name.startswith("."):
+        return []
+    if not sep:
         for base in ((cwd, ".claude", "agents") if isinstance(cwd, str) and cwd else None,
                      (config_dir, "agents")):
-            if base:
-                path = os.path.join(*base, name + ".md")
-                if os.path.isfile(path):
-                    return path
-        candidates = glob.glob(os.path.join(glob.escape(cache), "*", "*", "*", "agents",
-                                            glob.escape(name) + ".md"))
-    return max(candidates, key=os.path.getmtime) if candidates else ""
+            if base and os.path.isfile(os.path.join(*base, name + ".md")):
+                return [os.path.join(*base, name + ".md")]
+    installs = _installed_paths(config_dir, plugin if sep else "")
+    if installs is None:
+        cache = glob.escape(os.path.join(config_dir, "plugins", "cache"))
+        installs = glob.glob(os.path.join(cache, "*", glob.escape(plugin) if sep else "*", "*"))
+    files = (os.path.join(i, "agents", name + ".md") for i in installs)
+    return sorted({f for f in files if os.path.isfile(f)})
 
 
 def definition_model(path: str) -> str:
-    """The frontmatter `model:` of an agent definition, "" when absent or `inherit`.
-    Only the leading `---` ... `---` block counts, never the body."""
-    if not path:
-        return ""
+    """The frontmatter `model:` of an agent definition, "" when it pins none. Only the
+    leading `---` ... `---` block counts, never the body. Without a YAML parser this
+    accepts exactly one top-level `model:` key (quoted or not) whose value is a plain
+    or quoted scalar model name; anything else -- block scalars (`>-`, `|`), anchors,
+    lists, empty, duplicate keys, inherit/null -- counts as no pin, so the inherit check
+    still runs (erring toward a deny the caller fixes by passing `model`)."""
     with open(path, "r", errors="replace") as fh:
-        text = fh.read(64 * 1024)
-    lines = text.splitlines()
+        lines = fh.read(64 * 1024).splitlines()
     if not lines or lines[0].strip() != "---":
         return ""
     try:
         end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
     except StopIteration:
         return ""
-    match = RE_FRONTMATTER_MODEL.search("\n".join(lines[1:end]))
-    model = match.group(1).strip() if match else ""
-    return "" if model.lower() == "inherit" else model
+    values = [m.group(2) for m in map(RE_MODEL_KEY.match, lines[1:end]) if m]
+    if len(values) != 1:
+        return ""
+    value = re.sub(r"\s+#.*$", "", values[0]).strip()
+    if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+        value = value[1:-1].strip()
+    if not RE_PLAIN_MODEL.fullmatch(value) or value.lower() in UNPINNED_VALUES:
+        return ""
+    return value
+
+
+def definition_pins_model(lane: str, cwd) -> bool:
+    """True only when the lane has a definition and every candidate pins a model."""
+    paths = agent_definitions(lane, cwd)
+    return bool(paths) and all(definition_model(p) for p in paths)
 
 
 def gate_agent_inherit(lane: str, transcript, cwd) -> None:
@@ -293,7 +329,7 @@ def gate_agent_inherit(lane: str, transcript, cwd) -> None:
     else the parent's model. A definition pin or the env var is an explicit choice and
     passes (fresh-verifier-high pins Fable that way). Deny only when the lane would
     inherit a frontier-tier parent; the verifier lane stays exempt."""
-    if definition_model(agent_definition(lane, cwd)):
+    if definition_pins_model(lane, cwd):
         return
     if os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL", "").strip():
         return

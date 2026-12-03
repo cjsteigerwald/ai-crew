@@ -304,10 +304,14 @@ No lane may run on the frontier-tier model alias except the configured verifier 
 the dispatch prompt so the escalation is visible in the transcript.
 
 An Agent|Task dispatch with no `model` parameter is checked too, by **Fable must be
-explicit**. Its effective model is the agent definition's frontmatter `model` (looked up
-in the installed plugin cache for a `<plugin>:<name>` lane; project, user, then any
-plugin agents dir for an unqualified one), else `CLAUDE_CODE_SUBAGENT_MODEL`, else the
-parent's model. A definition pin or the env var counts as explicit, so pinned lanes,
+explicit**. Its effective model is the agent definition's frontmatter `model`, else
+`CLAUDE_CODE_SUBAGENT_MODEL`, else the parent's model. Definitions are found through the
+installs recorded in `plugins/installed_plugins.json` (every scope; every cached version
+only if that file is unreadable); for an unqualified lane a project or user agent file
+shadows plugins. The lane counts as pinned only when every candidate definition pins a
+model. Without a YAML parser the gate accepts exactly one top-level `model:` key with a
+plain or quoted model name; block scalars, anchors, lists, empty or duplicate keys and
+`inherit` count as no pin, so the check errs toward a deny that passing `model` fixes. A definition pin or the env var counts as explicit, so pinned lanes,
 including `fresh-verifier-high` (pins Fable), pass. A lane whose definition pins nothing
 (or `inherit`), and built-ins such as `general-purpose` / `Explore` / `Plan`, are denied
 when they would inherit a frontier-tier parent, unless the lane is the exempt verifier.

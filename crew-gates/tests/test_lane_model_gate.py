@@ -315,13 +315,41 @@ class AgentInheritFable(Base):
         cls.agent_md(os.path.join(cache, "dev-workflow", "0.2.14", "agents",
                                   "no-pin.md"), None)
         cls.agent_md(os.path.join(root, "agents", "my-user-agent.md"), "sonnet")
+        # Odd but valid YAML frontmatter (adversary pass 3).
+        for name, raw in (("folded-inherit", "model: >-\n  inherit"),
+                          ("empty-model", "model:\ndescription: z"),
+                          ("quoted-key", '"model": sonnet'),
+                          ("quoted-value", "model: 'haiku'  # cheap"),
+                          ("dup-model", "model: sonnet\nmodel: inherit")):
+            cls.agent_md(os.path.join(cache, "odd", "1.0", "agents", name + ".md"), raw=raw)
+        # Installed-plugin metadata names the active install; a newer stale copy must
+        # not decide (adversary pass 3).
+        meta = os.path.join(cache, "mkt", "meta-plugin")
+        cls.agent_md(os.path.join(meta, "1.0", "agents", "lane.md"), "inherit")
+        cls.agent_md(os.path.join(meta, "9.9-stale", "agents", "lane.md"), "sonnet")
+        cls.agent_md(os.path.join(meta, "1.0", "agents", "pinned.md"), "haiku")
+        cls.agent_md(os.path.join(meta, "9.9-stale", "agents", "pinned.md"), "inherit")
+        later = os.path.getmtime(os.path.join(meta, "1.0", "agents", "lane.md")) + 100
+        os.utime(os.path.join(meta, "9.9-stale", "agents", "lane.md"), (later, later))
+        os.utime(os.path.join(meta, "9.9-stale", "agents", "pinned.md"), (later, later))
+        with open(os.path.join(root, "plugins", "installed_plugins.json"), "w") as fh:
+            json.dump({"version": 2, "plugins": {
+                "meta-plugin@mkt": [{"scope": "user", "installPath": os.path.join(meta, "1.0")}],
+                "claude-crew@mkt": [{"scope": "user", "installPath":
+                                     os.path.join(cache, "claude-crew", "0.1.2")}],
+                "dev-workflow@mkt": [{"scope": "user", "installPath":
+                                      os.path.join(cache, "dev-workflow", "0.2.14")}],
+                "odd@odd": [{"scope": "user", "installPath": os.path.join(cache, "odd", "1.0")}],
+            }}, fh)
 
     @staticmethod
-    def agent_md(path, model):
+    def agent_md(path, model=None, raw=None):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         lines = ["---", "name: x", "description: y"]
         if model:
             lines.append(f"model: {model}")
+        if raw:
+            lines.append(raw)
         with open(path, "w") as fh:
             fh.write("\n".join(lines + ["---", "body", "model: fable", ""]))
 
@@ -350,6 +378,30 @@ class AgentInheritFable(Base):
         # `inherit`, or no frontmatter model (a `model: fable` in the body is ignored).
         self.assertDenied(self.agent("dev-workflow:free-lane", FABLE), "Fable must be explicit")
         self.assertDenied(self.agent("dev-workflow:no-pin", FABLE), "Fable must be explicit")
+
+    def test_odd_yaml_frontmatter(self):
+        for lane in ("odd:folded-inherit", "odd:empty-model", "odd:dup-model"):
+            self.assertDenied(self.agent(lane, FABLE), "Fable must be explicit")
+        self.assertAllowed(self.agent("odd:quoted-key", FABLE))
+        self.assertAllowed(self.agent("odd:quoted-value", FABLE))
+
+    def test_installed_metadata_beats_newer_stale_copy(self):
+        self.assertDenied(self.agent("meta-plugin:lane", FABLE), "Fable must be explicit")
+        self.assertAllowed(self.agent("meta-plugin:pinned", FABLE))
+
+    def test_unreadable_metadata_falls_back_to_cache_all_must_pin(self):
+        meta = os.path.join(Fixture.td.name, "plugins", "installed_plugins.json")
+        os.rename(meta, meta + ".bak")
+        try:
+            self.assertAllowed(self.agent("claude-crew:claude-scout", FABLE))
+            # Both cached copies of meta-plugin:pinned must pin; the stale one inherits.
+            self.assertDenied(self.agent("meta-plugin:pinned", FABLE), "Fable must be explicit")
+        finally:
+            os.rename(meta + ".bak", meta)
+
+    def test_path_traversal_lane_is_not_a_definition(self):
+        self.assertDenied(self.agent("claude-crew:../../agents/my-user-agent", FABLE),
+                          "Fable must be explicit")
 
     def test_unknown_lane_inheriting_fable_denied(self):
         self.assertDenied(self.agent("nowhere:ghost", FABLE), "Fable must be explicit")
