@@ -124,7 +124,10 @@ dropped AC in none: <pass / what fails>
 checks a diff against this plan: each `## S<id>:` heading starts a slice, and its `Files:` and
 `Tests paths:` lines are the paths that slice may change. Adjacent tests belong under
 `Tests paths:`, so a slice's own tests are never a deviation. Every commit carries a git
-trailer `Slice: S<id>`, or `Slice: docs` for the `docs/specs/<docKey>-*` copies.
+trailer `Slice: S<id>`, or `Slice: docs` for the `docs/specs/<docKey>-*` copies, in the
+message's last paragraph with any `Co-Authored-By:` line (git ignores trailers anywhere else).
+Pass `<handoffs_dir>/<docKey>/plan.md`, not the PR copy, and `git merge-base <target> <head>`
+as `<base>`.
 
 ## amendments.md skeleton
 
@@ -137,7 +140,7 @@ approved deviation, appended, never edited.
 # <docKey> amendments
 
 A-<n>: S<id> +<path or behaviour>: <why it is needed> (owner, <YYYY-MM-DD>)
-A-<n>: commit <sha prefix> Slice: <S<id> | docs>: <why> (owner, <YYYY-MM-DD>)
+A-<n>: commit <sha, 7+ hex> Slice: <S<id> | docs>: <why> (owner, <YYYY-MM-DD>)
 ```
 
 A single-word `+<path>` (a glob, or a path ending in `/`, also works) allows that path for S<id>;

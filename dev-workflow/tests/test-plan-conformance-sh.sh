@@ -200,7 +200,74 @@ run "$PLAN_DIR/amendments.md"
 expect_rc amend-x 0
 expect_line amend-x '^WARN CROSS_SLICE .* S2 src/extra\.sh .*S1'
 
+# --- several Slice: trailers --------------------------------------------------
+new_case multi; write_plan; standard_commits
+printf 'x\n' >> "$REPO/src/a.sh"; git -C "$REPO" add -A
+git -C "$REPO" commit -q -m "two" -m "Slice: S1
+Slice: S2"
+run -
+expect_rc multi 1
+expect_line multi '^FAIL UNTAGGED .*several Slice: trailers'
+
+# --- Slice: docs touching a planned file warns ---------------------------------
+new_case docs-cross; write_plan; standard_commits
+commit_files docs "docs edits code" src/a.sh
+run -
+expect_rc docs-cross 0
+expect_line docs-cross '^WARN CROSS_SLICE .* docs src/a\.sh .*S1'
+
+# --- a path with a comma inside backticks ----------------------------------------
+new_case comma; write_plan
+# shellcheck disable=SC2016 # the backticks are literal Markdown
+sed -i.bak 's#^- Files: docs/guide.md#- Files: docs/guide.md, `fixtures/in,out.json`#' "$PLAN_DIR/plan.md"
+standard_commits
+commit_files S2 "comma file" "fixtures/in,out.json"
+run -
+expect_rc comma 0
+expect_no_line comma 'OUT_OF_PLAN'
+
+# --- a merge that brings in an unplanned file -----------------------------------
+new_case merge; write_plan; standard_commits
+git -C "$REPO" checkout -q -b side "$BASE"
+echo side > "$REPO/side.txt"; git -C "$REPO" add -A; git -C "$REPO" commit -q -m side
+git -C "$REPO" checkout -q main
+git -C "$REPO" merge -q --no-ff --no-commit side >/dev/null 2>&1
+echo evil > "$REPO/evil.sh"; git -C "$REPO" add -A
+git -C "$REPO" commit -q -m "merge side"
+# base = the merge base with side, as a caller passing `git merge-base` would
+BASE="$(git -C "$REPO" rev-parse side)"
+run -
+expect_rc merge 1
+expect_line merge '^FAIL OUT_OF_PLAN evil\.sh .*merge'
+expect_no_line merge 'side\.txt'
+expect_no_line merge 'UNTAGGED'
+
 # --- usage errors: exit 2 ---------------------------------------------------
+new_case amend-bad; write_plan; standard_commits
+FULL="$(git -C "$REPO" rev-parse HEAD)"
+for bad_line in \
+  "A-1: S9 +src/x.sh: unknown slice (owner, 2026-12-03)" \
+  "A-1: commit zzzzzzz Slice: S1: not a sha (owner, 2026-12-03)" \
+  "A-1: commit ${FULL%"${FULL#????}"} Slice: S1: prefix too short (owner, 2026-12-03)" \
+  "A-1: commit 0000000 Slice: S1: no such commit (owner, 2026-12-03)" \
+  "A-1: commit $FULL Slice: S9: unknown slice (owner, 2026-12-03)" \
+  "A-1:S1 +x" ; do
+  printf '%s\n' "$bad_line" > "$PLAN_DIR/amendments.md"
+  run "$PLAN_DIR/amendments.md"
+  expect_rc "amend-bad [$bad_line]" 2
+done
+printf 'A-1: commit %s Slice: S1: a (owner, d)\nA-2: commit %s Slice: S2: b (owner, d)\n' "$FULL" "$FULL" > "$PLAN_DIR/amendments.md"
+run "$PLAN_DIR/amendments.md"
+expect_rc "amend-bad conflicting" 2
+
+new_case notanc; write_plan; standard_commits
+git -C "$REPO" checkout -q -b other "$BASE"
+echo o > "$REPO/o.txt"; git -C "$REPO" add -A; git -C "$REPO" commit -q -m o
+OTHER="$(git -C "$REPO" rev-parse HEAD)"
+git -C "$REPO" checkout -q main
+OUT="$(bash "$SCRIPT" "$PLAN_DIR/plan.md" - "$REPO" "$OTHER" main 2>&1)"; RC=$?
+expect_rc "usage base-not-ancestor" 2
+
 new_case usage; write_plan; standard_commits
 OUT="$(bash "$SCRIPT" 2>&1)"; RC=$?
 expect_rc "usage no-args" 2

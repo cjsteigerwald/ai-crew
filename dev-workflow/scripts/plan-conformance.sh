@@ -6,6 +6,15 @@
 # Reads each slice of plan.md (a `## S<id>: ...` heading) and its `- Files:` and
 # `- Tests paths:` lines, plus approved amendments, then checks every non-merge
 # commit in <base>..<head> by its `Slice:` git trailer and the files it changed.
+# Merge commits need no trailer; every file in the <base>..<head> endpoint diff
+# must still be planned, so a file only a merge introduced is OUT_OF_PLAN.
+#
+# <plan.md> is the run-state copy, <handoffs_dir>/<docKey>/plan.md, not the PR's
+# docs/specs copy: <docKey> is the name of its directory.
+# <base> must be an ancestor of <head>: pass `git merge-base <target> <head>`,
+# which after merging the target into the branch is the target's tip.
+# Git reads trailers from the message's last paragraph only, so `Slice:` must
+# sit in the same block as any `Co-Authored-By:` line.
 #
 # Report kinds:
 #   FAIL OUT_OF_PLAN  a changed file in no slice's Files / Tests paths and no
@@ -26,7 +35,7 @@
 #   A-<n>: S<id> +<path or behaviour>: <why> (owner, <date>)
 #       A single-word value is a path allowed for S<id>; a value with spaces is
 #       a behaviour and allows no file.
-#   A-<n>: commit <sha prefix> Slice: <S<id>|docs>: <why> (owner, <date>)
+#   A-<n>: commit <sha, 7+ hex, one commit> Slice: <S<id>|docs>: <why> (owner, <date>)
 #       Treats that commit as tagged with the slice (for commits already pushed
 #       without a trailer, since history is never rewritten).
 #
@@ -53,6 +62,8 @@ fi
 git -C "$WT" rev-parse --git-dir >/dev/null 2>&1 || usage "not a git worktree: $WT"
 BASE="$(git -C "$WT" rev-parse --verify --quiet "$BASE_REF^{commit}")" || usage "bad base: $BASE_REF"
 HEAD="$(git -C "$WT" rev-parse --verify --quiet "$HEAD_REF^{commit}")" || usage "bad head: $HEAD_REF"
+git -C "$WT" merge-base --is-ancestor "$BASE" "$HEAD" \
+  || usage "base $BASE_REF is not an ancestor of head $HEAD_REF; pass \`git merge-base <target> <head>\`"
 
 DOCKEY="$(basename "$(cd "$(dirname "$PLAN")" && pwd)")"
 
@@ -69,10 +80,21 @@ SEEN_OOP="$TMPD/seen_oop"
 
 # --- parse plan.md -----------------------------------------------------------
 awk -v pats="$PATS" -v slices="$SLICES" '
+  # Commas inside backticks are part of the path: hide them from split().
+  function protect(s,   out, c, j, inb) {
+    out = ""; inb = 0
+    for (j = 1; j <= length(s); j++) {
+      c = substr(s, j, 1)
+      if (c == "`") inb = !inb
+      out = out ((inb && c == ",") ? "\001" : c)
+    }
+    return out
+  }
   function emit(kind, list,   n, i, items, it, m) {
-    n = split(list, items, ",")
+    n = split(protect(list), items, ",")
     for (i = 1; i <= n; i++) {
       it = items[i]
+      gsub(/\001/, ",", it)
       if (match(it, /`[^`]+`/)) {
         it = substr(it, RSTART + 1, RLENGTH - 2)
       } else {
@@ -84,6 +106,7 @@ awk -v pats="$PATS" -v slices="$SLICES" '
       printf "%s\t%s\t%s\n", sid, kind, it > pats
     }
   }
+  { sub(/\r$/, "") }
   /^## S[0-9]+([: \t]|$)/ { sid = $2; sub(/:.*$/, "", sid); print sid > slices; next }
   /^##? / { sid = ""; next }
   sid != "" && /^[ \t]*- Files:/ { l = $0; sub(/^[ \t]*- Files:/, "", l); emit("F", l); next }
@@ -97,6 +120,7 @@ is_slice() { grep -qxF -- "$1" "$SLICES"; }
 # --- parse amendments --------------------------------------------------------
 if [ "$AMEND" != "-" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
     case "$line" in A-[0-9]*:*) ;; *) continue ;; esac
     rest="${line#A-*: }"
     id="${line%%:*}"
@@ -104,11 +128,15 @@ if [ "$AMEND" != "-" ]; then
       "commit "*)
         read -r _ sha key sl _ <<< "$rest"
         sl="${sl%:}"
-        if [ "$key" != "Slice:" ] || ! printf '%s' "$sha" | grep -qE '^[0-9a-f]{4,40}$'; then
-          usage "malformed amendment $id: $line"
+        if [ "$key" != "Slice:" ] || ! printf '%s' "$sha" | grep -qE '^[0-9a-f]{7,40}$'; then
+          usage "malformed amendment $id (want commit <7+ hex> Slice: <slice>:): $line"
         fi
         [ "$sl" = docs ] || is_slice "$sl" || usage "amendment $id names unknown slice $sl"
-        printf '%s\t%s\n' "$sha" "$sl" >> "$MAPS"
+        full="$(git -C "$WT" rev-parse --verify --quiet "$sha^{commit}" 2>&1)" \
+          || usage "amendment $id: $sha is not exactly one commit"
+        prev="$(awk -F'\t' -v s="$full" '$1 == s { print $2 }' "$MAPS")"
+        [ -z "$prev" ] || [ "$prev" = "$sl" ] || usage "amendment $id maps $sha to $sl, an earlier line to $prev"
+        printf '%s\t%s\n' "$full" "$sl" >> "$MAPS"
         ;;
       S[0-9]*" +"*)
         sl="${rest%% *}"
@@ -151,7 +179,7 @@ while IFS="$(printf '\t')" read -r sha tag; do
   short="$(git -C "$WT" rev-parse --short "$sha")"
   tag="$(printf '%s' "$tag" | tr -d ' \t\r')"
   while IFS="$(printf '\t')" read -r mp msl; do
-    case "$sha" in "$mp"*) tag="$msl" ;; esac
+    [ "$sha" = "$mp" ] && tag="$msl"
   done < "$MAPS"
 
   slice=""
@@ -182,6 +210,20 @@ while IFS="$(printf '\t')" read -r sha tag; do
     fi
   done < "$TMPD/files"
 done < "$TMPD/commits"
+
+# Merge commits are skipped above, so a file a merge alone introduced (a
+# conflict resolution or an extra staged edit) is caught here: every file in
+# the endpoint diff must be exempt or planned, too.
+git -C "$WT" -c core.quotePath=false diff --name-only "$BASE" "$HEAD" > "$TMPD/endpoint" \
+  || usage "git diff failed for $BASE $HEAD"
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  case "$f" in "docs/specs/$DOCKEY-"*) continue ;; esac
+  grep -qxF -- "$f" "$SEEN_OOP" && continue
+  [ -n "$(owners "$f")" ] && continue
+  echo "$f" >> "$SEEN_OOP"
+  echo "FAIL OUT_OF_PLAN $f (changed only by a merge commit)" >> "$FAILS"
+done < "$TMPD/endpoint"
 
 # --- per-slice checks ----------------------------------------------------------
 while IFS= read -r s; do
