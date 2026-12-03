@@ -93,7 +93,9 @@ frontier-tier model alias to any dispatch except the configured verifier lane (d
 `fresh-verifier`). Enforced
 by `lane-model-gate.py` (PreToolUse on `Agent|Task` and T3's child-starting tools): it denies the frontier tier for any
 lane other than the verifier, and denies `model: opus` when the prompt has no
-`escalate:` line; use tier aliases there. On T3's `delegate_task`, `t3_thread_launch`
+`escalate:` line; use tier aliases there. With no `model` param it also denies a lane
+whose definition pins no model when `CLAUDE_CODE_SUBAGENT_MODEL` is unset and the session
+runs on Fable (it would inherit Fable unnamed). On T3's `delegate_task`, `t3_thread_launch`
 and `create_threads`, Fable must be explicit: a child naming Fable is allowed, a child
 that would inherit a Fable parent's model is denied, and so is `default` / `best` on the
 Claude provider (they can resolve to Fable unnamed). Fails open, off switch

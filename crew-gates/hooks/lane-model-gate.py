@@ -5,8 +5,13 @@ Rules for Agent|Task (see the crew-gates README, § Worker lane ladder):
   - model == FRONTIER (alias or full id)  -> deny unless subagent_type is EXEMPT
   - model == "opus"                        -> deny unless the prompt has a line
                                               starting `escalate:` (the reason)
-  - anything else (haiku/sonnet/absent)    -> allow; the env default and lane
-                                              frontmatter pick the tier
+  - model absent                           -> effective model = agent definition's
+                                              frontmatter model, else
+                                              CLAUDE_CODE_SUBAGENT_MODEL, else the
+                                              parent's model; deny only when that is the
+                                              parent's FRONTIER (Fable must be explicit),
+                                              unless subagent_type is EXEMPT
+  - anything else (haiku/sonnet)           -> allow
 Tier ALIASES only; never a dated model id.
 
 Rules for T3's mcp__t3-code__delegate_task, mcp__t3-code__t3_thread_launch and
@@ -25,6 +30,7 @@ mcp__t3-code__create_threads ("Fable must be explicit"):
 Fails open on any internal error.
 Off switch: CLAUDE_LANE_MODEL_GATE=off.
 """
+import glob
 import json
 import os
 import re
@@ -232,6 +238,74 @@ def gate_t3_child(tool: str, ti: dict, transcript) -> None:
             return
 
 
+# --- Agent|Task with no `model` param ------------------------------------------------
+
+RE_FRONTMATTER_MODEL = re.compile(r"^model:\s*[\"']?([^\"'\s#]+)", re.M)
+
+
+def agent_definition(lane: str, cwd) -> str:
+    """Path of the agent definition file for `lane`, or "" when none is found (built-in
+    lanes such as general-purpose / Explore have none). A '<plugin>:<name>' lane is
+    looked up in the installed plugin cache, newest file first; an unqualified one in
+    the project's .claude/agents, then the user's agents dir, then any plugin."""
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    cache = os.path.join(config_dir, "plugins", "cache")
+    plugin, sep, name = lane.rpartition(":")
+    if not name or os.sep in name or name.startswith("."):
+        return ""
+    if sep:
+        candidates = glob.glob(os.path.join(glob.escape(cache), "*", glob.escape(plugin),
+                                            "*", "agents", glob.escape(name) + ".md"))
+    else:
+        for base in ((cwd, ".claude", "agents") if isinstance(cwd, str) and cwd else None,
+                     (config_dir, "agents")):
+            if base:
+                path = os.path.join(*base, name + ".md")
+                if os.path.isfile(path):
+                    return path
+        candidates = glob.glob(os.path.join(glob.escape(cache), "*", "*", "*", "agents",
+                                            glob.escape(name) + ".md"))
+    return max(candidates, key=os.path.getmtime) if candidates else ""
+
+
+def definition_model(path: str) -> str:
+    """The frontmatter `model:` of an agent definition, "" when absent or `inherit`.
+    Only the leading `---` ... `---` block counts, never the body."""
+    if not path:
+        return ""
+    with open(path, "r", errors="replace") as fh:
+        text = fh.read(64 * 1024)
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return ""
+    try:
+        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    except StopIteration:
+        return ""
+    match = RE_FRONTMATTER_MODEL.search("\n".join(lines[1:end]))
+    model = match.group(1).strip() if match else ""
+    return "" if model.lower() == "inherit" else model
+
+
+def gate_agent_inherit(lane: str, transcript, cwd) -> None:
+    """Fable must be explicit for Agent|Task too. With no `model` param the effective
+    model is the agent definition's frontmatter model, else CLAUDE_CODE_SUBAGENT_MODEL,
+    else the parent's model. A definition pin or the env var is an explicit choice and
+    passes (fresh-verifier-high pins Fable that way). Deny only when the lane would
+    inherit a frontier-tier parent; the verifier lane stays exempt."""
+    if definition_model(agent_definition(lane, cwd)):
+        return
+    if os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL", "").strip():
+        return
+    inherited = parent_model(transcript)
+    if FRONTIER not in inherited.lower() or is_exempt(lane, load_exempt()):
+        return
+    deny(f"lane-model-gate: `{lane or 'general-purpose'}` has no `model` and its "
+         f"definition pins none, so it would inherit this session's frontier-tier model "
+         f"(`{inherited}`). Fable must be explicit: pass `model: sonnet` (or haiku, or "
+         f"`model: opus` with an `escalate:` line).")
+
+
 def main() -> int:
     if os.environ.get("CLAUDE_LANE_MODEL_GATE", "").lower() == "off":
         return 0
@@ -247,6 +321,7 @@ def main() -> int:
     model = str(ti.get("model") or "").strip().lower()
     lane = str(ti.get("subagent_type") or "").strip()
     if not model:
+        gate_agent_inherit(lane, payload.get("transcript_path"), payload.get("cwd"))
         return 0
     if model == FRONTIER or model.startswith(f"claude-{FRONTIER}"):
         if is_exempt(lane, load_exempt()):

@@ -303,6 +303,16 @@ No lane may run on the frontier-tier model alias except the configured verifier 
 (default `fresh-verifier`); `model: opus` requires an `escalate: <reason>` first line in
 the dispatch prompt so the escalation is visible in the transcript.
 
+An Agent|Task dispatch with no `model` parameter is checked too, by **Fable must be
+explicit**. Its effective model is the agent definition's frontmatter `model` (looked up
+in the installed plugin cache for a `<plugin>:<name>` lane; project, user, then any
+plugin agents dir for an unqualified one), else `CLAUDE_CODE_SUBAGENT_MODEL`, else the
+parent's model. A definition pin or the env var counts as explicit, so pinned lanes,
+including `fresh-verifier-high` (pins Fable), pass. A lane whose definition pins nothing
+(or `inherit`), and built-ins such as `general-purpose` / `Explore` / `Plan`, are denied
+when they would inherit a frontier-tier parent, unless the lane is the exempt verifier.
+This matters in profiles that leave `CLAUDE_CODE_SUBAGENT_MODEL` unset.
+
 On T3 Code's child-starting tools (`mcp__t3-code__delegate_task`,
 `mcp__t3-code__t3_thread_launch`, `mcp__t3-code__create_threads`) the rule is **Fable
 must be explicit**:

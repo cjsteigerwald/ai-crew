@@ -46,6 +46,7 @@ class Fixture:
 def run(payload, env_extra=None, raw=None):
     env = dict(os.environ)
     env.pop("CLAUDE_LANE_MODEL_GATE", None)
+    env.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
     env["CLAUDE_CONFIG_DIR"] = Fixture.td.name   # no crew config -> default verifier lane
     env.update(env_extra or {})
     stdin = raw if raw is not None else json.dumps(payload)
@@ -293,6 +294,88 @@ class CreateThreads(Base):
     def test_empty_or_bad_threads_under_fable_parent_denied(self):
         self.assertDenied(call(CT, {"threads": []}, parent=FABLE), "Fable must be explicit")
         self.assertDenied(call(CT, {"threads": "x"}, parent=FABLE), "Fable must be explicit")
+
+
+class AgentInheritFable(Base):
+    """Agent|Task with no `model` param: the effective model is the agent definition's
+    frontmatter `model`, else CLAUDE_CODE_SUBAGENT_MODEL, else the parent's model.
+    Fable must be explicit: deny when that resolves to the parent's Fable."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        root = Fixture.td.name
+        cache = os.path.join(root, "plugins", "cache", "mkt")
+        cls.agent_md(os.path.join(cache, "claude-crew", "0.1.2", "agents",
+                                  "claude-scout.md"), "haiku")
+        cls.agent_md(os.path.join(cache, "dev-workflow", "0.2.14", "agents",
+                                  "fresh-verifier-high.md"), "fable")
+        cls.agent_md(os.path.join(cache, "dev-workflow", "0.2.14", "agents",
+                                  "free-lane.md"), "inherit")
+        cls.agent_md(os.path.join(cache, "dev-workflow", "0.2.14", "agents",
+                                  "no-pin.md"), None)
+        cls.agent_md(os.path.join(root, "agents", "my-user-agent.md"), "sonnet")
+
+    @staticmethod
+    def agent_md(path, model):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        lines = ["---", "name: x", "description: y"]
+        if model:
+            lines.append(f"model: {model}")
+        with open(path, "w") as fh:
+            fh.write("\n".join(lines + ["---", "body", "model: fable", ""]))
+
+    def agent(self, lane, parent, model=None):
+        ti = {"subagent_type": lane, "prompt": "p", "description": "d"}
+        if model:
+            ti["model"] = model
+        return call("Agent", ti, parent)
+
+    def test_builtin_lane_inheriting_fable_denied(self):
+        for lane in ("general-purpose", "Explore", "Plan", ""):
+            self.assertDenied(self.agent(lane, FABLE), "Fable must be explicit")
+
+    def test_builtin_lane_under_opus_parent_allowed(self):
+        self.assertAllowed(self.agent("general-purpose", OPUS))
+
+    def test_definition_pinned_lane_allowed(self):
+        self.assertAllowed(self.agent("claude-crew:claude-scout", FABLE))
+        self.assertAllowed(self.agent("my-user-agent", FABLE))
+
+    def test_definition_pinning_fable_allowed(self):
+        self.assertAllowed(self.agent("dev-workflow:fresh-verifier-high", OPUS))
+        self.assertAllowed(self.agent("dev-workflow:fresh-verifier-high", FABLE))
+
+    def test_unpinned_or_inherit_definition_denied(self):
+        # `inherit`, or no frontmatter model (a `model: fable` in the body is ignored).
+        self.assertDenied(self.agent("dev-workflow:free-lane", FABLE), "Fable must be explicit")
+        self.assertDenied(self.agent("dev-workflow:no-pin", FABLE), "Fable must be explicit")
+
+    def test_unknown_lane_inheriting_fable_denied(self):
+        self.assertDenied(self.agent("nowhere:ghost", FABLE), "Fable must be explicit")
+
+    def test_explicit_model_allowed(self):
+        self.assertAllowed(self.agent("general-purpose", FABLE, model="sonnet"))
+        self.assertAllowed(self.agent("Explore", FABLE, model="haiku"))
+
+    def test_subagent_model_env_allowed(self):
+        self.assertAllowed(self.agent("general-purpose", FABLE),
+                           env_extra={"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
+
+    def test_verifier_exemption_kept(self):
+        self.assertAllowed(self.agent("dev-workflow:fresh-verifier", FABLE))
+        self.assertAllowed(self.agent("fresh-verifier", FABLE))
+
+    def test_task_tool_same_rule(self):
+        self.assertDenied(call("Task", {"subagent_type": "general-purpose", "prompt": "p"},
+                               FABLE), "Fable must be explicit")
+
+    def test_unknown_parent_fails_open(self):
+        self.assertAllowed(self.agent("general-purpose", None))
+
+    def test_off_switch(self):
+        self.assertAllowed(self.agent("general-purpose", FABLE),
+                           env_extra={"CLAUDE_LANE_MODEL_GATE": "off"})
 
 
 class AgentTaskRegression(Base):
