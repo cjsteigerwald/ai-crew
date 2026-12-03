@@ -439,7 +439,7 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
    - Log `step 6 | handoff written | head <sha> | handoff <path> memory <path or "skipped: no memory directory">`.
    - Read this thread's context use with the **Context budget** check in
      `dev-workflow:coordinate-threads` section 4 (read-only query, same fallbacks, same budget:
-     20% of the window by default, or the fraction the user sets) and write the reading on the checklist's `Context at handoff`
+     20% of the window by default, or the fraction or token count the user sets) and write the reading on the checklist's `Context at handoff`
      line.
    - Ask ONE question (**Controls**): continue in this thread (Recommended while the reading is
      under budget), or launch a fresh thread (Recommended once it is over budget, or when it
