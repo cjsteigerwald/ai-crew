@@ -18,6 +18,7 @@ DT = "mcp__t3-code__delegate_task"
 def run(payload, env_extra=None, raw=None):
     env = dict(os.environ)
     env.pop("CLAUDE_LANE_MODEL_GATE", None)
+    env.pop("CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL", None)
     env["CLAUDE_CONFIG_DIR"] = run.cfg   # no crew config -> default verifier lane
     env.update(env_extra or {})
     stdin = raw if raw is not None else json.dumps(payload)
@@ -130,6 +131,26 @@ class DelegateTask(unittest.TestCase):
 
     def test_null_tool_input_denied(self):
         self.assertDenied({"tool_name": DT, "tool_input": None}, "target.model")
+
+    # --- rule 2 toggle: CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL=off ---------------
+    REQ_OFF = {"CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL": "off"}
+
+    def test_require_model_off_allows_missing_model(self):
+        self.assertAllowed(delegate(), env_extra=self.REQ_OFF)
+        self.assertAllowed(delegate({"providerInstanceId": "claude"}),
+                           env_extra=self.REQ_OFF)
+        self.assertAllowed(delegate("{not json"),
+                           env_extra={"CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL": "OFF"})
+
+    def test_require_model_off_still_denies_frontier(self):
+        self.assertDenied(delegate({"model": "claude-fable-5-2"}), "frontier tier",
+                          env_extra=self.REQ_OFF)
+        self.assertDenied(delegate(json.dumps({"model": "default"})), "frontier tier",
+                          env_extra=self.REQ_OFF)
+
+    def test_require_model_other_values_keep_rule(self):
+        self.assertDenied(delegate(), "target.model",
+                          env_extra={"CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL": "on"})
 
     # --- rule 3: Opus and every non-frontier model allowed ---------------------
     def test_opus_allowed(self):

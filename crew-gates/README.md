@@ -312,6 +312,11 @@ whatever `providerInstanceId` or `driverKind` say. Opus and every other model, i
 other providers' models, is allowed; no `escalate:` line is required there. The verifier
 exemption does not apply to `delegate_task`.
 
+The two `delegate_task` rules are independent. `CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL=off`
+turns off only the explicit-`target.model` rule, so a call with no model is allowed and
+the child inherits the parent's model; the frontier-tier denial still applies to any
+model that is named. `CLAUDE_LANE_MODEL_GATE=off` turns off the whole gate.
+
 ## Crew config
 
 `routing-table.py` and `lane-model-gate.py` read lane names from

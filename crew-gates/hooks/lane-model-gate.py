@@ -9,8 +9,11 @@ Rules for Agent|Task (see the crew-gates README, § Worker lane ladder):
                                               frontmatter pick the tier
 Tier ALIASES only; never a dated model id.
 Rules for mcp__t3-code__delegate_task:
-  - no `target.model`                      -> deny (child would inherit the parent model)
-  - `target.model` names FRONTIER          -> deny, whatever the provider fields say
+  - no `target.model`                      -> deny (child would inherit the parent model);
+                                              CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL=off
+                                              turns off this rule only
+  - `target.model` names FRONTIER, or the  -> deny, whatever the provider fields say
+    floating aliases default/best
   - anything else (opus, other providers)  -> allow
 Fails open on any internal error.
 Off switch: CLAUDE_LANE_MODEL_GATE=off.
@@ -26,6 +29,7 @@ DELEGATE_TASK = "mcp__t3-code__delegate_task"   # T3 Code's child-agent tool
 # Aliases that resolve per account and can land on the frontier tier; delegate_task
 # must name a fixed model instead.
 FLOATING_ALIASES = {"default", "best"}
+REQUIRE_MODEL_ENV = "CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL"   # "off" drops that rule only
 RE_ESCALATE = re.compile(r"^\s*escalate:\s*\S", re.I | re.M)
 
 
@@ -72,14 +76,11 @@ def deny(reason: str) -> None:
     }}))
 
 
-def gate_delegate_task(ti: dict) -> None:
-    """T3 `delegate_task`: `target` is an object, or the same object JSON-encoded as a
-    string (T3 accepts both), whose `model` is a free string (schema:
-    target.{model, providerInstanceId, driverKind, options, environmentId, projectId}).
-    With no `target.model` the child silently inherits the parent's model, so require
-    one. Full model ids are checked here, not tier aliases: any model naming the frontier
-    tier is denied whatever the provider says; every other model (opus, sonnet, other
-    providers' models) is allowed."""
+def delegate_task_model(ti: dict) -> str:
+    """`target.model` of a T3 `delegate_task` call, stripped, or "" when absent.
+    `target` is an object, or the same object JSON-encoded as a string (T3 accepts both)
+    (schema: target.{model, providerInstanceId, driverKind, options, environmentId,
+    projectId}). A non-object, undecodable or model-less target yields ""."""
     target = ti.get("target")
     if isinstance(target, str):
         try:
@@ -87,19 +88,42 @@ def gate_delegate_task(ti: dict) -> None:
         except ValueError:
             target = None
     model = target.get("model") if isinstance(target, dict) else None
-    model = model.strip() if isinstance(model, str) else ""
-    if not model:
-        deny("lane-model-gate: `delegate_task` needs an explicit `target.model`; without "
-             "it the child inherits this session's model. Add `target: {model: "
-             "\"claude-opus-5-5\"}` (or the provider's model id from "
-             "`orchestrator_capabilities`, e.g. sonnet or a Codex model). The frontier "
-             f"tier (`{FRONTIER}`) is not allowed.")
-        return
-    if FRONTIER in model.lower() or model.lower() in FLOATING_ALIASES:
-        deny(f"lane-model-gate: `delegate_task` may not start a child on the frontier "
-             f"tier, or on an alias that can resolve to it (`{model}`). Set "
-             f"`target.model` to a fixed Opus or lower model, e.g. `claude-opus-5-5`, "
-             f"or another provider's model.")
+    return model.strip() if isinstance(model, str) else ""
+
+
+def check_explicit_model(model: str) -> bool:
+    """Rule: delegate_task must name `target.model`; without it the child silently
+    inherits the parent's model. Separate from the frontier check so it can be relaxed
+    on its own: CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL=off turns only this rule off.
+    Returns True when it denied."""
+    if model or os.environ.get(REQUIRE_MODEL_ENV, "").lower() == "off":
+        return False
+    deny("lane-model-gate: `delegate_task` needs an explicit `target.model`; without "
+         "it the child inherits this session's model. Add `target: {model: "
+         "\"claude-opus-5-5\"}` (or the provider's model id from "
+         "`orchestrator_capabilities`, e.g. sonnet or a Codex model). The frontier "
+         f"tier (`{FRONTIER}`) is not allowed.")
+    return True
+
+
+def check_frontier_model(model: str) -> bool:
+    """Rule: delegate_task may not name the frontier tier, or an alias that can resolve
+    to it, whatever the provider fields say. Full model ids are checked here, not tier
+    aliases. Every other model (opus, sonnet, other providers') passes. Returns True
+    when it denied."""
+    if not (FRONTIER in model.lower() or model.lower() in FLOATING_ALIASES):
+        return False
+    deny(f"lane-model-gate: `delegate_task` may not start a child on the frontier "
+         f"tier, or on an alias that can resolve to it (`{model}`). Set "
+         f"`target.model` to a fixed Opus or lower model, e.g. `claude-opus-5-5`, "
+         f"or another provider's model.")
+    return True
+
+
+def gate_delegate_task(ti: dict) -> None:
+    """T3 `delegate_task`: two independent rules, first deny wins."""
+    model = delegate_task_model(ti)
+    check_explicit_model(model) or check_frontier_model(model)
 
 
 def main() -> int:

@@ -95,8 +95,8 @@ by `lane-model-gate.py` (PreToolUse on `Agent|Task|mcp__t3-code__delegate_task`)
 lane other than the verifier, and denies `model: opus` when the prompt has no
 `escalate:` line; use tier aliases there. It also runs on T3's
 `mcp__t3-code__delegate_task`, where it requires an explicit `target.model` (a full
-model id) and denies any frontier-tier model. Fails open, off switch
-`CLAUDE_LANE_MODEL_GATE=off`.
+model id; `CLAUDE_LANE_MODEL_GATE_REQUIRE_MODEL=off` drops only that rule) and denies
+any frontier-tier model. Fails open, off switch `CLAUDE_LANE_MODEL_GATE=off`.
 
 Every dispatch names its lane with a one-line justification.
 
