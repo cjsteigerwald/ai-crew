@@ -168,6 +168,54 @@ class DelegateTask(Base):
         self.assertAllowed({"tool_name": DT, "tool_input": {"task": "x"},
                             "transcript_path": path})
 
+    def test_custom_claude_instance_id_is_claude(self):
+        # Adversary finding: a custom Claude instance id must not count as another provider.
+        for target in ({"providerInstanceId": "work-account"},
+                       {"providerInstanceId": "work-account", "driverKind": "claudeAgent"},
+                       {"providerInstanceId": "codexish", "driverKind": "claude"}):
+            self.assertDenied(delegate(target, parent=FABLE), "Fable must be explicit")
+        self.assertDenied(delegate({"model": "best", "providerInstanceId": "work-account"},
+                                   parent=OPUS), "Name the model")
+
+    def test_other_driver_with_custom_instance_allowed(self):
+        self.assertAllowed(delegate({"driverKind": "codex", "providerInstanceId": "work"},
+                                    parent=FABLE))
+        self.assertAllowed(delegate({"providerInstanceId": "codex-2"}, parent=FABLE))
+
+    def test_oversized_newest_record_still_read(self):
+        # Adversary finding: a record larger than any fixed tail must not hide the model.
+        path = os.path.join(Fixture.td.name, "big.jsonl")
+        big = {"type": "assistant", "message": {"model": FABLE, "content": [
+            {"type": "text", "text": "x" * (3 * 1024 * 1024)}]}}
+        with open(path, "w") as fh:
+            fh.write(json.dumps({"type": "user", "message": {"content": "hi"}}) + "\n")
+            fh.write(json.dumps(big) + "\n")
+        self.assertDenied({"tool_name": DT, "tool_input": {"task": "x"},
+                           "transcript_path": path}, "Fable must be explicit")
+
+    def test_model_far_back_in_transcript_still_read(self):
+        path = os.path.join(Fixture.td.name, "long.jsonl")
+        with open(path, "w") as fh:
+            fh.write(json.dumps({"type": "assistant", "message": {"model": FABLE}}) + "\n")
+            line = json.dumps({"type": "user", "message": {"content": "y" * 1000}}) + "\n"
+            fh.write(line * 3000)            # ~3 MB of non-assistant records after it
+        self.assertDenied({"tool_name": DT, "tool_input": {"task": "x"},
+                           "transcript_path": path}, "Fable must be explicit")
+
+    def test_subagent_transcript_reads_parent_session(self):
+        # Verifier finding: a subagent's own transcript has only sidechain records.
+        sess = os.path.join(Fixture.td.name, "sess")
+        os.makedirs(os.path.join(sess, "subagents"), exist_ok=True)
+        with open(sess + ".jsonl", "w") as fh:
+            fh.write(json.dumps({"type": "assistant", "message": {"model": FABLE}}) + "\n")
+        sub = os.path.join(sess, "subagents", "agent-a.jsonl")
+        with open(sub, "w") as fh:
+            fh.write(json.dumps({"type": "assistant", "isSidechain": True,
+                                 "message": {"model": OPUS}}) + "\n")
+        self.assertDenied({"tool_name": DT, "tool_input": {"task": "x"},
+                           "transcript_path": sub, "agent_id": "a", "agent_type": "x"},
+                          "Fable must be explicit")
+
     def test_unknown_parent_model_fails_open(self):
         self.assertAllowed(delegate())   # no transcript_path
         self.assertAllowed({"tool_name": DT, "tool_input": {"task": "x"},
@@ -212,14 +260,25 @@ class ThreadLaunch(Base):
     def test_floating_alias_denied(self):
         self.assertDenied(launch({"model": "default"}, parent=OPUS), "Name the model")
 
+    def test_custom_claude_instance_without_model_denied(self):
+        self.assertDenied(launch({"instanceId": "work-account"}, parent=FABLE),
+                          "Fable must be explicit")
+        self.assertDenied(launch({"provider": "claudeAgent", "instanceId": "codex"},
+                                 parent=FABLE), "Fable must be explicit")
+
 
 class CreateThreads(Base):
     def test_all_explicit_allowed(self):
         self.assertAllowed(create({"model": FABLE}, {"model": OPUS}, parent=FABLE))
 
     def test_one_inheriting_child_under_fable_parent_denied(self):
-        self.assertDenied(create({"model": OPUS}, ..., parent=FABLE),
-                          "Fable must be explicit")
+        reason = self.assertDenied(create({"model": OPUS}, ..., parent=FABLE),
+                                   "Fable must be explicit")
+        self.assertIn("threads[1].target.model", reason)
+
+    def test_custom_claude_instance_child_denied(self):
+        self.assertDenied(create({"model": OPUS}, {"providerInstanceId": "work-account"},
+                                 parent=FABLE), "threads[1].target.model")
 
     def test_inheriting_children_under_opus_parent_allowed(self):
         self.assertAllowed(create(..., {}, parent=OPUS))

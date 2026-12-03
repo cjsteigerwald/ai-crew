@@ -95,7 +95,8 @@ by `lane-model-gate.py` (PreToolUse on `Agent|Task` and T3's child-starting tool
 lane other than the verifier, and denies `model: opus` when the prompt has no
 `escalate:` line; use tier aliases there. On T3's `delegate_task`, `t3_thread_launch`
 and `create_threads`, Fable must be explicit: a child naming Fable is allowed, a child
-that would inherit a Fable parent's model is denied. Fails open, off switch
+that would inherit a Fable parent's model is denied, and so is `default` / `best` on the
+Claude provider (they can resolve to Fable unnamed). Fails open, off switch
 `CLAUDE_LANE_MODEL_GATE=off`.
 
 Every dispatch names its lane with a one-line justification.

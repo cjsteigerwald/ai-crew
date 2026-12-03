@@ -41,7 +41,9 @@ CREATE_THREADS = "mcp__t3-code__create_threads"
 # Aliases that resolve per account on the Claude provider and can land on the frontier
 # tier. Other providers use `default` as a real model id, so only Claude is checked.
 FLOATING_ALIASES = {"default", "best"}
-TRANSCRIPT_TAIL_BYTES = 512 * 1024       # parent-model scan reads at most this much
+OTHER_DRIVERS = ("codex", "cursor", "grok", "opencode", "antigravity", "fx", "kiro",
+                 "muse", "pi")
+SCAN_CHUNK_BYTES = 1024 * 1024           # parent-model scan reads backward in chunks
 
 
 def load_exempt():
@@ -114,7 +116,7 @@ def child_specs(tool: str, ti: dict):
     if tool == THREAD_LAUNCH:
         sel = _as_object(ti.get("modelSelection")) or {}
         return [(_text(sel.get("model")),
-                 _text(sel.get("instanceId")) or _text(sel.get("provider")))]
+                 (_text(sel.get("provider")), _text(sel.get("instanceId"))))]
     if tool == CREATE_THREADS:
         threads = ti.get("threads")
         items = threads if isinstance(threads, list) else []
@@ -126,14 +128,27 @@ def child_specs(tool: str, ti: dict):
     for target in targets:
         target = target or {}
         specs.append((_text(target.get("model")),
-                      _text(target.get("providerInstanceId")) or _text(target.get("driverKind"))))
+                      (_text(target.get("driverKind")), _text(target.get("providerInstanceId")))))
     return specs
 
 
-def is_claude_provider(provider: str) -> bool:
-    """No provider means the parent's, and hooks run only in Claude sessions. T3's
-    Claude provider instance is `claudeAgent` (orchestrator_capabilities, 2026-12-03)."""
-    return not provider or "claude" in provider.lower()
+def is_claude_provider(provider) -> bool:
+    """`provider` is (driver, instance): driverKind / modelSelection.provider and
+    providerInstanceId / modelSelection.instanceId, each "" when absent. Errs toward
+    Claude, since a wrong "Claude" only means the parent-model check runs:
+      - any field naming claude                      -> Claude
+      - a driver named, not claude                   -> other provider
+      - only an instance id: other provider only when it names a known non-Claude
+        driver (a custom Claude instance id such as `work-account` stays Claude)
+      - nothing named                                -> the parent's, i.e. Claude
+    T3 driver kinds seen in orchestrator_capabilities, 2026-12-03: claudeAgent, codex,
+    cursor, grok, opencode, antigravity, fx, kiro, muse, pi."""
+    driver, instance = (f.lower() for f in provider)
+    if "claude" in driver or "claude" in instance:
+        return True
+    if driver:
+        return False
+    return not instance.startswith(OTHER_DRIVERS)
 
 
 def parent_model(transcript) -> str:
@@ -141,14 +156,19 @@ def parent_model(transcript) -> str:
     assistant record's `message.model` in the transcript tail. "" when unknown.
     ANTHROPIC_MODEL is NOT used: a probe on 2026-12-03 showed a haiku delegate_task
     child with ANTHROPIC_MODEL=claude-opus-5-5."""
-    if not isinstance(transcript, str) or not os.path.isfile(transcript):
+    if not isinstance(transcript, str):
         return ""
-    with open(transcript, "rb") as fh:
-        fh.seek(0, os.SEEK_END)
-        size = fh.tell()
-        fh.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
-        lines = fh.read().splitlines()
-    for raw in reversed(lines):
+    # A subagent's own transcript (<proj>/<session>/subagents/agent-*.jsonl) holds only
+    # sidechain records; T3 children inherit the THREAD's model, so read the parent
+    # session's transcript, <proj>/<session>.jsonl, beside the subagents directory.
+    head, sep, _ = transcript.rpartition(os.sep + "subagents" + os.sep)
+    if sep:
+        transcript = head + ".jsonl"
+    if not os.path.isfile(transcript):
+        return ""
+    for raw in _lines_backward(transcript):
+        if b'"assistant"' not in raw:
+            continue
         try:
             rec = json.loads(raw)
         except ValueError:
@@ -162,15 +182,36 @@ def parent_model(transcript) -> str:
     return ""
 
 
+def _lines_backward(path):
+    """Complete lines of `path`, newest first, read backward in chunks so a record of
+    any size is seen whole and the whole file can be scanned if needed."""
+    with open(path, "rb") as fh:
+        pos = fh.seek(0, os.SEEK_END)
+        carry = b""
+        while pos > 0:
+            step = min(SCAN_CHUNK_BYTES, pos)
+            pos -= step
+            fh.seek(pos)
+            parts = (fh.read(step) + carry).split(b"\n")
+            carry = parts[0]                 # may be cut; completed by the next chunk
+            for line in reversed(parts[1:]):
+                if line.strip():
+                    yield line
+        if carry.strip():
+            yield carry
+
+
 def gate_t3_child(tool: str, ti: dict, transcript) -> None:
     """Fable must be explicit: deny only a child that would reach the frontier tier
     without naming it."""
     short = tool.rsplit("__", 1)[-1]
     inherited = None                     # parent model, read at most once
-    for model, provider in child_specs(tool, ti):
+    specs = child_specs(tool, ti)
+    for index, (model, provider) in enumerate(specs):
+        where = f"threads[{index}]." if tool == CREATE_THREADS else ""
         if model:
             if is_claude_provider(provider) and model.lower() in FLOATING_ALIASES:
-                deny(f"lane-model-gate: `{short}` names `{model}`, an alias that can "
+                deny(f"lane-model-gate: `{short}` {where}names `{model}`, an alias that can "
                      f"resolve to the frontier tier. Name the model, e.g. "
                      f"`claude-opus-5-5` (or `claude-fable-5-2` if you mean Fable).")
                 return
@@ -180,7 +221,7 @@ def gate_t3_child(tool: str, ti: dict, transcript) -> None:
         if inherited is None:
             inherited = parent_model(transcript)
         if FRONTIER in inherited.lower():
-            field = "modelSelection.model" if tool == THREAD_LAUNCH else "target.model"
+            field = "modelSelection.model" if tool == THREAD_LAUNCH else f"{where}target.model"
             deny(f"lane-model-gate: `{short}` names no model, so the child would inherit "
                  f"this session's frontier-tier model (`{inherited}`). Fable must be "
                  f"explicit: set `{field}`, e.g. `claude-opus-5-5`, or `{inherited}` if "
