@@ -426,6 +426,7 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      - [ ] old: handoff done; releasing the Owner lock
      - [ ] new: lock claimed (Takeover); pinned (step 0 backstop); old line marked forwarding
      - [ ] new: gap check of the old thread done; anything unhandled handled
+     - [ ] new: re-sent "Coordinator moved" where a re-point failed or never went out (or: none needed)
      - [ ] new: ACK from <helper thread link>: <acked | re-sent | owner told> (one line per helper)
      - [ ] new: old thread unpinned, then settled; user told it is ready to delete (caveat until drained)
      - [ ] new: old thread drained; its active-coordinators.md line removed; deleted, or user told "ready to delete now"
@@ -447,7 +448,8 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      `handoff.md` and the launch brief, so the fresh thread reports to the coordinator as
      `dev-workflow:coordinate-threads` section 3 describes.
      **Launch fails:** nothing has moved and this thread still holds the lock. Log
-     `step 6 | handoff: launch failed | head <sha> | <error>`, then ask ONE question: retry the
+     `step 6 | handoff: launch failed | head <sha> | <error>`, mark the checklist launch line
+     `launch failed: <error>`, then ask ONE question: retry the
      launch (repeat this **Fresh thread** bullet from its first log line, so **Takeover**
      still sees a pending handoff), or continue here (go to step 7).
      **Launch succeeds:** log `step 6 | handoff: fresh thread <link> | head <sha> |`. Right
