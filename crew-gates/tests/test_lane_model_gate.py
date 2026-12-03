@@ -360,8 +360,68 @@ class AgentInheritFable(Base):
         return call("Agent", ti, parent)
 
     def test_builtin_lane_inheriting_fable_denied(self):
-        for lane in ("general-purpose", "Explore", "Plan", ""):
+        for lane in ("general-purpose", "Plan", ""):
             self.assertDenied(self.agent(lane, FABLE), "Fable must be explicit")
+
+    def test_explore_capped_at_opus_on_first_party(self):
+        # Claude Code 2.1.333 caps Explore at opus on first-party providers (verifier fv-1).
+        self.assertAllowed(self.agent("Explore", FABLE))
+        for env in ({"CLAUDE_CODE_DISABLE_EXPLORE_INHERIT_CAP": "1"},
+                    {"CLAUDE_CODE_USE_BEDROCK": "1"}, {"CLAUDE_CODE_USE_VERTEX": "1"},
+                    {"CLAUDE_CODE_USE_FOUNDRY": "1"}):
+            self.assertDenied(self.agent("Explore", FABLE), "Fable must be explicit",
+                              env_extra=env)
+
+    def test_subagent_model_env_inherit_is_unset(self):
+        # The binary treats CLAUDE_CODE_SUBAGENT_MODEL=inherit as unset (verifier fv-2).
+        for value in ("inherit", "INHERIT", "  "):
+            self.assertDenied(self.agent("general-purpose", FABLE), "Fable must be explicit",
+                              env_extra={"CLAUDE_CODE_SUBAGENT_MODEL": value})
+
+    def test_fork_runs_on_parent_model(self):
+        # A fork ignores `model` and always runs on the parent's model (verifier fv-3).
+        reason = self.assertDenied(self.agent("fork", FABLE, model="sonnet"), "fork")
+        self.assertIn("Fable must be explicit", reason)
+        self.assertDenied(self.agent("fork", FABLE), "fork")
+        self.assertAllowed(self.agent("fork", OPUS, model="sonnet"))
+        self.assertAllowed(self.agent("fork", OPUS))
+
+    def test_project_agent_shadows_plugins(self):
+        proj = os.path.join(Fixture.td.name, "proj")
+        self.agent_md(os.path.join(proj, ".claude", "agents", "proj-lane.md"), "haiku")
+        payload = self.agent("proj-lane", FABLE)
+        payload["cwd"] = proj
+        self.assertAllowed(payload)
+        payload["cwd"] = Fixture.td.name
+        self.assertDenied(payload, "Fable must be explicit")
+
+    def test_unreadable_definition_fails_open(self):
+        # A definition that exists but cannot be read: the gate fails open.
+        path = os.path.join(Fixture.td.name, "agents", "broken.md")
+        self.agent_md(path, "haiku")
+        os.chmod(path, 0)
+        try:
+            if os.access(path, os.R_OK):
+                self.skipTest("running as a user that ignores file modes")
+            rc, reason, err = run(self.agent("broken", FABLE))
+        finally:
+            os.chmod(path, 0o644)
+        self.assertEqual(rc, 0)
+        self.assertIsNone(reason)
+        self.assertIn("internal error", err)
+
+    def test_agent_from_subagent_reads_parent_transcript(self):
+        sess = os.path.join(Fixture.td.name, "asess")
+        os.makedirs(os.path.join(sess, "subagents"), exist_ok=True)
+        with open(sess + ".jsonl", "w") as fh:
+            fh.write(json.dumps({"type": "assistant", "message": {"model": FABLE}}) + "\n")
+        sub = os.path.join(sess, "subagents", "agent-b.jsonl")
+        with open(sub, "w") as fh:
+            fh.write(json.dumps({"type": "assistant", "isSidechain": True,
+                                 "message": {"model": OPUS}}) + "\n")
+        self.assertDenied({"tool_name": "Agent", "transcript_path": sub,
+                           "tool_input": {"subagent_type": "general-purpose", "prompt": "p"}},
+                          "Fable must be explicit")
 
     def test_builtin_lane_under_opus_parent_allowed(self):
         self.assertAllowed(self.agent("general-purpose", OPUS))

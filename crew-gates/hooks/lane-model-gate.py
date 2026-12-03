@@ -323,6 +323,30 @@ def definition_pins_model(lane: str, cwd) -> bool:
     return bool(paths) and all(definition_model(p) for p in paths)
 
 
+THIRD_PARTY_ENV = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+                   "CLAUDE_CODE_USE_FOUNDRY")
+
+
+def explore_capped() -> bool:
+    """Claude Code (read in the 2.1.333 binary) caps the built-in Explore agent at opus
+    when it would inherit a higher parent, on first-party providers, unless
+    CLAUDE_CODE_DISABLE_EXPLORE_INHERIT_CAP is set."""
+    if os.environ.get("CLAUDE_CODE_DISABLE_EXPLORE_INHERIT_CAP", "").strip():
+        return False
+    return not any(os.environ.get(v, "").strip() for v in THIRD_PARTY_ENV)
+
+
+def gate_fork(transcript) -> None:
+    """A `fork` ignores the `model` param and always runs on the parent's model, so a
+    fork of a frontier-tier session runs Fable without naming it."""
+    inherited = parent_model(transcript)
+    if FRONTIER in inherited.lower():
+        deny(f"lane-model-gate: a `fork` always runs on this session's model "
+             f"(`{inherited}`) and ignores `model`. Fable must be explicit: dispatch a "
+             f"named lane with `model: sonnet` (or `model: opus` with an `escalate:` "
+             f"line) instead of forking.")
+
+
 def gate_agent_inherit(lane: str, transcript, cwd) -> None:
     """Fable must be explicit for Agent|Task too. With no `model` param the effective
     model is the agent definition's frontmatter model, else CLAUDE_CODE_SUBAGENT_MODEL,
@@ -331,7 +355,10 @@ def gate_agent_inherit(lane: str, transcript, cwd) -> None:
     inherit a frontier-tier parent; the verifier lane stays exempt."""
     if definition_pins_model(lane, cwd):
         return
-    if os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL", "").strip():
+    env_model = os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL", "").strip()
+    if env_model and env_model.lower() != "inherit":    # the binary treats inherit as unset
+        return
+    if lane == "Explore" and explore_capped():
         return
     inherited = parent_model(transcript)
     if FRONTIER not in inherited.lower() or is_exempt(lane, load_exempt()):
@@ -356,6 +383,9 @@ def main() -> int:
     ti = payload.get("tool_input") or {}
     model = str(ti.get("model") or "").strip().lower()
     lane = str(ti.get("subagent_type") or "").strip()
+    if lane == "fork":
+        gate_fork(payload.get("transcript_path"))
+        return 0
     if not model:
         gate_agent_inherit(lane, payload.get("transcript_path"), payload.get("cwd"))
         return 0
@@ -363,8 +393,9 @@ def main() -> int:
         if is_exempt(lane, load_exempt()):
             return 0
         deny(f"lane-model-gate: `{lane or 'general-purpose'}` may not run on the "
-             f"session tier (`{model}`). Drop the model parameter (env default = sonnet), "
-             f"or use `model: opus` with an `escalate: <reason>` first line.")
+             f"session tier (`{model}`). Pass `model: sonnet` (or haiku), drop it for a "
+             f"lane whose definition pins a model, or use `model: opus` with an "
+             f"`escalate: <reason>` first line.")
         return 0
     if model == "opus" and not RE_ESCALATE.search(str(ti.get("prompt") or "")):
         deny("lane-model-gate: `model: opus` needs an `escalate: <reason>` line at the "

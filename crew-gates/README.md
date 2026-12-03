@@ -313,9 +313,15 @@ model. Without a YAML parser the gate accepts exactly one top-level `model:` key
 plain or quoted model name; block scalars, anchors, lists, empty or duplicate keys and
 `inherit` count as no pin, so the check errs toward a deny that passing `model` fixes. A definition pin or the env var counts as explicit, so pinned lanes,
 including `fresh-verifier-high` (pins Fable), pass. A lane whose definition pins nothing
-(or `inherit`), and built-ins such as `general-purpose` / `Explore` / `Plan`, are denied
-when they would inherit a frontier-tier parent, unless the lane is the exempt verifier.
-This matters in profiles that leave `CLAUDE_CODE_SUBAGENT_MODEL` unset.
+(or `inherit`), and built-ins such as `general-purpose` / `Plan`, are denied when they
+would inherit a frontier-tier parent, unless the lane is the exempt verifier. This
+matters in profiles that leave `CLAUDE_CODE_SUBAGENT_MODEL` unset;
+`CLAUDE_CODE_SUBAGENT_MODEL=inherit` counts as unset, as it does in Claude Code.
+Two built-ins follow Claude Code 2.1.333's own resolver: `Explore` is capped at opus on
+first-party providers (no `CLAUDE_CODE_USE_BEDROCK` / `_VERTEX` / `_FOUNDRY`, and
+`CLAUDE_CODE_DISABLE_EXPLORE_INHERIT_CAP` unset), so it is allowed there; a `fork`
+ignores `model` and always runs on the parent's model, so forking a frontier-tier session
+is denied whatever `model` says.
 
 On T3 Code's child-starting tools (`mcp__t3-code__delegate_task`,
 `mcp__t3-code__t3_thread_launch`, `mcp__t3-code__create_threads`) the rule is **Fable
