@@ -27,6 +27,18 @@ else
 fi
 echo
 
+echo "== test_lane_model_gate.py =="
+lm_out="$(python3 -m unittest discover -s "$HERE" -p 'test_lane_model_gate.py' 2>&1)"
+rc=$?
+printf '%s\n' "$lm_out" | tail -3
+if [ "$rc" != 0 ] || printf '%s' "$lm_out" | grep -q 'skipped='; then
+  echo "  FAIL  lane-model-gate unittest suite"
+  fail=1
+else
+  echo "  PASS  lane-model-gate unittest suite"
+fi
+echo
+
 echo "== hooks.json =="
 if python3 - "$HERE/../hooks/hooks.json" "$HERE/.." <<'PY'
 import json, sys

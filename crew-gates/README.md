@@ -14,7 +14,7 @@ inside a subagent, and is inert unless the session loaded `coordinate-threads`.
 |---|---|---|
 | `delegation-gate.py` | PreToolUse, `Edit\|Write\|NotebookEdit\|Bash` | Blocks an edit/write (including a file-writing Bash command) until the transcript carries a classification token since the last genuine user message. |
 | `read-budget-gate.py` | PreToolUse, `Read\|Grep\|Glob\|Bash` | Caps inline bulk reading in the main session (call count + byte total, plus a one-call overdraft) since the last task boundary — a user message, a slash command, or a `Skill` launch — and denies the 3rd read-only call in a row. |
-| `lane-model-gate.py` | PreToolUse, `Agent\|Task` | Denies dispatching the frontier-tier model to any lane except the configured verifier lane, and denies `model: opus` without an `escalate:` reason. |
+| `lane-model-gate.py` | PreToolUse, `Agent\|Task\|mcp__t3-code__delegate_task` | Denies dispatching the frontier-tier model to any lane except the configured verifier lane, and denies `model: opus` without an `escalate:` reason. For T3 `delegate_task`, requires an explicit `target.model` and denies any frontier-tier model. |
 | `coordinator-gate.py` | PreToolUse, `Edit\|MultiEdit\|Write\|NotebookEdit\|Read\|Grep\|Glob\|Bash` | In a coordinator session, keeps the main session out of repo content: denies reading, searching or changing repos, cloud CLIs and CI logs, so workers do that. |
 | `routing-table.py` | UserPromptSubmit | Injects a compact routing table (lane names, disqualifiers, evidence rules) into context every turn, so the policy doesn't rely on a large doc the model has to remember to read. |
 
@@ -301,6 +301,14 @@ not count, and neither do task notifications or T3 wake-ups.
 No lane may run on the frontier-tier model alias except the configured verifier lane
 (default `fresh-verifier`); `model: opus` requires an `escalate: <reason>` first line in
 the dispatch prompt so the escalation is visible in the transcript.
+
+T3 Code's `mcp__t3-code__delegate_task` starts a child that loads CLAUDE.md, hooks and
+lanes but, without `target.model`, silently inherits the parent's model. The gate
+therefore denies a `delegate_task` call that has no `target` or no `target.model`, and
+denies any `target.model` naming the frontier tier (e.g. `claude-fable-5-2`, `fable`)
+whatever `providerInstanceId` or `driverKind` say. Opus and every other model, including
+other providers' models, is allowed; no `escalate:` line is required there. The verifier
+exemption does not apply to `delegate_task`.
 
 ## Crew config
 
