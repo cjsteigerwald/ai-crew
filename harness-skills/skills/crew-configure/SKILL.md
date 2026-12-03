@@ -52,7 +52,7 @@ this plugin.
 5. **What "takes effect immediately" actually means.** Do not claim every
    hook and skill re-reads the config live — only say this for the specific
    consumers that do:
-   - `routing-table.py` (UserPromptSubmit), `lane-model-gate.py` (PreToolUse on Agent) and `coordinator-gate.py` (PreToolUse on file tools and Bash) parse `config.json` directly each time they run; shell scripts read it via `lib/crew-config.sh` when they run. No restart is needed after a config change.
+   - `routing-table.py` (UserPromptSubmit), `lane-model-gate.py` (PreToolUse on Agent|Task and T3's `delegate_task`, `t3_thread_launch` and `create_threads`) and `coordinator-gate.py` (PreToolUse on file tools and Bash) parse `config.json` directly each time they run; shell scripts read it via `lib/crew-config.sh` when they run. No restart is needed after a config change.
    - This is unrelated to, and does not override, the separate rule that
      plugin *code* changes (new versions of scripts, skills, or hooks
      themselves) need a new session to take effect.

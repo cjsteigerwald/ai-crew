@@ -27,6 +27,18 @@ else
 fi
 echo
 
+echo "== test_lane_model_gate.py =="
+lm_out="$(python3 -m unittest discover -s "$HERE" -p 'test_lane_model_gate.py' 2>&1)"
+rc=$?
+printf '%s\n' "$lm_out" | tail -3
+if [ "$rc" != 0 ] || printf '%s' "$lm_out" | grep -q 'skipped='; then
+  echo "  FAIL  lane-model-gate unittest suite"
+  fail=1
+else
+  echo "  PASS  lane-model-gate unittest suite"
+fi
+echo
+
 echo "== hooks.json =="
 if python3 - "$HERE/../hooks/hooks.json" "$HERE/.." <<'PY'
 import json, sys
@@ -39,6 +51,17 @@ for event in data.get("hooks", {}).values():
         for h in entry.get("hooks", []):
             cmds.append(h.get("command", ""))
 ok = len(cmds) == 5
+import re
+lmg = [e.get("matcher", "") for e in data["hooks"].get("PreToolUse", [])
+       if any("lane-model-gate.py" in h.get("command", "") for h in e.get("hooks", []))]
+for tool, want in (("Agent", True), ("Task", True), ("mcp__t3-code__delegate_task", True),
+                   ("mcp__t3-code__t3_thread_launch", True),
+                   ("mcp__t3-code__create_threads", True), ("TaskCreate", False),
+                   ("mcp__t3-code__task_status", False),
+                   ("mcp__t3-code__t3_thread_launch_x", False)):
+    if len(lmg) != 1 or bool(re.search(lmg[0], tool)) != want:
+        ok = False
+        print(f"FAIL: lane-model-gate matcher {lmg} {'misses' if want else 'matches'} {tool}")
 for c in cmds:
     if "${CLAUDE_PLUGIN_ROOT}/hooks/" not in c:
         ok = False

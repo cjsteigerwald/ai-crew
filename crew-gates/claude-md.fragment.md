@@ -6,7 +6,7 @@ Edit|Write|NotebookEdit|Bash) blocks an edit — including a Bash command that w
 file; read-only Bash is never blocked — until one of these appears after the last
 genuine user message (the window resets on every genuine user message, not once per
 task — task notifications don't reset it). It fails open on error, never fires inside
-subagents, and is disabled per-session with `CLAUDE_DELEGATION_GATE=off`.
+subagents or T3 `delegate_task` children, and is disabled per-session with `CLAUDE_DELEGATION_GATE=off`.
 
 - `dispatching <lane>` — work routed to a subagent lane. The lane must be NAMED, and the
   token must be line-initial or arrow-preceded:
@@ -57,7 +57,7 @@ short `ls`) — parallel ones each hold a slot until then, so batch them into on
 — memory files, files under 4 KB, and re-reads of files successfully edited in the
 window (their bytes still count). Never gated: `git diff`/`git status` (diff inspection
 of delegated work is mandatory) and live cloud reads (kubectl/az/aws/gcloud/terraform);
-any read segment in a Bash chain counts. Subagents are never gated. Off switch: relaunch
+any read segment in a Bash chain counts. Subagents and T3 `delegate_task` children are never gated. Off switch: relaunch
 with `CLAUDE_READ_BUDGET=off`. An internal error (including a missing transcript or
 ledger failure) prints `read-budget-gate: internal error` and lets the call through —
 treat that as a broken gate to fix, not a pass.
@@ -91,9 +91,15 @@ frontier-pinned lane, or pass `model: opus`, and in either case the prompt's fir
 is `escalate: <reason>` so the choice is visible in the transcript. Never pass the
 frontier-tier model alias to any dispatch except the configured verifier lane (default
 `fresh-verifier`). Enforced
-by `lane-model-gate.py` (PreToolUse on `Agent|Task`): it denies the frontier tier for any
+by `lane-model-gate.py` (PreToolUse on `Agent|Task` and T3's child-starting tools): it denies the frontier tier for any
 lane other than the verifier, and denies `model: opus` when the prompt has no
-`escalate:` line. Tier aliases only, fails open, off switch `CLAUDE_LANE_MODEL_GATE=off`.
+`escalate:` line; use tier aliases there. With no `model` param it also denies a lane
+whose definition pins no model when `CLAUDE_CODE_SUBAGENT_MODEL` is unset and the session
+runs on Fable (it would inherit Fable unnamed). On T3's `delegate_task`, `t3_thread_launch`
+and `create_threads`, Fable must be explicit: a child naming Fable is allowed, a child
+that would inherit a Fable parent's model is denied, and so is `default` / `best` on the
+Claude provider (they can resolve to Fable unnamed). Fails open, off switch
+`CLAUDE_LANE_MODEL_GATE=off`.
 
 Every dispatch names its lane with a one-line justification.
 

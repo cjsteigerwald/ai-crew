@@ -102,6 +102,26 @@ if echo "$out" | grep -q '"permissionDecision": "deny"'; then
   pass_ "bare fresh-verifier denied against qualified config entry";
 else fail_ "bare fresh-verifier denied against qualified config entry" "$out (rc=$rc)"; fi
 
+# --- (f) routing-table.py: terminal vs T3 thread vs T3 delegate_task child -----
+rt() { printf '{}' | CLAUDE_CONFIG_DIR="$TD/none" python3 "$HOOKS/routing-table.py" 2>&1; }
+out=$(unset T3CODE_THREAD_ID; rt)
+if echo "$out" | grep -qF 'mechanical exact-recipe edits -> claude-crew:claude-implementer-haiku' \
+   && ! echo "$out" | grep -qF 'T3 Code'; then pass_ "routing-table terminal: lane table, no T3 text";
+else fail_ "routing-table terminal: lane table, no T3 text" "$out"; fi
+
+out=$(T3CODE_THREAD_ID='mcp:launch:abc' rt)
+if echo "$out" | grep -qF 'DISPATCH in T3 Code (follow t3-pstack poteto-mode)' \
+   && echo "$out" | grep -qF 'swarm workers -> delegate_task' \
+   && echo "$out" | grep -qF 'quick read-only lookup/inventory -> claude-crew:claude-scout' \
+   && ! echo "$out" | grep -qF 'claude-implementer-haiku'; then
+  pass_ "routing-table T3 thread: delegate_task routing, scout/reader for lookups";
+else fail_ "routing-table T3 thread: delegate_task routing, scout/reader for lookups" "$out"; fi
+
+out=$(T3CODE_THREAD_ID='thread:delegated-task:command%3Ax' rt)
+if echo "$out" | grep -qF 'leaf worker' && ! echo "$out" | grep -qF 'DISPATCH'; then
+  pass_ "routing-table T3 delegate_task child: leaf text only";
+else fail_ "routing-table T3 delegate_task child: leaf text only" "$out"; fi
+
 echo; echo "RESULT: $pass passed, $fail failed"
 rm -rf "$TD"
 [ "$fail" = 0 ]

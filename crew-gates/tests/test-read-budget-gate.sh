@@ -3,6 +3,9 @@
 GATE="${GATE:-$(dirname "$0")/../hooks/read-budget-gate.py}"
 TD=$(mktemp -d); pass=0; fail=0
 unset CLAUDE_READ_BUDGET CLAUDE_READ_BUDGET_CALLS CLAUDE_READ_BUDGET_BYTES
+# A T3 delegate_task child is exempt by T3CODE_THREAD_ID; start outside one so the host
+# session cannot change any verdict below.
+unset T3CODE_THREAD_ID
 # Everything up to the "round-4 caps" section asserts behaviour at a 3-call / 20000-char
 # tier, now reached through the env overrides -- so the override mechanism itself stays
 # under test while the assertions stay readable. The shipped defaults (8 / 35000) and the
@@ -76,6 +79,11 @@ run "subagent agent_id+agent_type"       0 "{\"tool_name\":\"Read\",\"transcript
 # blocking a lane's reads is worse than missing one main-loop read.
 run "agent_id alone is a subagent"       0 "{\"tool_name\":\"Read\",\"transcript_path\":\"$TD/spent.jsonl\",\"tool_input\":{\"file_path\":\"$BIG\"},\"agent_id\":\"a1\"}"
 run "agent_type alone is a subagent"     0 "{\"tool_name\":\"Read\",\"transcript_path\":\"$TD/spent.jsonl\",\"tool_input\":{\"file_path\":\"$BIG\"},\"agent_type\":\"claude-crew:claude-scout\"}"
+SPENT_BIG="{\"tool_name\":\"Read\",\"transcript_path\":\"$TD/spent.jsonl\",\"tool_input\":{\"file_path\":\"$BIG\"}}"
+# T3CODE_THREAD_ID values seen on 2026-12-03: a delegate_task child vs a launched thread.
+run "T3 delegate_task child exempt" 0 "$SPENT_BIG" T3CODE_THREAD_ID='thread:delegated-task:command%3Amcp%3Ax%3Adelegate-task%3Ay'
+run "T3 launched thread still gated" 2 "$SPENT_BIG" T3CODE_THREAD_ID='mcp:launch:b4a913ba06e1'
+run "empty T3CODE_THREAD_ID still gated" 2 "$SPENT_BIG" T3CODE_THREAD_ID=
 run "empty agent_id/agent_type still gated" 2 "{\"tool_name\":\"Read\",\"transcript_path\":\"$TD/spent.jsonl\",\"tool_input\":{\"file_path\":\"$BIG\"},\"agent_id\":\"\",\"agent_type\":\"\"}"
 mkdir -p "$TD/subagents"; cp "$TD/spent.jsonl" "$TD/subagents/x.jsonl"
 run "subagent via /subagents/ path"      0 "{\"tool_name\":\"Read\",\"transcript_path\":\"$TD/subagents/x.jsonl\",\"tool_input\":{\"file_path\":\"$BIG\"}}"

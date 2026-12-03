@@ -4,7 +4,8 @@ PreToolUse gates that make an orchestrator delegate to cheaper lanes instead of 
 everything itself, plus a UserPromptSubmit hook that keeps the routing policy in front
 of the model every turn. All five hooks fail open: a broken gate must never brick a
 session. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
-never fire inside a subagent, while `lane-model-gate.py` and `routing-table.py` apply to
+never fire inside a subagent or a T3 `delegate_task` child (see § T3 sessions), while
+`lane-model-gate.py` and `routing-table.py` apply to
 the main session's Agent dispatches and prompts. `coordinator-gate.py` also never fires
 inside a subagent, and is inert unless the session loaded `coordinate-threads`.
 
@@ -14,9 +15,9 @@ inside a subagent, and is inert unless the session loaded `coordinate-threads`.
 |---|---|---|
 | `delegation-gate.py` | PreToolUse, `Edit\|Write\|NotebookEdit\|Bash` | Blocks an edit/write (including a file-writing Bash command) until the transcript carries a classification token since the last genuine user message. |
 | `read-budget-gate.py` | PreToolUse, `Read\|Grep\|Glob\|Bash` | Caps inline bulk reading in the main session (call count + byte total, plus a one-call overdraft) since the last task boundary — a user message, a slash command, or a `Skill` launch — and denies the 3rd read-only call in a row. |
-| `lane-model-gate.py` | PreToolUse, `Agent\|Task` | Denies dispatching the frontier-tier model to any lane except the configured verifier lane, and denies `model: opus` without an `escalate:` reason. |
+| `lane-model-gate.py` | PreToolUse, `Agent\|Task` and T3's `delegate_task\|t3_thread_launch\|create_threads` | Denies dispatching the frontier-tier model to any lane except the configured verifier lane, and denies `model: opus` without an `escalate:` reason. On the T3 tools, Fable must be explicit: denies a child that would inherit a frontier-tier parent model without naming it. |
 | `coordinator-gate.py` | PreToolUse, `Edit\|MultiEdit\|Write\|NotebookEdit\|Read\|Grep\|Glob\|Bash` | In a coordinator session, keeps the main session out of repo content: denies reading, searching or changing repos, cloud CLIs and CI logs, so workers do that. |
-| `routing-table.py` | UserPromptSubmit | Injects a compact routing table (lane names, disqualifiers, evidence rules) into context every turn, so the policy doesn't rely on a large doc the model has to remember to read. |
+| `routing-table.py` | UserPromptSubmit | Injects a compact routing table (lane names, disqualifiers, evidence rules) into context every turn, so the policy doesn't rely on a large doc the model has to remember to read. T3 threads get a T3 variant and `delegate_task` children a leaf notice (see § T3 sessions). |
 
 ### Classification tokens (`delegation-gate.py`)
 
@@ -301,6 +302,67 @@ not count, and neither do task notifications or T3 wake-ups.
 No lane may run on the frontier-tier model alias except the configured verifier lane
 (default `fresh-verifier`); `model: opus` requires an `escalate: <reason>` first line in
 the dispatch prompt so the escalation is visible in the transcript.
+
+An Agent|Task dispatch with no `model` parameter is checked too, by **Fable must be
+explicit**. Its effective model is the agent definition's frontmatter `model`, else
+`CLAUDE_CODE_SUBAGENT_MODEL`, else the parent's model. Definitions are found through the
+installs recorded in `plugins/installed_plugins.json` (every scope; every cached version
+only if that file is unreadable); for an unqualified lane a project or user agent file
+shadows plugins. The lane counts as pinned only when every candidate definition pins a
+model. Without a YAML parser the gate accepts exactly one top-level `model:` key with a
+plain or quoted model name; block scalars, anchors, lists, empty or duplicate keys and
+`inherit` count as no pin, so the check errs toward a deny that passing `model` fixes. A definition pin or the env var counts as explicit, so pinned lanes,
+including `fresh-verifier-high` (pins Fable), pass. A lane whose definition pins nothing
+(or `inherit`), and built-ins such as `general-purpose` / `Plan`, are denied when they
+would inherit a frontier-tier parent, unless the lane is the exempt verifier. This
+matters in profiles that leave `CLAUDE_CODE_SUBAGENT_MODEL` unset;
+`CLAUDE_CODE_SUBAGENT_MODEL=inherit` counts as unset, as it does in Claude Code.
+Two built-ins follow Claude Code 2.1.333's own resolver: `Explore` is capped at opus on
+first-party providers (no `CLAUDE_CODE_USE_BEDROCK` / `_VERTEX` / `_FOUNDRY`, and
+`CLAUDE_CODE_DISABLE_EXPLORE_INHERIT_CAP` unset), so it is allowed there; a `fork`
+ignores `model` and always runs on the parent's model, so forking a frontier-tier session
+is denied whatever `model` says.
+
+On T3 Code's child-starting tools (`mcp__t3-code__delegate_task`,
+`mcp__t3-code__t3_thread_launch`, `mcp__t3-code__create_threads`) the rule is **Fable
+must be explicit**:
+
+- A child that names its model is allowed, Fable included: the choice is visible in the
+  transcript. The model is `target.model` (delegate_task, each `threads[].target` of
+  create_threads) or `modelSelection.model` (t3_thread_launch); a target sent as a
+  JSON-encoded string, which T3 also accepts, is decoded first.
+- `default` / `best` on the Claude provider are denied: they resolve per account and can
+  reach the frontier tier without naming it. Other providers use `default` as a real
+  model id, so it is allowed there.
+- A child with no model and another provider named (`codex`, ...) runs that provider's
+  default, and is allowed. The provider counts as another one when `driverKind` /
+  `modelSelection.provider` names a non-Claude driver, or, with no driver given, when the
+  instance id is a known non-Claude driver name, alone or followed by `-`, `_`, `.`, `:`
+  or a digit (`codex`, `codex-2`). Anything else, including a custom Claude instance id
+  such as `work-account`, counts as Claude, so the parent-model check runs.
+- A child with no model on the Claude provider (or none) runs on the parent's model. It
+  is denied when that model is the frontier tier, with a message saying to name the
+  model, and allowed otherwise (Opus parents, including poteto-mode research delegates
+  that omit `target`). The parent's model is the newest main-session assistant record's
+  `message.model` in the transcript, read backward to the start if needed; a call made
+  from a subagent reads the parent session's transcript (`<session>.jsonl` beside its
+  `subagents/` directory). `ANTHROPIC_MODEL` is not used: a haiku
+  delegate_task child was observed with `ANTHROPIC_MODEL=claude-opus-5-5`. When the
+  model cannot be read, the call is allowed (fail open).
+
+No `escalate:` line is required on the T3 tools, and the verifier exemption does not
+apply to them.
+
+### T3 sessions
+
+T3 Code sets `T3CODE_THREAD_ID` in every session it starts. A `delegate_task` child's id
+starts with `thread:delegated-task:` (observed 2026-12-03; a `t3_thread_launch` thread's
+starts with `mcp:launch:`). Such a child is a leaf worker, so `delegation-gate.py` and
+`read-budget-gate.py` treat it like a subagent and do not fire, and `routing-table.py`
+injects a short leaf notice instead of the table. Other T3 threads stay gated and get
+a T3 table: writers, panels, reviewers and swarm workers go through `delegate_task` with
+model-sheet models; `claude-scout` / `claude-reader` Agent lanes handle quick read-only
+lookups and digests. Terminal sessions (no `T3CODE_THREAD_ID`) get today's lane table.
 
 ## Crew config
 

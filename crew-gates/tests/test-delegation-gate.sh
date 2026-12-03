@@ -5,6 +5,8 @@ TD=$(mktemp -d); pass=0; fail=0
 # The Bash bookkeeping exemption is anchored to the real Claude config dir; start from
 # the default (~/.claude) so the host environment cannot change any verdict below.
 unset CLAUDE_CONFIG_DIR DELEGATION_GATE_DEBUG CLAUDE_DELEGATION_GATE
+# A T3 delegate_task child is exempt by T3CODE_THREAD_ID; start outside one.
+unset T3CODE_THREAD_ID
 
 # transcript: user turn, then assistant text WITHOUT a token
 cat > "$TD/none.jsonl" <<'J'
@@ -51,6 +53,11 @@ run "P2b stale-token"  2 "{\"tool_name\":\"Edit\",\"transcript_path\":\"$TD/stal
 echo "== P5 subagents exempt =="
 mkdir -p "$TD/subagents"; cp "$TD/none.jsonl" "$TD/subagents/x.jsonl"
 run "P5 subagent"      0 "{\"tool_name\":\"Edit\",\"transcript_path\":\"$TD/subagents/x.jsonl\",\"tool_input\":{\"file_path\":\"/repo/a.py\"}}"
+# T3CODE_THREAD_ID values seen on 2026-12-03: a delegate_task child vs a launched thread.
+NONE_EDIT="{\"tool_name\":\"Edit\",\"transcript_path\":\"$TD/none.jsonl\",\"tool_input\":{\"file_path\":\"/repo/a.py\"}}"
+T3CODE_THREAD_ID='thread:delegated-task:command%3Amcp%3Ax%3Adelegate-task%3Ay' run "P5 T3 delegate_task child exempt" 0 "$NONE_EDIT"
+T3CODE_THREAD_ID='mcp:launch:b4a913ba06e1' run "P5 T3 launched thread still gated" 2 "$NONE_EDIT"
+T3CODE_THREAD_ID='xthread:delegated-task:' run "P5 T3 prefix must lead" 2 "$NONE_EDIT"
 # The harness sends the PARENT transcript_path to subagent hook invocations, so the path
 # above did not occur on the captured payloads; agent_id+agent_type are the discriminator.
 # BOTH keys are required, each a non-empty string. The captured subagent payload carried
@@ -610,7 +617,7 @@ frun "D14 deny latched despite raising stderr" 2 f_stderr_kbint.py "$WRITE_PAYLO
 frun "D14 allow survives broken stderr"       0 f_stderr_oserror.py "$READ_PAYLOAD"
 
 # Executed-case count: removing or skipping fixtures must not keep the suite green.
-EXPECTED_CASES=346
+EXPECTED_CASES=349
 executed=$((pass+fail))
 echo; echo "EXECUTED: $executed cases (expected $EXPECTED_CASES)"
 if [ "$executed" != "$EXPECTED_CASES" ]; then

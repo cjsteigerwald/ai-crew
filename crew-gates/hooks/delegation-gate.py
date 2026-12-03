@@ -78,6 +78,8 @@ RE_SOLO = re.compile(
 # The marker: ONLY this exact command counts (surrounding whitespace ignored).
 # ":;", ": x", "true", "echo" do not.
 MARKER_COMMAND = ":"
+# T3CODE_THREAD_ID prefix of a T3 `delegate_task` child (see Rule 3 in main()).
+T3_DELEGATE_CHILD_PREFIX = "thread:delegated-task:"
 # Persistence pattern: versions at or above this drop mid-turn visible text.
 TEXT_DROP_VERSION = (2, 1, 267)
 
@@ -1172,6 +1174,13 @@ def main():
         allow("subagent invocation (agent_id + agent_type present)")
     if "/subagents/" in transcript:
         allow("subagent transcript path")
+    # A T3 `delegate_task` child is a leaf worker (poteto-mode: it does the work itself
+    # and never dispatches), so it is a subagent here. T3 sets its thread id to
+    # `thread:delegated-task:...` (probed 2026-12-03: a delegate_task child's env had
+    # T3CODE_THREAD_ID=thread:delegated-task:command%3Amcp%3A...; a t3_thread_launch
+    # thread had mcp:launch:...; terminal sessions have no T3CODE_THREAD_ID).
+    if os.environ.get("T3CODE_THREAD_ID", "").startswith(T3_DELEGATE_CHILD_PREFIX):
+        allow("T3 delegate_task child")
 
     tool_input = payload.get("tool_input") or {}
 
