@@ -81,6 +81,7 @@ Repo checks: `<lint/test/build commands>` -> <pass/fail> @<sha>
 | plan pass | - | plan.md sha256 <first 12 hex> | interrogate, findings dispositioned / n.a. (Routine) | <date> |
 | handoff | - | - | <handoffs_dir>/<docKey>/handoff.md; memory <path> / skipped (no memory directory); runner: this thread / fresh <thread link> (step 6, item 7) | <date> |
 | poteto-mode run | <base sha> | <head sha> | playbook <chosen> (hint <plan's suggestion>), PR #<n>, worktree <path>, branch <docKey lowercase>/main, ledger: Run log `dispatch` lines of <date time> | <date> |
+| conformance | <merge-base sha> | <sha> | `plan-conformance: PASS\|FAIL <n> deviations @<sha>`; reviewer <target>: matches / <n> extra, <n> missing; amendments <A-ids> / none, sha256 <first 12 hex> / none | <date> |
 | review | <sha> | <sha> | <reviewers>: <n> fixed, <n> accepted, <n> deferred | <date> |
 | review | - | <sha> | exempt (<reason>) @<head> | <date> |
 | review | - | - | BLOCKED: independent review (<missing reviewers>) | <date> |
@@ -133,7 +134,8 @@ as `<base>`.
 
 Write `<handoffs_dir>/<docKey>/amendments.md` from this block when the owner approves the first
 deviation; until then pass `-` to the checker. A separate file keeps plan.md and its plan-pass
-hash unchanged. Step 7 copies it into the PR as `docs/specs/<docKey>-amendments.md`. One line per
+hash unchanged. Step 8 copies it into the PR as `docs/specs/<docKey>-amendments.md` after each
+amendment, and step 10 checks the copy is current. One line per
 approved deviation, appended, never edited.
 
 ```markdown

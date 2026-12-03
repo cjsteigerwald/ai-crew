@@ -127,9 +127,16 @@ log lines you produced.
   copy (step 10) needs no extra yes. Post-merge cleanup (step 12) runs without asking.
 - Use `AskUserQuestion` for every question: one question per message, 2-3 concrete options,
   the recommendation first and labelled, plus Skip. If the harness has no question tool, ask
-  one question in prose. A question poteto-mode or a helper raises from step 7 on goes to the
-  user in the same format; a write it proposes outside the target repo (a ticket, an issue,
-  another repo) still needs its own live yes.
+  one question in prose.
+- **After Approval** (step 6, item 6), only three kinds of question reach the user: a
+  **deviation** batch (step 8, **Plan conformance**); a blocker the run cannot pass alone (a
+  stop-and-ask this skill names, such as a **Worktree identity** mismatch, a second PR, a
+  Prohibited playbook or a Non-skippable stop); and external writes. Step 11 asks all of its
+  offers as ONE multi-select question. A question poteto-mode or a helper raises from step 7
+  on reaches the user only when it is one of these kinds. Otherwise this thread answers it
+  from `plan.md`, `amendments.md` and `requirements.md` and logs the answer. A write a helper
+  proposes outside the target repo (a ticket, an issue, another repo) still needs its own
+  live yes.
 
 ## Run log
 
@@ -406,10 +413,11 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
    - Write `<handoffs_dir>/<docKey>/handoff.md`: a `# <docKey> handoff` title, then the first
      body line
      `Role: intake runner. Resume with dev-workflow:pstack-intake ("continue <docKey>"); next step 7.`
+     and under it the line `Resume: continue <docKey lowercase>`, the resume memory's name.
      Then the state a fresh thread needs: absolute paths of `requirements.md` (its Run log
      included), `plan.md` and `snapshot.md`; the run branch `<docKey lowercase>/main` (created
      in step 7); the sub-issues (and a Jira item's GitHub parent); the Config values; this
-     thread's link; the coordinator's threadId, when the run has one. Right after the role line,
+     thread's link; the coordinator's threadId, when the run has one. Right after the Resume line,
      add the `## Handoff checklist` below, trimmed from the `dev-workflow:coordinate-threads`
      "Resuming" template to what an intake runner does; tick each line as it completes, and keep
      both in step when either changes. It matters only on the **Fresh thread** path; on
@@ -511,7 +519,8 @@ When it returns, record: a `step 7 | poteto-mode run: playbook <p>, PR #<n> | he
 line, its dispatch ledger (**Pre-dispatch record**), and the **poteto-mode run** row in Chain
 artifacts. Confirm every ledger task is terminal (`task_status`, no `hasPendingChildRuns`)
 before steps 8-10 touch the worktree. If it stopped for a scope or AC change, apply
-**Freshness rules**. If it stopped because routing picked a Prohibited playbook, log
+**Freshness rules**. If it returned a deviation, resolve it as step 8's **Plan conformance**
+item 4 says before anything else runs. If it stopped because routing picked a Prohibited playbook, log
 `step 7 | routing picked <playbook>, stopped | head <sha> |` and ask: re-invoke naming the
 plan's suggested playbook (Recommended), or pause.
 
@@ -537,11 +546,16 @@ argument.
 Goal: <goal in plain words>
 Requirements (read-only): <handoffs_dir>/<docKey>/requirements.md
 Plan (read-only): <handoffs_dir>/<docKey>/plan.md
+Amendments (read-only): <handoffs_dir>/<docKey>/amendments.md, or none
 Active AC:
 - AC-<n>: <text>   (one line per active AC)
 Slices: S<id>: AC <ids>, sub-issue <owner/repo#N or none>   (one line per slice)
 Verification: each slice's Verification block in plan.md is the bar the work must meet.
 Tests alone are not sufficient; the live check must pass.
+Commits: every commit names ONE slice with the git trailer Slice: S<id>, or Slice: docs for
+the docs/specs copies. Git reads trailers from the message's last paragraph only, so the
+Slice: line goes in that final block, together with any Co-Authored-By: line, and nothing
+follows it.
 Design: <sketch or design path, or none>. Use it; redesign only if it is wrong, and say why.
 Repo rules: <quoted from step 0, item 6>
 Checkout: worktree <path>, branch <docKey lowercase>/main, base origin/<default> @<sha>.
@@ -560,8 +574,9 @@ with gh pr view <docKey lowercase>/main -R <owner>/<repo> --json url,isDraft,hea
 -R <owner>/<repo>. Title: the repo's conventions<; Jira: the key PROJ-571 after
 any conventional-commit prefix>. Body: opening-a-pr's headings, plus these lines:
 <Closes/Refs lines per Ticket references>, <the Jira issue URL>, deferred and unverified
-AC, skipped steps. Commit copies of both docs above as docs/specs/<docKey>-requirements.md
-and docs/specs/<docKey>-plan.md<, unless: the repo rule that says otherwise>.
+AC, skipped steps. Commit copies of the docs above as docs/specs/<docKey>-requirements.md,
+docs/specs/<docKey>-plan.md and, when Amendments is not none,
+docs/specs/<docKey>-amendments.md<, unless: the repo rule that says otherwise>.
 Review: tier <tier>. Run <reviewers> on the actual diff and report each verdict with the
 head SHA it covered.
 CI: get checks green with bounded fixes (2 attempts per failure). No babysit drive mode.
@@ -571,12 +586,16 @@ routing picks one, stop and ask before running it; each ticket or issue comment 
 needs the user's live yes (this overrides "just do it"); never write anything under
 <handoffs_dir>/; before each commit, each push and each PR write, check that
 <handoffs_dir>/<docKey>/owner.lock/owner still names thread <threadId> generation <n>, and
-if it does not, stop and return; if scope or an AC must change, stop and return. Put these
-limits in every helper brief.
+if it does not, stop and return; if scope or an AC must change, stop and return. Stay
+inside each slice's Files and Tests paths in plan.md and the paths Amendments allows for
+it. A file outside them, or behaviour the plan does not name, is a deviation: do not make
+it; stop and return it (path or behaviour, slice, why it seems needed). This overrides
+poteto-mode's "make any choice you can undo". Put these limits in every helper brief.
 Return: PR URL; head SHA; commits; the playbook chosen; per AC, evidence (command plus one
 output line); per planned check, its result (command plus one output line, or "not run" /
 "replaced by <check>: <why>"); review rows (reviewer, verdict, head); the dispatch ledger
-with every helper's role, task id, and any worktree or branch it made; open questions.
+with every helper's role, task id, and any worktree or branch it made; each deviation
+stopped (path or behaviour, slice, why); open questions.
 ```
 
 **Delivery (fix round).** Replaces the prompt's `Delivery (first run)` paragraph whenever
@@ -594,6 +613,45 @@ or stop and report). Never use pull_request_create. Every gh command carries
 ```
 
 ## 8. Review by tier
+
+**Plan conformance** runs first, before the tier reviewers, because a revert changes the diff
+they would review. After `git -C <worktree> fetch origin`, take `<head>` = the PR head and
+`<base>` = `git -C <worktree> merge-base origin/<default> <head>`. `<amendments>` is
+`<handoffs_dir>/<docKey>/amendments.md` when it exists, otherwise `-`.
+1. **Script** (no model): run
+   `<conformance script> <handoffs_dir>/<docKey>/plan.md <amendments> <worktree> <base> <head>`,
+   where `<conformance script>` is `<pstack-intake path>` with `skills/pstack-intake/SKILL.md`
+   replaced by `scripts/plan-conformance.sh`. Its first line is the verdict
+   (`plan-conformance: PASS|FAIL <n> deviations @<sha>`); exit 2 is a usage error to fix, never
+   a pass.
+2. **Cold reviewer:** one `delegate_task`, Delegate contract, report only, pre-dispatch
+   record, medium effort, on a target from another model family than the step 7 helpers.
+   With no such target, the row is `BLOCKED: independent review`. Its brief carries ONLY
+   `plan.md`, `amendments.md` (when it exists) and the output of `git -C <worktree> diff
+   <base>..<head>` saved to a file outside the worktree and `<handoffs_dir>`. Never pass the
+   requirements doc, the sketch or the chat, so it cannot argue drift into scope. It answers
+   per slice: `matches`, `extra: <hunk, why it is not in the plan>` or `missing: <plan item
+   not in the diff>`.
+3. Record a `conformance` Chain artifacts row: base, head, the script's first line, the
+   reviewer's verdict, and the amendments.md sha256 (first 12 hex) or `none`.
+4. **Resolve.** Every FAIL line and every `extra` is a deviation; each is reverted or amended,
+   never left. Ask ONE question per batch of deviations (**Controls**): revert (Recommended
+   when the slice's AC are met without it) or amend. A coordinator's child sends
+   `OWNER QUESTION: deviation` instead, since scope belongs to the owner.
+   - **Revert:** a fix round (step 7) with new commits, never a force-push.
+   - **Amend:** this thread appends `A-<n>: S<id> +<path or behaviour>: <why> (owner, <date>)`
+     to `amendments.md`, written from the skeleton in [template.md](template.md) on the first
+     approval. An `UNTAGGED` commit already pushed gets
+     `A-<n>: commit <sha> Slice: <S<id>|docs>: <why> (owner, <date>)`, since history is never
+     rewritten. Copy the file into the PR as `docs/specs/<docKey>-amendments.md` (a
+     `Slice: docs` commit, step 10's **Doc copy** rule). An amendment that changes an AC is a
+     requirements change: apply **Freshness rules**.
+   - A `missing` item or `EMPTY_SLICE` is unbuilt plan work: a fix round builds it, unless the
+     owner drops it, which is a requirements change.
+   - WARN lines (`CROSS_SLICE`, `UNTOUCHED`) are dispositioned like review findings: fixed or
+     accepted with a reason.
+   Then rerun the script, and the reviewer on the fix delta only. The tier reviewers start
+   once the script prints PASS and the reviewer reports no `extra` or `missing`.
 
 Pick the tier from **Review tiers** on the actual diff
 (`git -C <worktree> merge-base origin/<default> HEAD` to the PR head). For each reviewer the
@@ -622,9 +680,11 @@ Read the PR back: `gh pr view <n> -R <owner>/<repo> --json url,isDraft,title,bod
 Fix each gap in this thread (no extra yes, **Controls**), and record `isDraft`:
 - **Draft:** not a draft: `gh pr ready <n> -R <owner>/<repo> --undo`. Head not
   `<docKey lowercase>/main`, base not `<default>`, or a second PR from this run: stop and ask.
-- **Doc copy:** `docs/specs/<docKey>-requirements.md` and `docs/specs/<docKey>-plan.md` must be
-  at the PR head, unless the repo's own rules say otherwise. Missing: copy them from
-  `<handoffs_dir>/<docKey>/`, commit in the worktree and push (fast-forward). The copy is a
+- **Doc copy:** `docs/specs/<docKey>-requirements.md`, `docs/specs/<docKey>-plan.md` and,
+  when `amendments.md` exists, `docs/specs/<docKey>-amendments.md` must be at the PR head and
+  match the handoff copies, unless the repo's own rules say otherwise. Missing or stale: copy
+  them from `<handoffs_dir>/<docKey>/`, commit in the worktree with the trailer `Slice: docs`
+  and push (fast-forward). The copy is a
   snapshot taken at PR time; the handoff doc stays authoritative.
 - **Body:** lists deferred and unverified AC and every skipped step.
 
@@ -644,12 +704,13 @@ use the `babysit` playbook's drive mode.
 
 ## 11. Close-out
 
-Blocked until a review row and a verify row both cover the current PR head
+Blocked until a review row, a verify row and a conformance row (script PASS, reviewer
+`matches` for every slice) all cover the current PR head
 (`gh pr view <n> -R <owner>/<repo> --json headRefOid`), judged with **covers** (Freshness
 rules) after `git -C <worktree> fetch origin`. A row that fails the ancestor check needs a full
 re-review (step 8) and verify (step 9); one that fails only the range check needs the delta.
 
-Then offer each with Skip: mark the PR ready; once it is ready and CI is green, merge it (live
+Then offer these in ONE multi-select question (**Controls**), each option skippable: mark the PR ready; once it is ready and CI is green, merge it (live
 yes; only when step 3 recorded that this session merges); a Jira transition; a final ticket
 comment with the PR link. GitHub issues named on `Closes` lines (for a Jira item, its GitHub
 parent and sub-issues) close when the PR merges, so do not close them by hand. Repeat deferred
@@ -747,23 +808,26 @@ satisfies the close-out gate. No independent reviewer able to run is a different
 
 ## Freshness rules
 
-Every Chain artifacts row records base and head SHAs. A review or verify row **covers** HEAD
+Every Chain artifacts row records base and head SHAs. A review, verify or conformance row **covers** HEAD
 when its head equals HEAD, or `git merge-base --is-ancestor <rowHead> HEAD` holds AND every
 commit in `rowHead..HEAD` touches only `docs/specs/<docKey>-*` (the doc copy; doc-only commits
 never invalidate). Check the range with `git log --format= --name-only <rowHead>..HEAD`. Run
 the ancestor check first: when it fails, the range check never runs and the row needs a full
 re-review. Use this one predicate wherever a row's coverage is judged (steps 8 and 11,
-Resume). The plan pass covers `plan.md` only while its sha256 matches the recorded one.
+Resume). The plan pass covers `plan.md` only while its sha256 matches the recorded one. A
+conformance row also needs the current `amendments.md` sha256 (or its absence) to match the
+recorded one: a new amendment changes what the script accepts, so the row reruns.
 
-- Any other commit after a review or verify row (fix, CI fix, rebase, squash) invalidates it,
-  whether or not the row head is an ancestor. Review reruns bounded on the delta
-  `rowHead..HEAD`; verify reruns on HEAD. Resume at the earliest invalidated stage and log a
+- Any other commit after a review, verify or conformance row (fix, CI fix, rebase, squash)
+  invalidates it, whether or not the row head is an ancestor. Review reruns bounded on the
+  delta `rowHead..HEAD`; verify reruns on HEAD; conformance reruns the script on the full
+  `<base>..HEAD` range (it costs no tokens) and the cold reviewer on the delta only. Resume at the earliest invalidated stage and log a
   `freshness` line.
 - A row head that is not an ancestor of HEAD is reported "not on branch", never a "behind"
   count, and needs a fresh full review, not a delta. Otherwise report "N commits behind HEAD".
 - Apply this check on resume and after every tree change in the current run.
-- Marking ready, transitioning Jira, or closing the issue is blocked until a review row and a
-  verify row both cover the current PR head.
+- Marking ready, transitioning Jira, or closing the issue is blocked until a review row, a
+  verify row and a passing conformance row all cover the current PR head.
 - A requirements change (refetch diff, user edit, AC mismatch, poteto-mode stopping for scope)
   reopens the affected checklist rows and invalidates the plan, tickets, and every later row
   for the affected AC. Past step 7, first cancel poteto-mode's running helpers (`task_cancel`
@@ -818,7 +882,8 @@ old thread shows failed or never went out. Record helper ACKs and close out the 
    identity** (step 7) on it.
 3. Print ONE status block: run branch @ short SHA (`origin/<default>` before step 7); Status;
    plan path and approval; ticket ids; each Chain artifacts row with "N commits behind HEAD"
-   or "not on branch"; Verify; PR number, head, isDraft, checks; past step 7, each recorded
+   or "not on branch"; the conformance row's script line, reviewer verdict and amendment ids
+   (or "none"); Verify; PR number, head, isDraft, checks; past step 7, each recorded
    helper's task id and `task_status`.
 4. "Suggested next": step 12 when the PR is merged; otherwise the earliest invalidated or
    unrecorded stage. When the last stage is the step 6 handoff (`handoff.md` present, approval
@@ -850,7 +915,8 @@ verifies like its own.
 **Pausing.** When the user asks to pause, append the checkpoint line first:
 `<date time> | pause | step <n> checkpoint | head <sha> | worktree <path> note <path> agents <ids>`.
 Past step 7, run poteto-mode's `pause-safely` playbook in `<worktree>`; it cancels helpers,
-commits WIP on the run branch and writes the note. After it returns, append
+commits WIP on the run branch and writes the note. Tell it to end the WIP commit with the
+trailer `Slice: S<id>` of the slice in progress. After it returns, append
 `<date time> | pause | wip committed | head <wip sha> | note <path>`.
 
 ## Cancel
