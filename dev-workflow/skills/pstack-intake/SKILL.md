@@ -429,8 +429,8 @@ Equivalents only. Re-read the item after each write to confirm it landed; record
      - [ ] new: gap check of the old thread done; anything unhandled handled
      - [ ] new: re-sent "Coordinator moved" where a re-point failed or never went out (or: none needed)
      - [ ] new: ACK from <helper thread link>: <acked | re-sent | owner told> (one line per helper)
-     - [ ] new: old thread unpinned, then settled; user told it is ready to delete (caveat until drained)
-     - [ ] new: old thread drained; its active-coordinators.md line removed; deleted, or user told "ready to delete now"
+     - [ ] new: old thread unpinned, then settled; user told it will be deleted once drained
+     - [ ] new: old thread drained; its active-coordinators.md line removed; deleted with `t3-delete-thread` from this thread (or user told "ready to delete now" if it failed)
      ```
    - When the harness gives this session a memory directory, write a resume memory there named
      `<docKey lowercase>`: "continue <docKey>" resumes pstack-intake from `<handoff.md path>`,
@@ -712,8 +712,8 @@ never remove this thread's own checkout.
    - Any other branch, only when its tip from `ls-remote` passes
      `git merge-base --is-ancestor <tip> <headRefOid>`:
      `git push --force-with-lease=<b>:<tip> origin :<b>`.
-7. Finish each eligible helper's T3 thread, if it has one: delete it when a delete-thread tool
-   is available, otherwise settle it with `t3_thread_organize` and tell the user "ready to delete now"
+7. Finish each eligible helper's T3 thread, if it has one: delete it with `t3-delete-thread <threadId>`
+   and tell the user; when the tool fails or T3 is not local, settle it with `t3_thread_organize` and tell the user "ready to delete now"
    (the PR has merged and cleanup is done); never archive it (the same rule as `dev-workflow:coordinate-threads` section 6).
 8. Check each `Closes` issue with `gh issue view <N> -R <issue's owner>/<repo> --json state`.
    Report any still open (for example, when the PR merged into a branch other than the

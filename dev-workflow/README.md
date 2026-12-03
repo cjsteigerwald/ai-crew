@@ -43,6 +43,34 @@ Invoke these with the `dev-workflow:` prefix, e.g. `dev-workflow:fresh-verifier`
 dispatch a Codex job — without either, it returns a blocking message rather than
 fabricating a review.
 
+## Tools
+
+`bin/t3-delete-thread` deletes T3 Code threads on the local T3 server. Claude Code
+puts an enabled plugin's `bin/` on the Bash tool's `PATH`, so agents call it by bare
+name; `"${CLAUDE_PLUGIN_ROOT}/bin/t3-delete-thread"` also works from a skill's text.
+
+```bash
+t3-delete-thread [--dry-run] [--only-if-unused] [--allow-unsettled] [--port N] [--json] <threadId>...
+```
+
+- **Guards** (each refusal is reported per thread): never the caller's own thread
+  (`$T3CODE_THREAD_ID`), never a running thread or one with pending approvals or user
+  input, and never an unsettled one unless `--allow-unsettled`.
+- **`--dry-run`** runs the guards and prints `would-delete` lines. It issues no session.
+- **Session**: one bearer session per batch (`orchestration:read` and
+  `orchestration:operate`, 30-minute TTL), with the token kept in a 0600 temp file and
+  never printed. It is revoked and the file removed on exit, on failure and on
+  SIGINT/SIGTERM/SIGHUP.
+- **Verification**: a thread counts as deleted only once `t3 thread show <id>` says it
+  is no longer available.
+- **Output**: one line per thread, `deleted`, `would-delete`, `refused` or `failed`
+  with a reason. `--json` prints one `{"threadId","status","reason"}` object per line.
+  Exit 0 only when every thread succeeded, 1 otherwise, 2 on bad usage.
+- **Port**: `--port`, else `$T3_PORT`, else the running server's
+  `$T3CODE_HOME/userdata/server-runtime.json` (default `~/.t3`), else `lsof`, else 3773.
+
+It needs Node 22 or newer and the `t3` CLI (`$T3CODE_CLI_PATH`, else `t3` on `PATH`).
+
 ## Review policy
 
 The tiered review policy (Exempt / Routine / Full chain, codex-adversary governance, and

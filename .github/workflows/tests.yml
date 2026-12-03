@@ -155,6 +155,12 @@ jobs:
           sudo apt-get update && sudo apt-get install -y jq
           # piece-track.sh locks through perl's flock; perl ships with the runner image.
           perl -MFcntl -e 'print "perl $^V with Fcntl\n"'
+      # dev-workflow's t3-delete-thread needs Node 22+ (global WebSocket with a
+      # `headers` option); its tests fail rather than skip in CI without it.
+      # 24 is the oldest line the tests were run on locally.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Run ${{ matrix.suite }} suite
         env:
           SUITE: ${{ matrix.suite }}
@@ -185,6 +191,12 @@ jobs:
             suites: "codex-crew dev-workflow claude-crew tech-research"
     steps:
       - uses: actions/checkout@v4
+      # dev-workflow's t3-delete-thread needs Node 22+ (global WebSocket with a
+      # `headers` option); its tests fail rather than skip in CI without it.
+      # 24 is the oldest line the tests were run on locally.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Provision jq and report bash
         run: |
           command -v jq >/dev/null || brew install jq
