@@ -860,3 +860,18 @@ test("executable: SIGTERM while waiting revokes the session and exits 143", { sk
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("exitCodeFor: a late stream error turns a 0 exit into at least 1", () => {
+  assert.ok(m.exitCodeFor(0, true) >= 1);
+});
+
+test("exitCodeFor: a non-zero run exit is preserved", () => {
+  assert.equal(m.exitCodeFor(1, true), 1);
+  assert.equal(m.exitCodeFor(2, false), 2);
+  assert.equal(m.exitCodeFor(130, true), 130);
+});
+
+test("exitCodeFor: no stream error leaves the exit unchanged", () => {
+  assert.equal(m.exitCodeFor(0, false), 0);
+  assert.equal(m.exitCodeFor(1, false), 1);
+});
