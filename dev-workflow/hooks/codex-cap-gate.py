@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PreToolUse gate on Agent|Task: counts Codex review rounds in the review ledger
-and prompts the user from round 4 on.
+and, from round 4 on, denies unless the brief declares an override.
 
 Warning accounting, not enforcement (review-policy skill, Codex cap). Only
 subagent_type codex-adversary, dev-workflow:codex-adversary and
@@ -14,15 +14,27 @@ The key is derived, never chosen: branch:<name> from
 line names one -- allowed only on the default branch (origin/HEAD, else main or
 master) or a detached HEAD. A relative <repo-path> is taken from the payload cwd.
 
+At the cap the calling thread decides, not a human prompt: it stops (the
+recommendation), or re-dispatches with one more line, outside fences,
+    cap-override: <trigger>
+naming the review-policy trigger. The gate never answers "ask": a T3 worker
+thread cannot relay a permission prompt, so an ask stalls it until someone
+opens that thread. Every session kind (T3 child, T3 coordinator, terminal)
+gets the same decision.
+
 Outcomes:
   - deny (caller's to fix), with the ledger's `show` for recovery: no ledger
     line; two different ledger lines; path missing or not a git repo; plan: on a feature branch; detached HEAD
     without plan:.
   - count below 3: record decision allow, exit 0 silently (normal permission flow).
-  - count 3 or more: record decision ask, permissionDecision "ask" recommending stop.
+  - count 3 or more with a non-empty `cap-override:` line: record decision
+    override with the reason, exit 0 silently.
+  - count 3 or more without one: deny recommending stop; nothing is recorded,
+    since the dispatch never runs.
   - internal error (corrupt ledger, failed lock, any other git failure, bad input):
-    permissionDecision "ask", reason "codex-cap-gate: ledger error <detail>;
-    count unknown". Only if no JSON can be written: stderr + exit 1.
+    deny, reason "codex-cap-gate: ledger error <detail>; count unknown. ...".
+    A `cap-override:` line does not lift it: an uncounted round would break the
+    count. Only if no JSON can be written: stderr + exit 1.
 No tool_use_id in the payload: gen:<session_id>:<ts>:<sha256(brief)[:12]> is
 recorded with id_source generated, and the call goes on.
 Off switch: CLAUDE_CODEX_CAP_GATE=off.
@@ -39,7 +51,8 @@ CODEX_AGENTS = {"codex-adversary", "dev-workflow:codex-adversary", "codex-crew:c
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEDGER_CLI = os.path.join(PLUGIN_ROOT, "scripts", "review-ledger.sh")
 RE_LEDGER = re.compile(r"^[ \t]*ledger:[ \t]*(.*?)[ \t]*$")
-RE_FENCE = re.compile(r"^[ \t]*(```|~~~)")
+RE_OVERRIDE = re.compile(r"^[ \t]*cap-override:[ \t]*(.*?)[ \t]*$")
+RE_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 RE_PLAN = re.compile(r"^plan:(\S+)$")
 LEDGER_FORMAT = "`ledger: <repo-path>` (or `ledger: <repo-path> | plan:<ticket>` on the default branch or a detached HEAD)"
 
@@ -53,7 +66,10 @@ def emit(decision, reason):
 
 
 def ledger_error(detail):
-    emit("ask", f"codex-cap-gate: ledger error {detail}; count unknown")
+    emit("deny", f"codex-cap-gate: ledger error {detail}; count unknown. This dispatch was not "
+                 f"counted and did not run. Your call: retry if the lock was busy; otherwise fix the "
+                 f"ledger (`{LEDGER_CLI} -C <repo> show`) or go on without this Codex pass and report "
+                 f"the error. A `cap-override:` line does not lift a ledger error.")
 
 
 def load_ledger():
@@ -97,21 +113,26 @@ def deny(rl, problem, repo, key):
                  f"$ {cmd}\n{show_for(rl, repo, key)}")
 
 
-def ledger_values(brief):
-    """Distinct non-empty `ledger:` values outside ``` / ~~~ fenced blocks, in
-    order of appearance. A quoted example inside a fence never charges a key."""
-    values, fence = [], None
+def line_values(brief, pattern=RE_LEDGER):
+    """Distinct non-empty values of <pattern> lines (`ledger:` by default)
+    outside ``` / ~~~ fenced blocks, in order of appearance. A quoted example
+    inside a fence never charges a key or overrides the cap."""
+    values, fence = [], None              # fence: the opening run, e.g. "````"
     for line in brief.splitlines():
         f = RE_FENCE.match(line)
         if f:
+            run, rest = f.group(1), f.group(2)
             if fence is None:
-                fence = f.group(1)
-            elif f.group(1) == fence:
+                fence = run
+                continue
+            # CommonMark: only a run of the same character, at least as long, with
+            # nothing after it closes; a shorter inner fence is quoted content.
+            if run[0] == fence[0] and len(run) >= len(fence) and not rest.strip():
                 fence = None
-            continue
+                continue
         if fence is not None:
             continue
-        m = RE_LEDGER.match(line)
+        m = pattern.match(line)
         if m and m.group(1) and m.group(1) not in values:
             values.append(m.group(1))
     return values
@@ -159,7 +180,7 @@ def main():
     try:
         brief = str(ti.get("prompt") or "")
         cwd = str(payload.get("cwd") or os.getcwd())
-        values = ledger_values(brief)
+        values = line_values(brief)
         if not values:
             repo, key = cwd_key(rl, cwd)
             deny(rl, "the brief has no `ledger:` line outside code fences", repo, key)
@@ -205,18 +226,21 @@ def main():
             digest = hashlib.sha256(brief.encode("utf-8")).hexdigest()[:12]
             tool_use_id, id_source = f"gen:{session}:{ts}:{digest}", "generated"
 
-        decision, n = rl.record(rl.ledger_dir(repo), key, tool_use_id, id_source, agent)
+        override = "; ".join(v for v in line_values(brief, RE_OVERRIDE) if v.strip()) or None
+        decision, n = rl.record(rl.ledger_dir(repo), key, tool_use_id, id_source, agent,
+                                override=override)
     except Exception as exc:            # LedgerError, git failure, anything unforeseen
         ledger_error(str(exc) or type(exc).__name__)
         return 0
 
-    if decision == "allow":
+    if decision != "deny":                 # allow or override
         return 0
-    emit("ask", f"codex-cap-gate: the Codex cap is reached: this is round {n} for {key} "
-                f"(cap {rl.CAP}, counted across sessions in this clone's review ledger). "
-                f"Recommended: stop -- run a bounded fresh-verifier on the remaining fix, or hand "
-                f"to human review if it is not bounded-eligible. Approve only for a named trigger. "
-                f"If you decline, run: {LEDGER_CLI} -C {shlex.quote(repo)} void {shlex.quote(tool_use_id)} 'declined at cap'")
+    emit("deny", f"codex-cap-gate: the Codex cap is reached: this would be round {n + 1} for {key} "
+                 f"(cap {rl.CAP}, counted across sessions in this clone's review ledger); not counted. "
+                 f"Your call, no human prompt. Recommended: stop -- run a bounded fresh-verifier on the "
+                 f"remaining fix, or hand to human review if it is not bounded-eligible. Only for a "
+                 f"named review-policy trigger, dispatch again with a line `cap-override: <trigger>` "
+                 f"outside code fences; the round is then counted with that reason.")
     return 0
 
 

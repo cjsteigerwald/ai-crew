@@ -5,7 +5,8 @@
 # claude-crew:claude-reader with no model and no isolation; denials for any other
 # target, a missing/empty/non-string/unhashable subagent_type, model, isolation
 # and a malformed tool_input; crew config never read; non-verifier callers and
-# non-Agent tools passing silently; unreadable input answering ask; the off
+# non-Agent tools passing silently; unreadable input or an unknown caller
+# denying (never ask: no human prompt), in a T3 child and a terminal alike; the off
 # switch. Every dispatch case runs under both tool names, Agent and Task.
 # Spec: docs/specs/ai-crew-54-requirements.md (AC-n labels below refer to it).
 # Runnable standalone.
@@ -159,25 +160,34 @@ for tool in $TOOLS; do
     "$(ti '"claude-crew:claude-implementer-sonnet"' '"model": "opus"')"
 done
 
-# --- AC-11: unreadable input or an unknown caller asks ------------------------
+# --- AC-11: unreadable input or an unknown caller denies ---------------------
 ASK="verifier-dispatch-gate: unreadable hook input"
 printf '%s' '{"tool_name": "Agent", "agent_type": ' >"$T/p.json"
 hook "$T/p.json"
-expect "ask unparseable" ask "$ASK"
+expect "deny unparseable" deny "$ASK"
 printf '' >"$T/p.json"
 hook "$T/p.json"
-expect "ask empty stdin" ask "$ASK"
+expect "deny empty stdin" deny "$ASK"
 printf '%s' '[{"tool_name": "Agent"}]' >"$T/p.json"
 hook "$T/p.json"
-expect "ask array" ask "$ASK"
+expect "deny array" deny "$ASK"
 printf '\377\376{}' >"$T/p.json"
 hook "$T/p.json"
-expect "ask non-UTF-8 stdin" ask "$ASK"
+expect "deny non-UTF-8 stdin" deny "$ASK"
 for tool in $TOOLS; do
-  run_case "ask agent_type non-string" ask "$tool" 42 "$(ti '"claude-crew:claude-implementer-sonnet"')" "$ASK"
-  run_case "ask agent_type unhashable" ask "$tool" '["fresh-verifier"]' "$(ti "\"$SCOUT\"")" "$ASK"
+  run_case "deny agent_type non-string" deny "$tool" 42 "$(ti '"claude-crew:claude-implementer-sonnet"')" "$ASK"
+  run_case "deny agent_type unhashable" deny "$tool" '["fresh-verifier"]' "$(ti "\"$SCOUT\"")" "$ASK"
 done
-case "$REASON" in *"; caller unknown") pass "ask reason ends with '; caller unknown'" ;; *) fail "ask reason does not end with '; caller unknown': $REASON" ;; esac
+case "$REASON" in *"; caller unknown. "*"retries the call once"*) pass "unknown-caller deny tells the caller how to proceed" ;; *) fail "unknown-caller deny reason: $REASON" ;; esac
+for MODE in "T3CODE_THREAD_ID=thread:delegated-task:x CLAUDE_CODE_ENTRYPOINT=t3-code" \
+            "T3CODE_THREAD_ID=mcp:worker CLAUDE_CODE_ENTRYPOINT=t3-code" \
+            "-u T3CODE_THREAD_ID CLAUDE_CODE_ENTRYPOINT=cli"; do
+  printf 'not json' >"$T/p.json"
+  # shellcheck disable=SC2086  # MODE is a list of env arguments
+  hook "$T/p.json" $MODE
+  expect "deny unparseable ($MODE)" deny "$ASK"
+done
+grep -nE 'emit\("ask"|permissionDecision"?: *"ask"' "$HOOK" >"$T/asks" && fail "hook still emits ask: $(cat "$T/asks")" || pass "hook source has no \"ask\" decision"
 
 # --- AC-12: off switch, before any parsing ------------------------------------
 for tool in $TOOLS; do

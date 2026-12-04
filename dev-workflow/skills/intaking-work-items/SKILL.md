@@ -374,10 +374,10 @@ code re-runs, at the same position, a bounded `sdlc-process:code-review` of the 
 per review-policy's **Re-review after fixes**, one bounded `fresh-verifier`, recorded as
 `bounded re-review @N (A..N): resolved|NEEDS FULL PASS`, before Verify re-runs; a fix that fails
 eligibility (changed input) re-runs the Full-tier diff pass instead, which becomes the new
-anchor, and declares its trigger under review-policy's cap. At the cap, ask with
-`AskUserQuestion`: recommended is "Stop Codex: bounded fresh-verifier on the remaining fix" when
-the fix is still bounded-eligible, else "Stop: hand to human review"; "One more Codex round"
-is always second and names its trigger; exceeding the cap is never recommended.
+anchor, and declares its trigger under review-policy's cap. At the cap, decide without asking
+the user: stop Codex and run a bounded fresh-verifier on the remaining fix when the fix is still
+bounded-eligible, else stop and hand to human review; one more Codex round only for a named
+trigger, declared with a `cap-override: <trigger>` line in the brief.
 
 A lint/test failure inside `opening-pull-requests` is a step-7 failure. If gate 2's rebase or a
 review fix changes the tree, step 7 re-runs on the commit Ship pushes. The PR body carries the

@@ -2,12 +2,13 @@
 """review_ledger.py — the Codex round ledger behind review-ledger.sh and codex-cap-gate.py.
 
 Warning accounting, not enforcement: it counts every Codex dispatch the hook lets
-through, per key, across sessions, so round 4+ prompts the user. See
+through, per key, across sessions. From round 4 a dispatch is denied, and counts
+nothing, unless the caller declares an override reason. See
 review-ledger.sh for the CLI and the on-disk format. Stdlib only.
 
 Library entry points (used by hooks/codex-cap-gate.py):
   ledger_dir(repo)                    <git-common-dir>/review-ledger, created on demand
-  record(dir, key, tool_use_id, id_source, agent, cap=3, origin=None)
+  record(dir, key, tool_use_id, id_source, agent, cap=3, origin=None, override=None)
                                       -> (decision, count_after); read, decide and
                                          write under one lock
   count(dir, key), show(dir, key=None), link(...), void(...), reset(...)
@@ -32,7 +33,7 @@ DIR_NAME = "review-ledger"
 LOCK_NAME = ".lock"
 KEY_RE = re.compile(r"^(branch|plan):[^\x00-\x1f\x7f]+$")
 ID_SOURCES = ("payload", "generated")
-DECISIONS = ("allow", "ask")
+DECISIONS = ("allow", "override", "deny", "ask")   # "ask": rows written before 0.2.18; "deny" is never written
 ROW_FIELDS = ("key", "generation", "tool_use_id", "id_source", "agent", "ts", "origin", "decision")
 
 
@@ -255,11 +256,17 @@ def count(ldir, key):
     return len(current(load(ldir, check_key(key))))
 
 
-def record(ldir, key, tool_use_id, id_source, agent, cap=CAP, origin=None):
-    """Count one dispatch: decision is allow below <cap>, ask at or above it,
-    decided and written under the lock. An id already in the key's current
-    generation is not counted twice: its recorded decision is returned."""
+def record(ldir, key, tool_use_id, id_source, agent, cap=CAP, origin=None, override=None):
+    """Count one dispatch, decided and written under the lock: allow below <cap>;
+    at or above it, override (row kept with the declared <override> reason) when
+    a reason is given, else deny with nothing written, so a dispatch that never
+    ran is never counted. An id already in the key's current generation is not
+    counted twice: its recorded decision is returned, except a legacy "ask" row
+    (written before 0.2.18, before any human answered): it is not a pass, so it
+    answers deny, or with <override> becomes an override row, uncounted again."""
     check_key(key)
+    if override is not None and (not isinstance(override, str) or not override.strip()):
+        raise UsageError("override needs a non-empty reason")
     if not tool_use_id or not isinstance(tool_use_id, str):
         raise UsageError("record needs a tool_use_id")
     if id_source not in ID_SOURCES:
@@ -268,9 +275,21 @@ def record(ldir, key, tool_use_id, id_source, agent, cap=CAP, origin=None):
         data = load(ldir, key)
         rows = current(data)
         for row in rows:
-            if row["tool_use_id"] == tool_use_id:
+            if row["tool_use_id"] != tool_use_id:
+                continue
+            if row["decision"] != "ask":
                 return row["decision"], len(rows)
-        decision = "allow" if len(rows) < cap else "ask"
+            if override is None:
+                return "deny", len(rows)
+            row["decision"], row["reason"] = "override", override.strip()
+            save(ldir, data)
+            return "override", len(rows)
+        if len(rows) < cap:
+            decision = "allow"
+        elif override is None:
+            return "deny", len(rows)
+        else:
+            decision = "override"
         # Tests only: widen the window between the read above and the write
         # below, so a missing lock shows up as a lost update.
         delay = os.environ.get("REVIEW_LEDGER_TEST_DELAY")
@@ -281,6 +300,8 @@ def record(ldir, key, tool_use_id, id_source, agent, cap=CAP, origin=None):
             "id_source": id_source, "agent": agent or "", "ts": now_ts(),
             "origin": origin or key, "decision": decision,
         })
+        if decision == "override":
+            data["rows"][-1]["reason"] = override.strip()
         save(ldir, data)
         return decision, len(rows) + 1
 
@@ -366,7 +387,8 @@ def show(ldir, key=None):
     out.append("rows (current generation):" if rows else "rows (current generation): none")
     for r in rows:
         origin = "" if r["origin"] == key else f"  origin={r['origin']}"
-        out.append(f"  {r['ts']}  {r['decision']:<5}  {r['agent']}  {r['tool_use_id']} ({r['id_source']}){origin}")
+        reason = f"  reason: {r['reason']}" if r.get("reason") else ""
+        out.append(f"  {r['ts']}  {r['decision']:<5}  {r['agent']}  {r['tool_use_id']} ({r['id_source']}){origin}{reason}")
     if data["events"]:
         out.append("history:")
     for ev in data["events"]:
@@ -390,7 +412,7 @@ def generated_id(prefix, text):
 # ---------------------------------------------------------------- CLI
 
 USAGE = """usage: review-ledger.sh [-C <repo-path>] <command> ...
-  record <key> <agent> [--id <tool_use_id>] [--id-source payload|generated] [--cap <n>]
+  record <key> <agent> [--id <tool_use_id>] [--id-source payload|generated] [--cap <n>] [--override <reason>]
   link <to-key> <from-key>
   void <tool_use_id> <reason>
   reset <key> <reason>
@@ -416,15 +438,17 @@ def cli(argv):
     if cmd == "record":
         need(2)
         key, agent, rest = args[0], args[1], args[2:]
-        tid, src, cap = None, None, CAP
+        tid, src, cap, override = None, None, CAP, None
         while rest:
-            if len(rest) < 2 or rest[0] not in ("--id", "--id-source", "--cap"):
+            if len(rest) < 2 or rest[0] not in ("--id", "--id-source", "--cap", "--override"):
                 raise UsageError(f"record: bad option {rest[0]!r}\n{USAGE}")
             opt, val, rest = rest[0], rest[1], rest[2:]
             if opt == "--id":
                 tid = val
             elif opt == "--id-source":
                 src = val
+            elif opt == "--override":
+                override = val
             else:
                 try:
                     cap = int(val)
@@ -432,7 +456,7 @@ def cli(argv):
                     raise UsageError(f"record: --cap needs an integer, got {val!r}")
         if tid is None:
             tid, src = generated_id("cli", f"{key}\n{agent}\n{time.time_ns()}"), src or "generated"
-        decision, n = record(ldir, key, tid, src or "payload", agent, cap=cap)
+        decision, n = record(ldir, key, tid, src or "payload", agent, cap=cap, override=override)
         print(f"{decision} {n} {tid}")
     elif cmd == "link":
         need(2, 2)

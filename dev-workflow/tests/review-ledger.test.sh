@@ -70,9 +70,18 @@ count_is "worktrees share the ledger (count from the main checkout)" "$REPO" bra
 run "$WT" record branch:feat/x codex-adversary --id t3
 expect "record 3 -> allow 3" 0 "allow 3 t3"
 run "$WT" record branch:feat/x codex-adversary --id t4
-expect "record 4 -> ask 4" 0 "ask 4 t4"
-run "$WT" record branch:feat/x codex-adversary
-expect "record without --id generates an id" 0 "ask 5 gen:cli:*"
+expect "record 4 without --override -> deny 3, nothing written" 0 "deny 3 t4"
+count_is "a denied record is not counted" "$REPO" branch:feat/x 3
+run "$WT" record branch:feat/x codex-adversary --id t4 --override "   "
+expect "a blank --override is a usage error" 1 ""
+run "$WT" record branch:feat/x codex-adversary --id t4 --override "new P1 after round 3"
+expect "record 4 with --override -> override 4" 0 "override 4 t4"
+run "$WT" record branch:feat/x codex-adversary --id t4
+expect "re-record of an overridden id returns override, not deny" 0 "override 4 t4"
+run "$WT" show branch:feat/x
+expect "show prints the override reason" 0 "*override  codex-adversary  t4 (payload)  reason: new P1 after round 3*"
+run "$WT" record branch:feat/x codex-adversary --override "hand-recorded Bash launch"
+expect "record without --id generates an id" 0 "override 5 gen:cli:*"
 GEN_ID="${OUT##* }"
 run "$WT" show branch:feat/x
 expect "show lists the generated id as generated" 0 "*$GEN_ID (generated)*"
@@ -111,9 +120,10 @@ expect "link copies the plan rounds" 0 "linked 2 row(s) from plan:PROJ-1 into br
 run "$WT" link branch:feat/y plan:PROJ-1
 expect "re-link is idempotent" 0 "linked 0 row(s) from plan:PROJ-1 into branch:feat/y (2 already present); count 3"
 run "$WT" record branch:feat/y codex-adversary --id b2
-expect "2 plan rounds + 1 branch round, linked, reach the cap" 0 "ask 4 b2"
+expect "2 plan rounds + 1 branch round, linked, reach the cap" 0 "deny 3 b2"
 run "$WT" show branch:feat/y
 expect "linked copies keep their origin" 0 "*p1 (payload)  origin=plan:PROJ-1*"
+run "$WT" record branch:feat/y codex-adversary --id b2 --override "test"
 run "$WT" void b2 "declined at cap"
 
 # --- link is a snapshot -----------------------------------------------------
@@ -229,7 +239,7 @@ REVIEW_LEDGER_TEST_DELAY=0.5 bash "$RL" -C "$WT" record branch:race codex-advers
 P2=$!
 wait "$P1"; wait "$P2"
 R="$(cat "$T/r1" "$T/r2" | awk '{print $1, $2}' | sort | tr '\n' ',')"
-[ "$R" = "allow 3,ask 4," ] && pass "two concurrent records at count 2: one allow 3, one ask 4" || fail "concurrent records: $R"
+[ "$R" = "allow 3,deny 3," ] && pass "two concurrent records at count 2: one allow 3, one deny 3" || fail "concurrent records: $R"
 
 if [ "$FAIL" -eq 0 ]; then echo "review-ledger: all tests passed"; else echo "review-ledger: FAILED" >&2; fi
 exit "$FAIL"

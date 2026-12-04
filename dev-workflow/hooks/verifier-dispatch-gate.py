@@ -10,8 +10,10 @@ a tool other than Agent/Task exits 0 silently.
 
 Outcomes:
   - unknown caller (stdin unparseable or not a JSON object, or agent_type present
-    but not a string): permissionDecision "ask", reason
-    "verifier-dispatch-gate: unreadable hook input (<detail>); caller unknown".
+    but not a string): deny, reason "verifier-dispatch-gate: unreadable hook
+    input (<detail>); caller unknown. ..." telling the calling thread how to go
+    on by its own judgment. Never "ask": a T3 worker thread cannot relay a
+    permission prompt, so an ask stalls it. Same in every session kind.
     Only if no JSON can be written: stderr + exit 1.
 For a verifier caller:
   - allow (exit 0, no output): tool_input is an object, subagent_type is exactly
@@ -65,7 +67,10 @@ def violation(ti):
 
 
 def unknown_caller(detail):
-    emit("ask", f"verifier-dispatch-gate: unreadable hook input ({detail}); caller unknown")
+    emit("deny", f"verifier-dispatch-gate: unreadable hook input ({detail}); caller unknown. "
+                 f"Your call: a caller that is not a fresh-verifier retries the call once and, if it "
+                 f"is denied again, goes on without this dispatch and reports the hook error; a "
+                 f"fresh-verifier does not retry with another lane: {INLINE}")
 
 
 def main():

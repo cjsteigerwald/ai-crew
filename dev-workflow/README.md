@@ -141,7 +141,8 @@ dev-workflow ships two hooks, both PreToolUse on `Agent|Task`.
 
 `codex-cap-gate` counts
 every `codex-adversary`, `dev-workflow:codex-adversary` and `codex-crew:codex-reviewer`
-dispatch in a per-clone review ledger and asks before round 4. Each Codex brief must
+dispatch in a per-clone review ledger and denies round 4 and later unless the brief
+declares `cap-override: <trigger>`. It never shows a human prompt. Each Codex brief must
 carry one `ledger: <repo-path>[ | plan:<ticket>]` line outside code fences, or the
 dispatch is denied with a recovery message. `scripts/review-ledger.sh` inspects and
 corrects the count (`show`, `count`, `link`, `void`, `reset`, `record`); see
@@ -154,5 +155,6 @@ only `claude-crew:claude-scout` or `claude-crew:claude-reader`, with no `model` 
 `isolation`; anything else is denied, and the verifier reads inline instead. The two
 names are hardcoded: crew config renames (`lanes.scout` / `lanes.reader`) are
 not honoured for verifiers, so a renamed read lane means the verifier reads inline.
-Unreadable hook input asks. Turn the hook off with `CLAUDE_VERIFIER_DISPATCH_GATE=off`.
+Unreadable hook input is denied, with a reason telling the caller how to go on; the hook never
+shows a human prompt. Turn the hook off with `CLAUDE_VERIFIER_DISPATCH_GATE=off`.
 It needs `python3`.
