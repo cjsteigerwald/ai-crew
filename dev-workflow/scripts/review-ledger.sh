@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # review-ledger.sh — the Codex round ledger: counts Codex review dispatches per
-# key, across sessions and worktrees, so round 4+ prompts the user. Warning
+# key, across sessions and worktrees; from round 4 the hook denies unless the
+# brief declares `cap-override: <trigger>`. Warning
 # accounting, not enforcement. hooks/codex-cap-gate.py records every Codex
 # dispatch; this CLI corrects and inspects the count.
 #
-#   review-ledger.sh [-C <repo-path>] record <key> <agent> [--id <tool_use_id>] [--id-source payload|generated] [--cap <n>]
+#   review-ledger.sh [-C <repo-path>] record <key> <agent> [--id <tool_use_id>] [--id-source payload|generated] [--cap <n>] [--override <reason>]
 #   review-ledger.sh [-C <repo-path>] link <to-key> <from-key>
 #   review-ledger.sh [-C <repo-path>] void <tool_use_id> <reason>
 #   review-ledger.sh [-C <repo-path>] reset <key> <reason>
@@ -15,8 +16,10 @@
 # <key> is branch:<name> or plan:<ticket> (a slug if there is no ticket).
 #
 # record  counts one dispatch by hand (a direct Bash Codex launch the hook
-#         cannot see). Prints "<allow|ask> <count-after> <tool_use_id>":
-#         allow below --cap (default 3), ask at or above it. Without --id an id
+#         cannot see). Prints "<allow|override|deny> <count> <tool_use_id>":
+#         allow below --cap (default 3); at or above it, override (row kept
+#         with "reason": <reason>) with --override, else deny with nothing
+#         written. Rows written before 0.2.18 may carry "ask". Without --id an id
 #         gen:cli:<ts>:<hash> is generated (id_source generated). An id already
 #         in the key's current generation is not counted again.
 # link    copies <from-key>'s current-generation rows into <to-key>'s current

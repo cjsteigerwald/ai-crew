@@ -117,8 +117,9 @@ Codex rounds are counted per key (`branch:<name>`, or `plan:<ticket>` before a b
 exists) in the review ledger, across sessions, by `${CLAUDE_PLUGIN_ROOT}/scripts/review-ledger.sh`
 (`record`, `link`, `void`, `reset`, `count`, `show`). The `codex-cap-gate` hook derives the
 key from the `ledger: <repo-path>[ | plan:<ticket>]` line every Codex brief carries, records
-each dispatch, and asks before round 4. It is accounting that prompts you, not a security
-boundary.
+each dispatch, and denies round 4 and later unless the brief declares `cap-override:
+<trigger>`. It is accounting that stops you, not a security boundary, and it never shows a
+human prompt: a T3 worker cannot relay one, so the calling thread decides.
 
 - Put the `ledger:` line outside code fences, once per brief.
 
@@ -126,8 +127,8 @@ boundary.
   follows the work. `link` is a snapshot and idempotent; run it at the end of the step.
 - Starting genuinely new work under a recycled branch name is a deliberate
   `review-ledger.sh reset <key> <reason>`.
-- A dispatch that never ran Codex (a BLOCKING envelope, a failed launch) or a round 4 you
-  declined at the prompt is removed with `review-ledger.sh void <tool_use_id> <reason>`.
+- A dispatch that never ran Codex (a BLOCKING envelope, a failed launch) is removed with
+  `review-ledger.sh void <tool_use_id> <reason>`. A round the cap denied was never counted.
 
 **Declared limits:**
 - the count is per clone;
@@ -137,11 +138,12 @@ boundary.
 - triggers remain self-certified;
 - dispatches blocked by another gate are counted (fix with `void`).
 
-**At the cap**, ask with `AskUserQuestion`; exceeding the cap is never the recommended
-option:
-- **Recommended when the remaining diff fix is bounded-eligible:** "Stop Codex: bounded
-  fresh-verifier on the remaining fix".
-- **Recommended otherwise** (a diff fix that is not eligible, or any plan-pass fix): "Stop:
-  hand to human review" (a bounded verifier cannot cover a change that needs a full pass,
-  and plan-pass reviews are Codex-only).
-- **Always second:** "One more Codex round", which must name its trigger.
+**At the cap**, the calling thread decides on its own; do not ask the user. Exceeding the
+cap is never the default:
+- **When the remaining diff fix is bounded-eligible:** stop Codex and run a bounded
+  fresh-verifier on the remaining fix.
+- **Otherwise** (a diff fix that is not eligible, or any plan-pass fix): stop and hand to
+  human review (a bounded verifier cannot cover a change that needs a full pass, and
+  plan-pass reviews are Codex-only).
+- **Only for a named trigger:** one more Codex round. Add a line `cap-override: <trigger>`
+  outside code fences; the ledger records the round as `override` with that reason.
