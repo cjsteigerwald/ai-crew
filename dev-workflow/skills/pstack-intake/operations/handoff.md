@@ -8,14 +8,14 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
      body line
      `Role: intake runner. Resume with dev-workflow:pstack-intake ("continue <docKey>"); next step 7.`
      and under it the line `Resume: continue <docKey lowercase>`, the resume memory's name.
-     Then the state a fresh thread needs: absolute paths of `requirements.md` (its Run log
-     included), `plan.md` and `snapshot.md`; the run branch `<docKey lowercase>/main` (created
-     in step 7); the sub-issues (and a Jira item's GitHub parent); the Config values; this
-     thread's link; the coordinator's threadId, when the run has one. Right after the Resume line,
-     add the `## Handoff checklist` below, trimmed from the `dev-workflow:coordinate-threads`
-     "Resuming" template to what an intake runner does; tick each line as it completes, and keep
-     both in step when either changes. It matters only on the **Fresh thread** path; on
-     **This thread** leave it unticked.
+     Then the state a fresh thread needs: absolute paths of `requirements.md`, `run-state.md`
+     (Run log included), `plan.md` and `snapshot.md`; the run branch `<docKey lowercase>/main`
+     (created in step 7); the sub-issues (and a Jira item's GitHub parent); the Config values;
+     this thread's link; the coordinator's threadId, when the run has one. Right after the
+     Resume line, add the `## Handoff checklist` below, trimmed from the
+     `dev-workflow:coordinate-threads` "Resuming" template to what an intake runner does; tick
+     each line as it completes, and keep both in step when either changes. It matters only on
+     the **Fresh thread** path; on **This thread** leave it unticked.
      ```markdown
      ## Handoff checklist
 

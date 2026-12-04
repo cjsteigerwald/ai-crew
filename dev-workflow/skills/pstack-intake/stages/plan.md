@@ -33,11 +33,13 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
    is recorded. **Large** means the plan has two or more slices. A multi-session item
    (flagged in step 3) is always large: plan at least one slice per phase. A large item gets
    one sub-issue per slice. This is required, not an offer. A single-slice item gets none.
-   - Show the list (title, AC ids, `Blocked by` lines; for Jira, the GitHub parent first) and
-     ask ONE question: create as listed (Recommended) or edit the list. There is no Skip, and
-     "skip" here counts as declining. If the user declines, deregister (step 0) and stop before
-     step 7. Never implement a large item without sub-issues, and never cut a multi-session
-     item to one slice to avoid them.
+   - Before showing the list, check `gh`: `gh issue create --help` must list `--parent` and
+     `--blocked-by`; otherwise log it and stop like a decline. Then show the list (title, AC
+     ids, `Blocked by` lines; for Jira, the GitHub parent first) and ask ONE question: create
+     as listed (Recommended) or edit the list. There is no Skip, and "skip" here counts as
+     declining. If the user declines, log it and stop before step 7 (a terminal stop, step 0).
+     Never implement a large item without sub-issues, and never cut a multi-session item to one
+     slice to avoid them.
    - GitHub: `gh issue create -R <parent's owner>/<repo> --parent <N> --blocked-by <M,...> --title ... --body-file ...`
      (`-R` names the parent issue's repo, which may differ from the code repo; create blockers
      first so `--blocked-by` can name them). The body lists the slice's AC ids,
@@ -57,6 +59,6 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
      each close with Skip), then rerun item 5.
 5. Full tier: run `t3-pstack:interrogate` on the plan doc (Delegate contract, report only).
    Disposition each finding per **Review tiers** (stages/validate.md); record `plan pass @<plan.md sha256, first 12 hex>`.
-6. **Approval:** user OK on `plan.md`, shown with every slice's Verification block, logged in
-   the Run log before step 7.
+6. **Approval:** user OK on `plan.md`, shown with every slice's Verification block, appended
+   to `requirements.md`'s Approvals with the plan.md sha256 and logged, before step 7.
 7. **Handoff.** After Approval, before step 7: read [operations/handoff.md](../operations/handoff.md) whole and run it.

@@ -4,17 +4,31 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
 
 ## Resume
 
-The handoff doc `<handoffs_dir>/<docKey>/requirements.md` is authoritative for scope,
-approvals, and stage eligibility. Read it first. Use the paths in its Config section; when one
-differs from what step 0 resolved, stop and ask which holds.
+`<handoffs_dir>/<docKey>/requirements.md` is authoritative for scope and approvals,
+`run-state.md` for stage eligibility. Read both first. Use the paths in `run-state.md`'s
+Config; when one differs from what step 0 resolved, stop and ask which holds.
 
-Resume runs step 0 first: pin and register this thread, and check `gh`.
-When the doc's Status is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**)
-whole before anything else: a Cancelled run continues only through its explicit
-revive-or-start-over question, Draft reset and reconciliation.
-Then take the **Owner lock** (**Takeover**, operations/ownership.md) before item 1.
+**Legacy run doc.** A run started by pstack-intake 0.2.21 or earlier has no `run-state.md`:
+its Fetched snapshot, Config, Status, Verification, Chain artifacts and Run log sit in
+`requirements.md`. When `run-state.md` is missing and `requirements.md` has a `## Run log` or
+`## Config` section, read its Config for the paths and, after step 0 items 1-2, check them as
+above (a path that differs from step 0 stops and asks) before you ask ONE question: migrate
+(Recommended) or start over (**Start over**, operations/interruption.md).
+Migrate runs under the **Owner lock**: take it first (**Takeover**; **Claim** takes the
+generation from the old Run log's `owner | claimed gen <n>` lines and appends its own
+`owner | claimed gen <n>` line to that Run log in `requirements.md`, which moves with it),
+then move those sections verbatim into a new `run-state.md` from [template.md](../template.md),
+remove them from `requirements.md`, log `resume | migrated legacy run doc | head <sha> |` and continue below.
 
-1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`.
+Resume runs step 0 items 1-2 first: pin and register this thread. When `run-state.md`'s Status
+is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**) whole before
+anything else: a Cancelled run continues only through its explicit revive-or-start-over
+question, Draft reset and reconciliation. Then take the **Owner lock** (**Takeover**,
+operations/ownership.md) and run step 0 items 3-5 (credentials, default branch, Repo procedure
+rewritten) before item 1.
+
+1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`,
+   which **Own ticket writes** (step 5) keeps current after this run's own ticket writes.
    On a diff, apply **Freshness rules** (stages/validate.md) and rewrite the snapshot. If the snapshot file is missing,
    invalidate every scope-dependent stage (plan, tickets, later rows) rather than inferring an
    AC-specific diff. On a failed refetch, hold and ask for a waiver;

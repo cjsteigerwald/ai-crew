@@ -9,13 +9,19 @@ Blocked until a review row, a verify row and a conformance row (script PASS, rev
 (`gh pr view <n> -R <owner>/<repo> --json headRefOid`), judged with **covers** (Freshness
 rules, stages/validate.md) after `git -C <worktree> fetch origin`. A row that fails the ancestor check needs a full
 re-review (step 8) and verify (step 9); one that fails only the range check needs the delta.
-A conformance row always reruns in full (step 8, **Plan conformance**).
+A conformance row always reruns in full (step 8, **Plan conformance**). Also blocked while
+any active AC is `failed` or `not delivered` in the covering verify row: that AC goes back to
+a fix round (step 7), or the owner drops or defers it, a requirements change (**Freshness
+rules**). This is the one gate for marking ready, transitioning Jira and closing an issue, and
+for merging together with the merge condition below.
 
-Then offer these in ONE multi-select question (**Controls**), each option skippable: mark the PR ready; once it is ready and CI is green, merge it (live
-yes; only when step 3 recorded that this session merges); a Jira transition; a final ticket
-comment with the PR link. GitHub issues named on `Closes` lines (for a Jira item, its GitHub
-parent and sub-issues) close when the PR merges, so do not close them by hand. Repeat deferred
-and unverified AC. Set Status Delivered (all active AC verified) or Partial in the handoff doc.
+Then offer these in ONE multi-select question (**Controls**), each option skippable: mark the
+PR ready; once it is ready and CI is green, merge it (live yes; only when step 3 recorded that
+this session merges, and every active AC is `verified` or post-merge); a Jira transition; a
+final ticket comment with the PR link. GitHub issues named on `Closes` lines (step 10, for a
+Jira item its GitHub parent and sub-issues) close when the PR merges, so do not close them by
+hand. Repeat every active AC not verified, with its result. Set `run-state.md`'s Status
+Delivered (all active AC verified) or Partial.
 End with a one-line offer of `t3-pstack:reflect`; its backlog filing stays under the Delegate
 contract: ask before any write. A successful merge through the merge offer goes straight into
 step 12, in the same turn, once Status is set.
@@ -83,9 +89,18 @@ never remove this thread's own checkout.
 8. Check each `Closes` issue with `gh issue view <N> -R <issue's owner>/<repo> --json state`.
    Report any still open (for example, when the PR merged into a branch other than the
    default); closing it is an offer with Skip.
-9. Remove this thread's line from `<handoffs_dir>/active-coordinators.md`, unless a kept entry
-   is still running (step 12 reruns for it later). Leave this thread pinned unless the user
-   says otherwise.
-10. Log `<date time> | step 12 | cleanup | head <default branch sha> | removed <paths>; kept <paths and reasons>`
-   in the handoff doc's Run log, and report the same list to the user, with any thread links
-   `t3-delete-thread` could not delete.
+9. Log
+   `<date time> | step 12 | cleanup | head <default branch sha> | removed <paths>; kept <paths and reasons>`,
+   and report the same list to the user, with any thread links `t3-delete-thread` could not
+   delete.
+10. Unless a kept entry is still running (step 12 reruns for it later), this is a terminal
+   stop (step 0): deregister and release the lock, last. A coordinator's child then reports a
+   delivery, not a stop: a normal `DONE:` with the PR URL and state `MERGED`, and the
+   `Plan conformance:` and `Conformance args:` lines from the step 11 conformance row that
+   covers the merged head, never `DONE: terminal stop:` (step 0, Terminal stops). When no step
+   11 row covers the merged head (the owner merged outside step 11), it sends
+   `Plan conformance: none (merged at <sha> without a step 11 row)` with `Conformance args:`
+   for that head; the coordinator's own run on `headRefOid` decides, with its merged-PR base
+   rule (`dev-workflow:coordinate-threads` section 4). When item 4
+   removed the step 7 worktree, `Conformance args:` names `<primary clone>` in its place: the
+   script reads commits through it, and a worktree shares its primary clone's objects.

@@ -62,14 +62,14 @@ and head.
 ## 9. Verify AC
 
 `git -C <worktree> fetch origin`; the worktree's HEAD must equal the PR head, otherwise stop
-and ask. Run the repo checks once per verify pass. For each active AC, run the planned checks
-its slice's Verification block maps to it, by its verification method; poteto-mode's evidence
-is input, not proof. Record the result `verified / failed / unverified / not delivered`,
-evidence (command plus one output line, or "user confirmed <date>" for manual), and head SHA in
-the Verification table. A planned check that was not run, or was replaced, is reported as such
-(with the replacement and why) and never silently passed. Post-merge AC are `unverified` with
-the reason. Never edit an AC to make it pass; a mismatch is a requirements change. Record
-`verify @<sha>`.
+and ask. Run the repo checks (`run-state.md`'s Repo procedure) once per verify pass. For each
+active AC, run the planned checks its slice's Verification block maps to it, by its
+verification method; poteto-mode's evidence is input, not proof. Record the result
+`verified / failed / unverified / not delivered`, evidence (command plus one output line, or
+"user confirmed <date>" for manual, from the owner's answer only, **Controls**), and head SHA in `run-state.md`'s Verification table. A
+planned check that was not run, or was replaced, is reported as such (with the replacement and
+why) and never silently passed. Post-merge AC are `unverified` with the reason. Never edit an
+AC to make it pass; a mismatch is a requirements change. Record `verify @<sha>`.
 
 ## 10. Ship (draft)
 
@@ -78,17 +78,20 @@ Fix each gap in this thread (no extra yes, **Controls**), and record `isDraft`:
 - **Draft:** not a draft: `gh pr ready <n> -R <owner>/<repo> --undo`. Head not
   `<docKey lowercase>/main`, base not `<default>`, or a second PR from this run: stop and ask.
 - **Doc copy:** `docs/specs/<docKey>-requirements.md`, `docs/specs/<docKey>-plan.md` and,
-  when `amendments.md` exists, `docs/specs/<docKey>-amendments.md` must be at the PR head and
-  match the handoff copies, unless the repo's own rules say otherwise. Missing or stale: copy
-  them from `<handoffs_dir>/<docKey>/`, commit in the worktree with the trailer `Slice: docs`
-  and push (fast-forward). The copy is a
-  snapshot taken at PR time; the handoff doc stays authoritative.
-- **Body:** lists deferred and unverified AC and every skipped step.
+  when `amendments.md` exists, `docs/specs/<docKey>-amendments.md` must be at the PR head,
+  unless the repo's own rules say otherwise. Missing, or stale because `requirements.md`,
+  `plan.md` or `amendments.md` changed (its sha256 differs from its copy at the PR head):
+  copy from `<handoffs_dir>/<docKey>/`, commit in the worktree with the trailer `Slice: docs`
+  and push (fast-forward). A `run-state.md` change never refreshes the copy, and
+  `run-state.md`, `snapshot.md` and `handoff.md` are never copied (local paths, thread ids).
+  The files under `<handoffs_dir>/<docKey>/` stay authoritative.
+- **Body:** lists every active AC not verified, with its result, and every skipped step.
 
-**Ticket references (required).** Fix the title and body when a reference is missing:
-- GitHub: one line per issue the PR touches. `Closes owner/repo#N` when the PR delivers all of
-  that issue's active AC. `Refs owner/repo#N` when it delivers part of them, or for a parent
-  whose other sub-issues are still open. Always use the full `owner/repo#N` form.
+**Ticket references (required).** Fix the title and body when a reference is missing or wrong:
+- GitHub: one line per issue the PR touches. `Closes owner/repo#N` only when every active AC of
+  that issue is `verified` in the verify row covering the PR head (post-merge AC excepted).
+  Otherwise `Refs owner/repo#N`, as for a parent whose other sub-issues are still open. Recheck
+  the lines after every verify pass. Always use the full `owner/repo#N` form.
 - Jira: the key goes in the title. Put it after the conventional-commit prefix when the repo
   requires one, e.g. `feat(scope): PROJ-571 add export`. The body links the issue URL. For a
   large Jira item, the GitHub parent and each sub-issue (step 6, item 4) also get `Closes` /
@@ -142,15 +145,14 @@ recorded one: a new amendment changes what the script accepts, so the row reruns
 - A row head that is not an ancestor of HEAD is reported "not on branch", never a "behind"
   count, and needs a fresh full review, not a delta. Otherwise report "N commits behind HEAD".
 - Apply this check on resume and after every tree change in the current run.
-- Marking ready, transitioning Jira, or closing the issue is blocked until a review row, a
-  verify row and a passing conformance row all cover the current PR head.
+- Marking ready, merging, transitioning Jira or closing an issue: step 11's gate.
 - A requirements change (refetch diff, user edit, AC mismatch, poteto-mode stopping for scope)
   reopens the affected checklist rows and invalidates the plan, tickets, and every later row
   for the affected AC. Past step 7, first cancel poteto-mode's running helpers (`task_cancel`
   each recorded or reported task) and confirm each with `task_status` (terminal, no
-  `hasPendingChildRuns`); log `freshness | helpers cancelled: <task ids> | head <sha> |`.
-  Then this thread updates the doc (Status Draft until the user OKs again, step 3 for the
-  affected rows), reruns **Sub-issues** (step 6, item 4) against the sub-issues that already
-  exist, the plan pass and Approval, and re-invokes poteto-mode with consolidated scope (step
-  7; **Delivery choice** picks its Delivery line). Commits already on the branch are amended or reverted with new commits,
-  never force-pushed.
+  `hasPendingChildRuns`); log `freshness | helpers cancelled: <task ids> | head <sha> |`. Then
+  this thread updates `requirements.md` (step 3 for the affected rows; a new Approvals line
+  when the user OKs again), with `run-state.md`'s Status Draft until that OK, reruns **Sub-issues** (step 6, item 4) against the
+  sub-issues that already exist, the plan pass and Approval, and re-invokes poteto-mode with
+  consolidated scope (step 7; **Delivery choice** picks its Delivery line). Commits already on
+  the branch are amended or reverted with new commits, never force-pushed.
