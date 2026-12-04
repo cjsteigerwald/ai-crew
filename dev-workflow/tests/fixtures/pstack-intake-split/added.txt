@@ -3,7 +3,7 @@
 # or an entry here with no matching line, fails test-pstack-intake-split.sh. Blank lines and
 # table separator rows are not listed.
 
-# SKILL.md: router: When to enter, Invariants (Invariant 1 reworded in fix round 1, C-2), Stages tables (interruption row extended, C-1), Resume summary (C-1).
+# SKILL.md: router: When to enter, Invariants (Invariant 1 reworded in fix round 1, C-2, and round 2, R2-3), Stages tables (interruption row extended, C-1; close row scoped per step, R2-1), Resume summary (C-1; item 4 question first, R2-4).
 SKILL.md | ## When to enter
 SKILL.md | Enter on a ticket reference or pasted issue URL ("intake PROJ-571", "pick up owner/repo#N",
 SKILL.md | "start work on #12"), on "continue <docKey>", on "is this ticket ready", or on any other input
@@ -12,13 +12,13 @@ SKILL.md | ## Invariants
 SKILL.md | 1. **Pin first, then register, for every input.** The first action of every entry, first
 SKILL.md |    entry or Resume, is step 0's pin: `t3_thread_organize` with action `pin` and no `threadId`.
 SKILL.md |    The pin always runs. Registration in `<handoffs_dir>/active-coordinators.md` (step 0,
-SKILL.md |    item 2) runs as soon as step 0 has resolved `<handoffs_dir>`. Both run before this skill
-SKILL.md |    decides whether the input is a ticket, a readiness question, a resume or anything else, and
-SKILL.md |    neither is skipped because the input looks unusual, malformed or read-only: the pin is how
-SKILL.md |    the owner identifies parent and coordinator threads. When step 0 stops before
-SKILL.md |    `<handoffs_dir>` resolves (coexistence, or a missing or invalid config value), only the pin
-SKILL.md |    has run: the thread is pinned, not registered, and the run ends there. Otherwise finish
-SKILL.md |    step 0 ([stages/preflight.md](stages/preflight.md)).
+SKILL.md |    item 2) runs once step 0's path checks pass (all config values and `<pstack-intake path>`).
+SKILL.md |    Both run before this skill decides whether the input is a ticket, a readiness question, a
+SKILL.md |    resume or anything else, and neither is skipped because the input looks unusual, malformed
+SKILL.md |    or read-only: the pin is how the owner identifies parent and coordinator threads. A stop
+SKILL.md |    before those checks pass (coexistence, a missing or invalid config value, a missing
+SKILL.md |    `<pstack-intake path>`) leaves only the pin: the thread is pinned, not registered, and the
+SKILL.md |    run ends there. Otherwise finish step 0 ([stages/preflight.md](stages/preflight.md)).
 SKILL.md | 2. **Hold.** One thread owns a run at a time, through `<handoffs_dir>/<docKey>/owner.lock/`
 SKILL.md |    (`<lock>`). Before every write to the run state, poteto-mode invocation, delegate dispatch,
 SKILL.md |    PR or ticket write, and git write, `<lock>/owner` must name this thread and the generation
@@ -42,7 +42,7 @@ SKILL.md | | [stages/intake.md](stages/intake.md) | 1-5 | step 0, items 1-3 | Ow
 SKILL.md | | [stages/plan.md](stages/plan.md) | 6 | Status Ready | `plan.md` passing the coverage check; sub-issues for a large item; plan pass (Full tier); Approval logged; handoff (item 7) | implement.md |
 SKILL.md | | [stages/implement.md](stages/implement.md) | 7 | Approval and the step 6 handoff logged | worktree and run branch logged; draft PR; poteto-mode run row and dispatch ledger, every task terminal | validate.md |
 SKILL.md | | [stages/validate.md](stages/validate.md) | 8-10 | the run's PR exists | conformance row PASS; review rows; Verification table and verify row; draft PR with doc copies and ticket references; CI green or blocker named | close.md |
-SKILL.md | | [stages/close.md](stages/close.md) | 11-12 | review, verify and conformance rows cover the PR head | Status Delivered or Partial; close-out offers; after merge, the step 12 cleanup line | none |
+SKILL.md | | [stages/close.md](stages/close.md) | 11-12 | step 11: review, verify and conformance rows cover the PR head; step 12: the PR merged | Status Delivered or Partial; close-out offers; after merge, the step 12 cleanup line | none |
 SKILL.md | | Operation file | Covers | When |
 SKILL.md | | [operations/ownership.md](operations/ownership.md) | **Owner lock** (Claim, Hold, Release, Stale lock), **Takeover** | step 1 claims; Hold before every write; Resume, Cancel, Start over and the handoff claim or release |
 SKILL.md | | [operations/handoff.md](operations/handoff.md) | step 6, item 7: `handoff.md`, resume memory, this thread or a fresh thread, Continue here | after Approval, before step 7 |
@@ -57,8 +57,9 @@ SKILL.md | revive-or-start-over question. Then take the lock
 SKILL.md | (**Takeover**, [operations/ownership.md](operations/ownership.md)), refetch, reconstruct
 SKILL.md | and print the status block. The next eligible stage is step 12 when the PR is merged, otherwise
 SKILL.md | the earliest invalidated or unrecorded stage, judged with **covers**; after the step 6 handoff
-SKILL.md | it is step 7 from **Checkout**. Read that stage's file whole, then continue. Resume never marks
-SKILL.md | a gate passed.
+SKILL.md | it is step 7 from **Checkout**. Ask ONE question first (operations/resume.md, item 4): that
+SKILL.md | suggestion, start over, or jump to a named step. Then read the chosen stage's file whole and
+SKILL.md | continue. Resume never marks a gate passed.
 
 # stages/close.md: file header.
 stages/close.md | # pstack intake: close (steps 11-12)
@@ -100,10 +101,10 @@ operations/ownership.md | # pstack intake: ownership (Owner lock and Takeover)
 operations/ownership.md | Part of [pstack-intake](../SKILL.md). Read the router first; read this file whole before acting on it.
 operations/ownership.md | ## Takeover
 
-# operations/resume.md: file header; Cancelled pointer (fix round 1, C-1); Takeover step before item 1 (fix round 1, SF-1).
+# operations/resume.md: file header; Cancelled pointer (fix round 1, C-1; after step 0, before Takeover, round 2, R2-5); Takeover step before item 1 (fix round 1, SF-1).
 operations/resume.md | # pstack intake: resume
 operations/resume.md | Part of [pstack-intake](../SKILL.md). Read the router first; read this file whole before acting on it.
-operations/resume.md | When its Status is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**)
+operations/resume.md | When the doc's Status is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**)
 operations/resume.md | whole before anything else: a Cancelled run continues only through its explicit
 operations/resume.md | revive-or-start-over question, Draft reset and reconciliation.
 operations/resume.md | Then take the **Owner lock** (**Takeover**, operations/ownership.md) before item 1.

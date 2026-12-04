@@ -1,0 +1,17 @@
+# pstack-intake split reorder allowlist, read by test-pstack-intake-split.sh.
+# The check requires every destination file to keep the old file's line order across the
+# whole file, and every moved line to sit under its old nearest heading. Intended exceptions:
+#   order: <file> | <first old line of a sections.txt segment>
+#     the segment may sit anywhere in <file>; its own lines still keep their old order.
+#   heading: <file> | <new heading> | <old line>
+#     the old line sits under <new heading>, a heading the split added, on purpose.
+# Every entry must be needed; an unneeded entry fails as STALE-REORDER-ENTRY.
+
+# operations/interruption.md lists Pausing and Cancel before Start over (old: Start over
+# ~914, Pausing ~936, Cancel ~943), so Start over follows the two operations it reconciles after.
+order: operations/interruption.md | **Start over.** Start over holds the **Owner lock** from start to finish and never moves
+
+# SKILL.md: the router's added "## When to enter" section holds the old intro's Requires lines.
+heading: SKILL.md | ## When to enter | **Requires:** the t3-pstack plugin (`poteto-mode`, `interrogate`, `thermos`, `architect`,
+heading: SKILL.md | ## When to enter | `figure-it-out`, `fix-ci`); a `gh` whose `gh issue create --help` lists `--parent` and
+heading: SKILL.md | ## When to enter | `--blocked-by` (checked in step 0).

@@ -37,13 +37,13 @@ that invokes this skill. Whatever the input, **Invariants** item 1 runs first.
 1. **Pin first, then register, for every input.** The first action of every entry, first
    entry or Resume, is step 0's pin: `t3_thread_organize` with action `pin` and no `threadId`.
    The pin always runs. Registration in `<handoffs_dir>/active-coordinators.md` (step 0,
-   item 2) runs as soon as step 0 has resolved `<handoffs_dir>`. Both run before this skill
-   decides whether the input is a ticket, a readiness question, a resume or anything else, and
-   neither is skipped because the input looks unusual, malformed or read-only: the pin is how
-   the owner identifies parent and coordinator threads. When step 0 stops before
-   `<handoffs_dir>` resolves (coexistence, or a missing or invalid config value), only the pin
-   has run: the thread is pinned, not registered, and the run ends there. Otherwise finish
-   step 0 ([stages/preflight.md](stages/preflight.md)).
+   item 2) runs once step 0's path checks pass (all config values and `<pstack-intake path>`).
+   Both run before this skill decides whether the input is a ticket, a readiness question, a
+   resume or anything else, and neither is skipped because the input looks unusual, malformed
+   or read-only: the pin is how the owner identifies parent and coordinator threads. A stop
+   before those checks pass (coexistence, a missing or invalid config value, a missing
+   `<pstack-intake path>`) leaves only the pin: the thread is pinned, not registered, and the
+   run ends there. Otherwise finish step 0 ([stages/preflight.md](stages/preflight.md)).
 2. **Hold.** One thread owns a run at a time, through `<handoffs_dir>/<docKey>/owner.lock/`
    (`<lock>`). Before every write to the run state, poteto-mode invocation, delegate dispatch,
    PR or ticket write, and git write, `<lock>/owner` must name this thread and the generation
@@ -71,7 +71,7 @@ file, in this file, or in the operation file the second table lists for it.
 | [stages/plan.md](stages/plan.md) | 6 | Status Ready | `plan.md` passing the coverage check; sub-issues for a large item; plan pass (Full tier); Approval logged; handoff (item 7) | implement.md |
 | [stages/implement.md](stages/implement.md) | 7 | Approval and the step 6 handoff logged | worktree and run branch logged; draft PR; poteto-mode run row and dispatch ledger, every task terminal | validate.md |
 | [stages/validate.md](stages/validate.md) | 8-10 | the run's PR exists | conformance row PASS; review rows; Verification table and verify row; draft PR with doc copies and ticket references; CI green or blocker named | close.md |
-| [stages/close.md](stages/close.md) | 11-12 | review, verify and conformance rows cover the PR head | Status Delivered or Partial; close-out offers; after merge, the step 12 cleanup line | none |
+| [stages/close.md](stages/close.md) | 11-12 | step 11: review, verify and conformance rows cover the PR head; step 12: the PR merged | Status Delivered or Partial; close-out offers; after merge, the step 12 cleanup line | none |
 
 | Operation file | Covers | When |
 |---|---|---|
@@ -223,8 +223,9 @@ revive-or-start-over question. Then take the lock
 (**Takeover**, [operations/ownership.md](operations/ownership.md)), refetch, reconstruct
 and print the status block. The next eligible stage is step 12 when the PR is merged, otherwise
 the earliest invalidated or unrecorded stage, judged with **covers**; after the step 6 handoff
-it is step 7 from **Checkout**. Read that stage's file whole, then continue. Resume never marks
-a gate passed.
+it is step 7 from **Checkout**. Ask ONE question first (operations/resume.md, item 4): that
+suggestion, start over, or jump to a named step. Then read the chosen stage's file whole and
+continue. Resume never marks a gate passed.
 
 ## Codex adaptation notes
 

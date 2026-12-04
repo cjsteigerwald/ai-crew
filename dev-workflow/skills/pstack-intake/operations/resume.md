@@ -7,11 +7,11 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
 The handoff doc `<handoffs_dir>/<docKey>/requirements.md` is authoritative for scope,
 approvals, and stage eligibility. Read it first. Use the paths in its Config section; when one
 differs from what step 0 resolved, stop and ask which holds.
-When its Status is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**)
-whole before anything else: a Cancelled run continues only through its explicit
-revive-or-start-over question, Draft reset and reconciliation.
 
 Resume runs step 0 first: pin and register this thread, and check `gh`.
+When the doc's Status is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**)
+whole before anything else: a Cancelled run continues only through its explicit
+revive-or-start-over question, Draft reset and reconciliation.
 Then take the **Owner lock** (**Takeover**, operations/ownership.md) before item 1.
 
 1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`.
