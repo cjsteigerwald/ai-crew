@@ -129,7 +129,32 @@ dispatch "a cap-override line inside a fence does not override" deny codex-adver
 \`\`\`
 cap-override: example only
 \`\`\`" t4f "the Codex cap is reached"
+dispatch "a cap-override inside a 4-backtick fence that quotes a 3-backtick block does not override" deny codex-adversary "$FEAT_LINE
+\`\`\`\`
+quoted brief, cut off inside its own fence:
+\`\`\`
+cap-override: example only
+\`\`\`\`" t4q "the Codex cap is reached"
+dispatch "a non-breaking-space-only cap-override is ignored, not a ledger error" deny codex-adversary "$FEAT_LINE
+cap-override: "$'\xc2\xa0' t4n "the Codex cap is reached"
 count_is "ineffective overrides count nothing" "$REPO" branch:feat/cap 3
+# A row written as "ask" before 0.2.18 (approved or still stalled) is not a pass:
+# replaying its id needs cap-override, which converts the row without recounting.
+python3 - "$LDIR/branch%3Afeat%2Fcap.json" <<'PYX'
+import json, sys
+d = json.load(open(sys.argv[1]))
+r = dict(d["rows"][-1]); r["tool_use_id"] = "legacy-ask"; r["decision"] = "ask"
+d["rows"].append(r)
+json.dump(d, open(sys.argv[1], "w"))
+PYX
+dispatch "replaying a legacy ask row without cap-override is denied" deny codex-adversary "$FEAT_LINE" legacy-ask "the Codex cap is reached"
+dispatch "replaying a legacy ask row with cap-override is allowed" none codex-adversary "$FEAT_LINE
+cap-override: owner approved before upgrade" legacy-ask
+count_is "the converted legacy row is counted once" "$REPO" branch:feat/cap 4
+bash "$RL" -C "$REPO" show branch:feat/cap >"$T/show" 2>&1
+grep -q "override  codex-crew:codex-reviewer  legacy-ask (payload)  reason: owner approved before upgrade" "$T/show" \
+  && pass "legacy ask row converted to override with the reason" || fail "legacy row: $(cat "$T/show")"
+bash "$RL" -C "$REPO" void legacy-ask "test cleanup" >/dev/null
 for MODE in "T3CODE_THREAD_ID=thread:delegated-task:x CLAUDE_CODE_ENTRYPOINT=t3-code" \
             "-u T3CODE_THREAD_ID CLAUDE_CODE_ENTRYPOINT=cli"; do
   payload codex-adversary "$FEAT_LINE

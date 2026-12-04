@@ -261,7 +261,9 @@ def record(ldir, key, tool_use_id, id_source, agent, cap=CAP, origin=None, overr
     at or above it, override (row kept with the declared <override> reason) when
     a reason is given, else deny with nothing written, so a dispatch that never
     ran is never counted. An id already in the key's current generation is not
-    counted twice: its recorded decision is returned."""
+    counted twice: its recorded decision is returned, except a legacy "ask" row
+    (written before 0.2.18, before any human answered): it is not a pass, so it
+    answers deny, or with <override> becomes an override row, uncounted again."""
     check_key(key)
     if override is not None and (not isinstance(override, str) or not override.strip()):
         raise UsageError("override needs a non-empty reason")
@@ -273,8 +275,15 @@ def record(ldir, key, tool_use_id, id_source, agent, cap=CAP, origin=None, overr
         data = load(ldir, key)
         rows = current(data)
         for row in rows:
-            if row["tool_use_id"] == tool_use_id:
+            if row["tool_use_id"] != tool_use_id:
+                continue
+            if row["decision"] != "ask":
                 return row["decision"], len(rows)
+            if override is None:
+                return "deny", len(rows)
+            row["decision"], row["reason"] = "override", override.strip()
+            save(ldir, data)
+            return "override", len(rows)
         if len(rows) < cap:
             decision = "allow"
         elif override is None:

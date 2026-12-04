@@ -42,6 +42,7 @@ As the owner and reviewer of the dev-workflow plugin, I want the verifier's "rea
 - **FR-7** Every deny sets `permissionDecision: "deny"` and a reason that names the rule and ends with: read inline and declare `reading → inline: <denied: reason>`.
 - **FR-8** The hook reads no crew config. `lanes.scout` / `lanes.reader` renames are ignored for verifier callers. A renamed lane means the verifier's dispatch is denied and it reads inline (existing Fallback path).
 - **FR-9** Unknown caller: stdin unparseable, stdin not a JSON object, or `agent_type` present but not a string → `permissionDecision: "ask"` with reason `verifier-dispatch-gate: unreadable hook input (<detail>); caller unknown`. This matches `ledger_error` in `dev-workflow/hooks/codex-cap-gate.py:55-56`.
+  *Superseded in dev-workflow 0.2.18:* `permissionDecision: "deny"`, with a reason telling the caller how to go on; no hook in dev-workflow answers `ask`.
 - **FR-10** `tool_name` not in {`Agent`, `Task`} → exit 0 with no output, for every caller.
 - **FR-11** `CLAUDE_VERIFIER_DISPATCH_GATE=off` → exit 0 with no output, before any parsing.
 - **FR-12** Both agent bodies gain one sentence in "Delegate bulk reading": a dispatch hook enforces the scout/reader-only (stock names), no-`model` and no-`isolation` rules, and a denial means read inline and declare `reading → inline: <denied: reason>`.
@@ -83,6 +84,7 @@ Each AC is testable as written and names how it is verified. Plans and PRs cite 
   *Verify:* test case `pass-through Bash from verifier`.
 - **AC-11** (FR-9) Given unparseable stdin, stdin that is a JSON array, or `agent_type: 42`, when the hook runs, then it emits `permissionDecision: "ask"` with a reason starting `verifier-dispatch-gate: unreadable hook input`. For the `agent_type: 42` payload, both tools.
   *Verify:* test cases `ask unparseable`, `ask array`, `ask agent_type non-string`.
+  *Superseded in dev-workflow 0.2.18:* the hook denies instead (a T3 worker thread cannot relay a permission prompt); the test cases are now `deny unparseable`, `deny array`, `deny agent_type non-string`.
 - **AC-12** (FR-11) Given `CLAUDE_VERIFIER_DISPATCH_GATE=off`, when a verifier → implementer payload is piped in, then the hook exits 0 with no output. Both tools.
   *Verify:* test case `off switch`.
 - **AC-13** (FR-1, FR-10; hook registration) Given `dev-workflow/hooks/hooks.json`, when parsed, then `verifier-dispatch-gate.py` is registered under `PreToolUse` in an entry whose matcher regex matches both `Agent` and `Task`, and its script exists.

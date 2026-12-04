@@ -52,7 +52,7 @@ PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEDGER_CLI = os.path.join(PLUGIN_ROOT, "scripts", "review-ledger.sh")
 RE_LEDGER = re.compile(r"^[ \t]*ledger:[ \t]*(.*?)[ \t]*$")
 RE_OVERRIDE = re.compile(r"^[ \t]*cap-override:[ \t]*(.*?)[ \t]*$")
-RE_FENCE = re.compile(r"^[ \t]*(```|~~~)")
+RE_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 RE_PLAN = re.compile(r"^plan:(\S+)$")
 LEDGER_FORMAT = "`ledger: <repo-path>` (or `ledger: <repo-path> | plan:<ticket>` on the default branch or a detached HEAD)"
 
@@ -117,15 +117,19 @@ def line_values(brief, pattern=RE_LEDGER):
     """Distinct non-empty values of <pattern> lines (`ledger:` by default)
     outside ``` / ~~~ fenced blocks, in order of appearance. A quoted example
     inside a fence never charges a key or overrides the cap."""
-    values, fence = [], None
+    values, fence = [], None              # fence: the opening run, e.g. "````"
     for line in brief.splitlines():
         f = RE_FENCE.match(line)
         if f:
+            run, rest = f.group(1), f.group(2)
             if fence is None:
-                fence = f.group(1)
-            elif f.group(1) == fence:
+                fence = run
+                continue
+            # CommonMark: only a run of the same character, at least as long, with
+            # nothing after it closes; a shorter inner fence is quoted content.
+            if run[0] == fence[0] and len(run) >= len(fence) and not rest.strip():
                 fence = None
-            continue
+                continue
         if fence is not None:
             continue
         m = pattern.match(line)
@@ -222,7 +226,7 @@ def main():
             digest = hashlib.sha256(brief.encode("utf-8")).hexdigest()[:12]
             tool_use_id, id_source = f"gen:{session}:{ts}:{digest}", "generated"
 
-        override = "; ".join(line_values(brief, RE_OVERRIDE)) or None
+        override = "; ".join(v for v in line_values(brief, RE_OVERRIDE) if v.strip()) or None
         decision, n = rl.record(rl.ledger_dir(repo), key, tool_use_id, id_source, agent,
                                 override=override)
     except Exception as exc:            # LedgerError, git failure, anything unforeseen
