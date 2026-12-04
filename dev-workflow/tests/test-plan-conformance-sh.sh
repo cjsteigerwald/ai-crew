@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for dev-workflow/scripts/plan-conformance.sh: each of the five report
 # kinds (OUT_OF_PLAN, UNTAGGED, EMPTY_SLICE, CROSS_SLICE, UNTOUCHED), the
-# docs/specs/<docKey>-* exemption, adjacent tests via `Tests paths:`, amendments
+# exemption of the three docs/specs/<docKey>- copies, adjacent tests via `Tests paths:`, amendments
 # (an added path and a commit-to-slice mapping) and usage errors (exit 2).
 #
 # Every case builds a throwaway git repo under a temp dir.
@@ -295,13 +295,48 @@ expect_rc backslash-lookalike 1
 expect_line backslash-lookalike '^FAIL OUT_OF_PLAN lit/ab '
 expect_line backslash-lookalike '^FAIL OUT_OF_PLAN app/.i/page\.tsx '
 
-# --- a file added then removed on the branch is still reported ------------------
-new_case addrm; write_plan; standard_commits
-commit_files S1 "add tmp" tmp.sh
-git -C "$REPO" rm -q tmp.sh; git -C "$REPO" commit -q -m "rm tmp" -m "Slice: S1"
+# --- only the three exact doc copies are exempt, not the docs/specs/<docKey>- prefix
+new_case docprefix; write_plan; standard_commits
+commit_files docs "copies" docs/specs/demo-key-requirements.md docs/specs/demo-key-amendments.md docs/specs/demo-key-tools/run.sh docs/specs/demo-key-notes.md
 run -
-expect_rc addrm 1
-expect_line addrm '^FAIL OUT_OF_PLAN tmp\.sh '
+expect_rc docprefix 1
+expect_line docprefix '^plan-conformance: FAIL 2 deviations '
+expect_line docprefix '^FAIL OUT_OF_PLAN docs/specs/demo-key-tools/run\.sh '
+expect_line docprefix '^FAIL OUT_OF_PLAN docs/specs/demo-key-notes\.md '
+expect_no_line docprefix 'OUT_OF_PLAN docs/specs/demo-key-(requirements|amendments)\.md'
+
+# --- renaming an unplanned file onto a doc-copy name still reports the source ---
+new_case renamedoc; write_plan; standard_commits
+mkdir -p "$REPO/docs/specs"; git -C "$REPO" mv README docs/specs/demo-key-amendments.md
+git -C "$REPO" commit -q -m "move" -m "Slice: docs"
+run -
+expect_rc renamedoc 1
+expect_line renamedoc '^FAIL OUT_OF_PLAN README '
+expect_no_line renamedoc 'OUT_OF_PLAN docs/specs/demo-key-amendments\.md'
+
+# --- a deviation reverted by a later commit warns and passes --------------------
+# added then removed, and an existing unplanned file edited then restored
+new_case reverted; write_plan; standard_commits
+commit_files S1 "add tmp" tmp.sh README
+add_sha="$(git -C "$REPO" rev-parse --short HEAD)"
+git -C "$REPO" rm -q tmp.sh; echo base > "$REPO/README"; git -C "$REPO" add README
+git -C "$REPO" commit -q -m "revert tmp" -m "Slice: S1"
+run -
+expect_rc reverted 0
+expect_line reverted "^plan-conformance: PASS 0 deviations @$HEAD_SHA\$"
+expect_line reverted "^WARN REVERTED tmp\.sh \(commit $add_sha\)\$"
+expect_line reverted "^WARN REVERTED README \(commit $add_sha\)\$"
+expect_no_line reverted '^FAIL '
+
+# --- a deviation only partly reverted still fails --------------------------------
+new_case unreverted; write_plan; standard_commits
+commit_files S1 "add tmp" tmp.sh README
+git -C "$REPO" rm -q tmp.sh; git -C "$REPO" commit -q -m "rm tmp only" -m "Slice: S1"
+run -
+expect_rc unreverted 1
+expect_line unreverted '^plan-conformance: FAIL 1 deviations '
+expect_line unreverted '^FAIL OUT_OF_PLAN README \(commit [0-9a-f]+, Slice: S1\)$'
+expect_line unreverted '^WARN REVERTED tmp\.sh '
 
 # --- a wrapped trailer value is not a valid slice -------------------------------
 new_case wrap; write_plan; standard_commits

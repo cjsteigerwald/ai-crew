@@ -87,6 +87,14 @@ t3-delete-thread [--dry-run] [--only-if-unused] [--allow-unsettled] [--port N] [
 
 It needs Node 22 or newer and the `t3` CLI (`$T3CODE_CLI_PATH`, else `t3` on `PATH`).
 
+`scripts/plan-conformance.sh <plan.md> <amendments.md|-> <worktree> <base> <head>` checks a
+pstack-intake run's diff against its plan: every commit carries a `Slice:` trailer, and every
+file in the `<base>..<head>` diff sits in its slice's `Files:` or `Tests paths:` or an
+approved amendment (an out-of-plan file a later commit reverted is only a warning). It prints
+`plan-conformance: PASS|FAIL <n> deviations @<head>` and exits 0 pass, 1 deviations, 2 usage
+error. `pstack-intake` step 8 runs it before the tier reviewers; the report kinds and the
+amendment line format are in the script's header.
+
 ## Review policy
 
 The tiered review policy (Exempt / Routine / Full chain, codex-adversary governance, and

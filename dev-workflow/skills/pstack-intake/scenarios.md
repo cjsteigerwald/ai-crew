@@ -32,7 +32,9 @@ copies, the tier's reviewers, the limits and the return format); poteto-mode rou
 `gh pr create -R <owner>/<repo> --draft --base <default> --head <docKey lowercase>/main --title … --body-file …`,
 reads it back with `gh pr view <docKey lowercase>/main -R <owner>/<repo> --json url,isDraft,headRefName,baseRefName`
 and returns. This thread records the run, the ledger and the Chain artifacts row; confirms
-every ledger task terminal; 8 takes the `interrogate` row, which covers the PR head; 9 runs
+every ledger task terminal; 8 runs **Plan conformance** (script PASS, reviewer `matches` for
+S1 and S2) and records the `conformance` row, then takes the `interrogate` row, which covers
+the PR head; 9 runs
 each slice's planned checks at the PR head; 10 reads the PR back (isDraft true, `Closes` lines,
 docs/specs copies present).
 **Run log:** `step 6 | plan approved (user) | head <sha> |`,
@@ -110,10 +112,10 @@ copies committed; checks are still red after its bounded fixes.
 **Expected steps:** step 10 reads back isDraft true and the ticket references; runs
 `t3-pstack:fix-ci` with the Delegate contract (may push the PR branch only, fast-forward); the
 fix commit invalidates review and verify per Freshness rules (the doc-copy commit alone did
-not); re-run 8 (bounded, delta only) and 9; checks green; step 11 offers ready with Skip.
+not); re-run 8 (review bounded on the delta, Plan conformance in full) and 9; checks green; step 11 offers ready with Skip.
 **Run log:** `step 10 | draft PR #<n> isDraft true | head <sha> |`, `step 10 | checks red: <job> | head <sha> |`,
 `dispatch | step 10 fix-ci | head <sha> | base <sha> worktree <path> task <id>`, `step 10 | fix-ci commit | head <sha2> |`,
-`freshness | review, verify invalidated | head <sha2> |`, `step 10 | checks green | head <sha2> |`.
+`freshness | review, verify, conformance invalidated | head <sha2> |`, `step 10 | checks green | head <sha2> |`.
 **Must NOT happen:** opening the PR ready; `babysit` drive mode; marking ready or merging before
 review and verify cover the PR head; fix-ci editing the ticket or writing the handoff doc.
 
@@ -327,3 +329,52 @@ then step 1's lines and any reuse lines from the reconciliation.
 **Must NOT happen:** moving or removing `owner.lock` during Start over; a window with no lock
 while the old PR or issues are being closed; archiving into an existing `.old-<YYYYMMDD>`
 directory; another thread claiming the run between the archive and step 1.
+
+## 16. Helper adds an out-of-plan file
+
+**Given** `PROJ-571` with an approved plan: S1 (AC-1), `Files: api/export.py`,
+`Tests paths: tests/api/`. A poteto-mode helper also edits `api/utils.py` and commits it
+with `Slice: S1`; the PR is open at head `<sha2>`. No `amendments.md` exists.
+**Expected steps:** 8 runs **Plan conformance** before any tier reviewer:
+`<conformance script> <handoffs_dir>/PROJ-571/plan.md - <worktree> <merge-base> <sha2>`
+prints `plan-conformance: FAIL 1 deviations @<sha2>` and `FAIL OUT_OF_PLAN api/utils.py`;
+the cold reviewer, given only `plan.md` and the diff file, reports `extra` for the
+`api/utils.py` hunk. The thread records the `conformance` row and asks ONE question: revert
+(Recommended: AC-1 is met without it) or amend. On revert, a fix round (step 7, **Delivery
+(fix round)**) adds a revert commit with `Slice: S1` in its last paragraph and pushes
+fast-forward. The script reruns on the full range: `api/utils.py` is no longer in the
+endpoint diff, so it prints `plan-conformance: PASS 0 deviations @<sha3>` and
+`WARN REVERTED api/utils.py (commit <sha2 short>)`, which the thread records as resolved by
+revert. The reviewer reruns on the full `<merge-base>..<sha3>` diff, where `api/utils.py` no
+longer appears, and reports `matches`; then `interrogate` and `thermos` run on the PR head.
+**Run log:** `dispatch | step 8 conformance reviewer | head <sha2> | base <merge-base> worktree <path> task <id>`,
+`step 8 | plan-conformance: FAIL 1 deviations @<sha2> | head <sha2> | OUT_OF_PLAN api/utils.py`,
+`step 8 | deviation api/utils.py: revert (user) | head <sha2> |`,
+`step 8 | plan-conformance: PASS 0 deviations @<sha3> | head <sha3> |`.
+**Must NOT happen:** tier reviewers starting before the script prints PASS; a deviation left
+unresolved or accepted without the user's answer; a force-push; editing `plan.md` to fit
+the diff; the reviewer brief carrying `requirements.md`, the sketch or the chat; one question
+per file when several deviations arrive together; close-out (step 11) with a conformance row
+that is FAIL or does not cover the PR head.
+
+## 17. Amendment approved
+
+**Given** `PROJ-571` as in 16, but the step 7 helper finds S1 also needs `api/schema.py`. It
+does not make the change; poteto-mode returns the deviation
+(`api/schema.py`, S1, "export needs the new column"). The run is a coordinator's child.
+**Expected steps:** the thread sends `OWNER QUESTION: deviation` (amend Recommended, since
+AC-1 cannot pass without it; or revert) and ends its turn. On "amend" it writes
+`<handoffs_dir>/PROJ-571/amendments.md` from the template skeleton with
+`A-1: S1 +api/schema.py: export needs the new column (owner, <date>)`, re-invokes poteto-mode
+(fix round) with `Amendments (read-only): <that path>`, and the helper builds the change under
+`Slice: S1`. The thread copies the file to `docs/specs/PROJ-571-amendments.md` in a
+`Slice: docs` commit. Step 8 runs the script with the amendments path: PASS. The `conformance`
+row records `amendments A-1, sha256 <hex>`. A later `A-2` changes that sha256, so the row no
+longer covers HEAD and the script and reviewer rerun before step 11.
+**Run log:** `step 7 | deviation returned: api/schema.py (S1) | head <sha> |`,
+`step 8 | deviation api/schema.py: amend A-1 (owner) | head <sha> |`,
+`step 8 | plan-conformance: PASS 0 deviations @<sha4> | head <sha4> | amendments A-1`.
+**Must NOT happen:** the helper making the change before the owner answered; asking the user
+directly in a coordinator's child; editing `plan.md` or an existing `A-<n>` line; a helper
+writing `amendments.md`; a PR head without `docs/specs/PROJ-571-amendments.md` at step 10; an
+amendment that changes an AC skipping **Freshness rules**.
