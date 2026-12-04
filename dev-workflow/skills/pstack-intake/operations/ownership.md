@@ -55,7 +55,7 @@ One thread owns a run at a time. The lock is the directory
 
 ## Takeover
 
-**Takeover.** Every Resume then takes the **Owner lock** before it writes anything.
+**Takeover.** Every Resume, after its step 0 (operations/resume.md), takes the **Owner lock** before it writes anything.
 - **Already held:** `<lock>/owner` names this thread and its generation: continue.
 - **Pending handoff:** the Run log's last step-6 line is
   `step 6 | handoff: launching fresh thread` (no link yet), or

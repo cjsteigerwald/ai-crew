@@ -1,0 +1,69 @@
+# pstack-intake split destination map: each entry starts a segment of the pre-split
+# SKILL.md (b6c8abe) and names the file its lines moved to. Format: `<dest> <- <old line>`,
+# the old line quoted whole. A segment runs from its start line up to the next entry's start
+# line. Entries are in old-file order; every old heading starts a segment, and the extra
+# entries mark where an old section was split across files. Read by
+# test-pstack-intake-split.sh.
+
+# old line 1
+SKILL.md <- ---
+# old line 16
+SKILL.md <- # pstack intake
+# old line 29
+SKILL.md <- ## Ownership
+# old line 81
+SKILL.md <- ## Delegate contract
+# old line 109
+SKILL.md <- ## Controls
+# old line 144
+SKILL.md <- ## Run log
+# old line 162
+operations/ownership.md <- ## Owner lock
+# old line 213
+stages/preflight.md <- ## 0. Preflight and repo procedure
+# old line 268
+stages/intake.md <- ## 1. Resolve and fetch
+# old line 316
+stages/intake.md <- ## 2. Gap analysis
+# old line 325
+stages/intake.md <- ## 3. Close the gaps (HARD GATE)
+# old line 345
+stages/intake.md <- ## 4. Requirements doc
+# old line 352
+stages/intake.md <- ## 5. Writeback offers
+# old line 358
+stages/plan.md <- ## 6. Plan and tickets
+# old line 416
+operations/handoff.md <-    - Write `<handoffs_dir>/<docKey>/handoff.md`: a `# <docKey> handoff` title, then the first
+# old line 493
+stages/implement.md <- ## 7. Implement
+# old line 622
+stages/validate.md <- ## 8. Review by tier
+# old line 679
+stages/validate.md <- ## 9. Verify AC
+# old line 691
+stages/validate.md <- ## 10. Ship (draft)
+# old line 720
+stages/close.md <- ## 11. Close-out
+# old line 738
+stages/close.md <- ## 12. After merge
+# old line 808
+stages/validate.md <- ## Review tiers
+# old line 825
+stages/validate.md <- ## Freshness rules
+# old line 863
+operations/resume.md <- ## Resume
+# old line 871
+operations/ownership.md <- **Takeover.** Every Resume then takes the **Owner lock** before it writes anything.
+# old line 893
+operations/resume.md <- 1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`.
+# old line 914
+operations/interruption.md <- **Start over.** Start over holds the **Owner lock** from start to finish and never moves
+# old line 930
+operations/resume.md <- Resume only chooses where to continue; it never marks a gate passed. An interrupted
+# old line 936
+operations/interruption.md <- **Pausing.** When the user asks to pause, append the checkpoint line first:
+# old line 943
+operations/interruption.md <- ## Cancel
+# old line 960
+SKILL.md <- ## Codex adaptation notes

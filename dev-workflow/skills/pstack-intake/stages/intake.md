@@ -24,7 +24,7 @@ Otherwise run
 `git -C <primary> fetch origin`, then
 `git -C <primary> ls-remote --heads origin '<docKey lowercase>/main'`; a run branch with no
 handoff doc is left from an earlier run, so ask the user before continuing, unless **Start
-over** (Resume) already reconciled it.
+over** (operations/interruption.md) already reconciled it.
 
 - **GitHub:** `gh issue view <N> -R <owner>/<repo> --json number,title,body,labels,assignees,milestone,state,url`
   and `gh issue view <N> -R <owner>/<repo> --comments`.

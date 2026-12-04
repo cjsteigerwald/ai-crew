@@ -34,13 +34,16 @@ that invokes this skill. Whatever the input, **Invariants** item 1 runs first.
 
 ## Invariants
 
-1. **Pin and register first, for every input.** The first action of every entry, first entry
-   or Resume, is step 0's pin: `t3_thread_organize` with action `pin` and no `threadId`.
-   Registration in `<handoffs_dir>/active-coordinators.md` (step 0, item 2) follows as soon as
-   step 0 has resolved `<handoffs_dir>`. Both run before this skill decides whether the input
-   is a ticket, a readiness question, a resume or anything else, and neither is skipped because
-   the input looks unusual, malformed or read-only: the pin is how the owner identifies parent
-   and coordinator threads. Then finish step 0 ([stages/preflight.md](stages/preflight.md)).
+1. **Pin first, then register, for every input.** The first action of every entry, first
+   entry or Resume, is step 0's pin: `t3_thread_organize` with action `pin` and no `threadId`.
+   The pin always runs. Registration in `<handoffs_dir>/active-coordinators.md` (step 0,
+   item 2) runs as soon as step 0 has resolved `<handoffs_dir>`. Both run before this skill
+   decides whether the input is a ticket, a readiness question, a resume or anything else, and
+   neither is skipped because the input looks unusual, malformed or read-only: the pin is how
+   the owner identifies parent and coordinator threads. When step 0 stops before
+   `<handoffs_dir>` resolves (coexistence, or a missing or invalid config value), only the pin
+   has run: the thread is pinned, not registered, and the run ends there. Otherwise finish
+   step 0 ([stages/preflight.md](stages/preflight.md)).
 2. **Hold.** One thread owns a run at a time, through `<handoffs_dir>/<docKey>/owner.lock/`
    (`<lock>`). Before every write to the run state, poteto-mode invocation, delegate dispatch,
    PR or ticket write, and git write, `<lock>/owner` must name this thread and the generation
@@ -75,7 +78,7 @@ file, in this file, or in the operation file the second table lists for it.
 | [operations/ownership.md](operations/ownership.md) | **Owner lock** (Claim, Hold, Release, Stale lock), **Takeover** | step 1 claims; Hold before every write; Resume, Cancel, Start over and the handoff claim or release |
 | [operations/handoff.md](operations/handoff.md) | step 6, item 7: `handoff.md`, resume memory, this thread or a fresh thread, Continue here | after Approval, before step 7 |
 | [operations/resume.md](operations/resume.md) | **Resume**: refetch, reconstruct, status block, Suggested next | "continue <docKey>", or step 1 finds `requirements.md` |
-| [operations/interruption.md](operations/interruption.md) | **Pausing**, **Cancel**, **Start over** | the user pauses, cancels or starts over |
+| [operations/interruption.md](operations/interruption.md) | **Pausing**, **Cancel**, **Start over** | the user pauses, cancels or starts over; a Resume whose doc has Status Cancelled, before anything else |
 
 ## Ownership
 
@@ -213,8 +216,11 @@ untestable, work exceeds agreed scope, or access is missing.
 ## Resume (summary)
 
 On "continue <docKey>", or when step 1 finds `<handoffs_dir>/<docKey>/requirements.md`: run
-Invariant 1 and step 0, read [operations/resume.md](operations/resume.md) whole, take the lock
-(**Takeover**, [operations/ownership.md](operations/ownership.md)), then refetch, reconstruct
+Invariant 1 and step 0, read [operations/resume.md](operations/resume.md) whole. When the doc's
+Status is Cancelled, read [operations/interruption.md](operations/interruption.md) (**Cancel**)
+whole before anything else: a Cancelled run continues only through its explicit
+revive-or-start-over question. Then take the lock
+(**Takeover**, [operations/ownership.md](operations/ownership.md)), refetch, reconstruct
 and print the status block. The next eligible stage is step 12 when the PR is merged, otherwise
 the earliest invalidated or unrecorded stage, judged with **covers**; after the step 6 handoff
 it is step 7 from **Checkout**. Read that stage's file whole, then continue. Resume never marks

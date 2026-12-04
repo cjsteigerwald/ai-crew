@@ -14,7 +14,7 @@ trailer `Slice: S<id>` of the slice in progress. After it returns, append
 ## Cancel
 
 On "cancel": stop. A thread that does not hold the **Owner lock** claims it first
-(**Takeover**, Resume). Cancel every recorded poteto-mode helper and delegate, and any task this thread started
+(**Takeover**, operations/ownership.md). Cancel every recorded poteto-mode helper and delegate, and any task this thread started
 that the Run log does not list yet, with `task_cancel`, and confirm
 each with `task_status` (terminal, no `hasPendingChildRuns`). Set Status Cancelled in the
 handoff doc and log

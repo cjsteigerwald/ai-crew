@@ -12,7 +12,7 @@ follows the coordinator home's worktree rules when it has them; otherwise it is 
 the primary clone, `<primary>/../<repo>-<docKey lowercase>`. When this run's Run log already
 records the worktree and branch, reuse them only after **Worktree identity** passes. Otherwise,
 if the branch exists locally or on origin, stop: it is reused only through **Start over**'s
-reconciliation (Resume), which then checks it out in place of `-b`. Log
+reconciliation (operations/interruption.md), which then checks it out in place of `-b`. Log
 `step 7 | worktree <path> branch <docKey lowercase>/main | head <sha> | base origin/<default> @<sha>`.
 
 **Worktree identity.** Before any reuse of a recorded worktree (here, a fix round, **Resume**,
