@@ -24,10 +24,11 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
      - **AC map:** which of the slice's AC ids each check proves, consistent with each AC's
        verification method in the requirements doc (automated command / manual by user /
        post-merge).
-   - **Coverage check.** Every active AC appears in exactly one slice, and at least one check
-     in that slice's Verification block proves it; deferred and dropped AC appear in none. A
-     slice with no Verification block fails the check. Fix the plan until this holds, before
-     items 5 and 6.
+   - **Coverage check.** Run `<coverage script> <handoffs_dir>/<docKey>/requirements.md <handoffs_dir>/<docKey>/plan.md`
+     (`<pstack-intake path>`, `skills/pstack-intake/SKILL.md` replaced by `scripts/intake-coverage.sh`:
+     each active AC in one slice and its AC map, inactive AC in none, Verification blocks
+     complete) until it exits 0, before items 5 and 6; exit 2 is a usage error. Whether each
+     mapped check proves its AC stays your judgment.
    - **Endpoint:** one draft PR. **Tier:** from **Review tiers** (stages/validate.md), applied to the planned change.
 4. **Sub-issues.** Run this before items 5 and 6, so the ids are in `plan.md` before its hash
    is recorded. **Large** means the plan has two or more slices. A multi-session item

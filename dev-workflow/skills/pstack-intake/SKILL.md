@@ -47,9 +47,9 @@ that invokes this skill. Whatever the input, **Invariants** item 1 runs first.
    ([stages/preflight.md](stages/preflight.md)).
 2. **Hold.** One thread owns a run at a time, through `<handoffs_dir>/<docKey>/owner.lock/`
    (`<lock>`). Before every write to the run state, poteto-mode invocation, delegate dispatch,
-   PR or ticket write, and git write, `<lock>/owner` must name this thread and the generation
-   it claimed; otherwise write and dispatch nothing, name the owner and stop (**Hold**,
-   [operations/ownership.md](operations/ownership.md)).
+   PR or ticket write, and git write, the lock script's `hold` must pass for this thread and
+   the generation it claimed; otherwise write and dispatch nothing, name the owner and stop
+   (**Hold**, [operations/ownership.md](operations/ownership.md)).
 3. **Controls** (below) govern every question, skip, Non-skippable stage and external write.
 4. **covers** is the one predicate for whether a review, verify or conformance row covers
    HEAD; it lives in **Freshness rules** ([stages/validate.md](stages/validate.md)).

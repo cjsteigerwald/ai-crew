@@ -122,28 +122,27 @@ satisfies the close-out gate. No independent reviewer able to run is a different
 
 ## Freshness rules
 
-Every Chain artifacts row records base and head SHAs. A review, verify or conformance row **covers** HEAD
-when its head equals HEAD, or `git merge-base --is-ancestor <rowHead> HEAD` holds AND every
-commit in `rowHead..HEAD` touches only the doc copies `docs/specs/<docKey>-requirements.md`,
-`-plan.md` and `-amendments.md` (exact names; doc-only commits
-never invalidate) and none of them is a merge. Check the range with
-`git log --no-renames --format= --name-only <rowHead>..HEAD` (`--no-renames` lists a rename's
-source too, so a file renamed onto a doc-copy name fails), and check that
-`git rev-list --merges <rowHead>..HEAD` prints nothing: `git log` lists no paths for a merge,
-so any merge fails the range check. Run
-the ancestor check first: when it fails, the range check never runs and the row needs a full
-re-review. Use this one predicate wherever a row's coverage is judged (steps 8 and 11,
-Resume). The plan pass covers `plan.md` only while its sha256 matches the recorded one. A
-conformance row also needs the current `amendments.md` sha256 (or its absence) to match the
-recorded one: a new amendment changes what the script accepts, so the row reruns.
+Every Chain artifacts row records base and head SHAs. Whether a review, verify or conformance
+row **covers** HEAD is decided by `<covers script> <worktree> <docKey> <rowHead> <HEAD>`, where
+`<covers script>` is `<pstack-intake path>` with `skills/pstack-intake/SKILL.md` replaced by
+`scripts/intake-covers.sh`. It covers when the heads are equal, or `<rowHead>` is an ancestor
+and every commit since touches only the doc copies `docs/specs/<docKey>-requirements.md`,
+`-plan.md` and `-amendments.md` (exact names, no merge, no rename onto one): doc-only commits
+never invalidate. Exit 0 `COVERS`; exit 1 `DELTA <n> commits behind` (later lines name each
+merge and file); exit 3 `NOT_ON_BRANCH`, a full re-review; exit 2 is an error, never a pass.
+Use this one predicate wherever a row's coverage is judged (steps 8 and 11, Resume; the
+primary clone stands in for a removed worktree). The plan pass covers `plan.md` only while its
+sha256 matches the recorded one. A conformance row also needs the current `amendments.md`
+sha256 (or its absence) to match the recorded one: a new amendment changes what the script
+accepts, so the row reruns.
 
 - Any other commit after a review, verify or conformance row (fix, CI fix, rebase, squash)
   invalidates it, whether or not the row head is an ancestor. Review reruns bounded on the
   delta `rowHead..HEAD`; verify reruns on HEAD; conformance reruns the script and the cold
   reviewer on the full `<base>..HEAD` range. Resume at the earliest invalidated stage and log a
   `freshness` line.
-- A row head that is not an ancestor of HEAD is reported "not on branch", never a "behind"
-  count, and needs a fresh full review, not a delta. Otherwise report "N commits behind HEAD".
+- Report the script's verdict: "N commits behind HEAD", or "not on branch" (never a count),
+  which needs a fresh full review, not a delta.
 - Apply this check on resume and after every tree change in the current run.
 - Marking ready, merging, transitioning Jira or closing an issue: step 11's gate.
 - A requirements change (refetch diff, user edit, AC mismatch, poteto-mode stopping for scope)

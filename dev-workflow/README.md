@@ -95,6 +95,18 @@ approved amendment (an out-of-plan file a later commit reverted is only a warnin
 error. `pstack-intake` step 8 runs it before the tier reviewers; the report kinds and the
 amendment line format are in the script's header.
 
+Three more scripts do pstack-intake's bookkeeping, each with its interface and exit codes in
+its header (exit 2 is a usage error, never a pass):
+
+- `scripts/intake-lock.sh claim|hold|release <docdir> <threadId> [<gen>]` and
+  `move-stale <docdir> <threadId|unknown> <gen|unknown>`: the Owner lock (`owner.lock`
+  directory, generation from the Run log); exit 3 names another owner, and `move-stale`
+  moves only the owner the user was asked about.
+- `scripts/intake-covers.sh <worktree> <docKey> <rowHead> <head>`: the **covers** predicate;
+  exit 0 covers, 1 needs the delta, 3 not on branch.
+- `scripts/intake-coverage.sh <requirements.md> <plan.md>`: the step 6 plan Coverage check;
+  exit 0 pass, 1 one `FAIL` line per problem.
+
 ## Review policy
 
 The tiered review policy (Exempt / Routine / Full chain, codex-adversary governance, and
