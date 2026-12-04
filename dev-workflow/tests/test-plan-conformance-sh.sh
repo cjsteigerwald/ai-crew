@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for dev-workflow/scripts/plan-conformance.sh: each of the five report
 # kinds (OUT_OF_PLAN, UNTAGGED, EMPTY_SLICE, CROSS_SLICE, UNTOUCHED), the
-# docs/specs/<docKey>-* exemption, adjacent tests via `Tests paths:`, amendments
+# exemption of the three docs/specs/<docKey>- copies, adjacent tests via `Tests paths:`, amendments
 # (an added path and a commit-to-slice mapping) and usage errors (exit 2).
 #
 # Every case builds a throwaway git repo under a temp dir.
@@ -304,6 +304,15 @@ expect_line docprefix '^plan-conformance: FAIL 2 deviations '
 expect_line docprefix '^FAIL OUT_OF_PLAN docs/specs/demo-key-tools/run\.sh '
 expect_line docprefix '^FAIL OUT_OF_PLAN docs/specs/demo-key-notes\.md '
 expect_no_line docprefix 'OUT_OF_PLAN docs/specs/demo-key-(requirements|amendments)\.md'
+
+# --- renaming an unplanned file onto a doc-copy name still reports the source ---
+new_case renamedoc; write_plan; standard_commits
+mkdir -p "$REPO/docs/specs"; git -C "$REPO" mv README docs/specs/demo-key-amendments.md
+git -C "$REPO" commit -q -m "move" -m "Slice: docs"
+run -
+expect_rc renamedoc 1
+expect_line renamedoc '^FAIL OUT_OF_PLAN README '
+expect_no_line renamedoc 'OUT_OF_PLAN docs/specs/demo-key-amendments\.md'
 
 # --- a deviation reverted by a later commit warns and passes --------------------
 # added then removed, and an existing unplanned file edited then restored

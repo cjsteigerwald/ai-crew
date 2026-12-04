@@ -554,7 +554,7 @@ Slices: S<id>: AC <ids>, sub-issue <owner/repo#N or none>   (one line per slice)
 Verification: each slice's Verification block in plan.md is the bar the work must meet.
 Tests alone are not sufficient; the live check must pass.
 Commits: every commit names ONE slice with the git trailer Slice: S<id>, or Slice: docs for
-the docs/specs copies. Git reads trailers from the message's last paragraph only, so the
+the docs/specs/<docKey>-requirements.md, -plan.md and -amendments.md copies. Git reads trailers from the message's last paragraph only, so the
 Slice: line goes in that final block, together with any Co-Authored-By: line, and nothing
 follows it.
 Design: <sketch or design path, or none>. Use it; redesign only if it is wrong, and say why.
@@ -824,7 +824,8 @@ when its head equals HEAD, or `git merge-base --is-ancestor <rowHead> HEAD` hold
 commit in `rowHead..HEAD` touches only the doc copies `docs/specs/<docKey>-requirements.md`,
 `-plan.md` and `-amendments.md` (exact names; doc-only commits
 never invalidate) and none of them is a merge. Check the range with
-`git log --format= --name-only <rowHead>..HEAD`, and check that
+`git log --no-renames --format= --name-only <rowHead>..HEAD` (`--no-renames` lists a rename's
+source too, so a file renamed onto a doc-copy name fails), and check that
 `git rev-list --merges <rowHead>..HEAD` prints nothing: `git log` lists no paths for a merge,
 so any merge fails the range check. Run
 the ancestor check first: when it fails, the range check never runs and the row needs a full
