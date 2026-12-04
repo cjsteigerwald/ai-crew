@@ -984,13 +984,13 @@ prb_chk "AC-7" "$prb_row" 'pr-body.md'
 prb_chk "AC-7" "$prb_row" 'Adapted from mattpocock/skills (MIT'
 prb_ac_done "AC-7 README opening-pull-requests row mentions the template and the adaptation credit"
 
-# AC-8: version 0.2.24 in the plugin manifest and the dev-workflow marketplace entry.
+# AC-8: version 0.2.25 in the plugin manifest and the dev-workflow marketplace entry.
 if python3 - "$ROOT/.claude-plugin/plugin.json" "$ROOT/../.claude-plugin/marketplace.json" <<'PY'
 import json, sys
 plugin = json.load(open(sys.argv[1]))
 market = json.load(open(sys.argv[2]))
 entry = [p for p in market["plugins"] if p.get("name") == "dev-workflow"]
-ok = plugin.get("version") == "0.2.24" and len(entry) == 1 and entry[0].get("version") == "0.2.24"
+ok = plugin.get("version") == "0.2.25" and len(entry) == 1 and entry[0].get("version") == "0.2.25"
 if not ok:
     print("plugin.json=%s marketplace=%s" % (plugin.get("version"), [e.get("version") for e in entry]))
 sys.exit(0 if ok else 1)
@@ -998,9 +998,9 @@ PY
 then
   :
 else
-  pfail "AC-8: dev-workflow version is not 0.2.24 in both plugin.json and marketplace.json"
+  pfail "AC-8: dev-workflow version is not 0.2.25 in both plugin.json and marketplace.json"
 fi
-prb_ac_done "AC-8 dev-workflow is 0.2.24 in plugin.json and marketplace.json"
+prb_ac_done "AC-8 dev-workflow is 0.2.25 in plugin.json and marketplace.json"
 
 echo "== setting-up-project-boards agent docs =="
 # Static structure checks only (NFR-4). Local counters, same convention as the PR-body section.
@@ -1361,6 +1361,92 @@ elif [ -n "${CI:-}" ]; then
 else
   echo "skip: t3-delete-thread tests need Node 22+ (found major version '$node_major')"
 fi
+
+echo "== pstack-intake review tiers (#76) =="
+# Phrase asserts on the pstack-intake skill files. Each file is joined with bdocs_join
+# (whitespace runs collapsed, newlines to spaces) so hard-wrapped, indented phrases still match.
+# A failing assert names the AC: "FAIL: #76 AC-n: <file> ...".
+PIR_DIR="$ROOT/skills/pstack-intake"
+pir_load() { bdocs_join "$(cat "$1" 2>/dev/null)"; }
+PIR_VAL="$(pir_load "$PIR_DIR/stages/validate.md")"
+PIR_CLO="$(pir_load "$PIR_DIR/stages/close.md")"
+PIR_IMP="$(pir_load "$PIR_DIR/stages/implement.md")"
+PIR_PLN="$(pir_load "$PIR_DIR/stages/plan.md")"
+PIR_PRE="$(pir_load "$PIR_DIR/stages/preflight.md")"
+PIR_TPL="$(pir_load "$PIR_DIR/template.md")"
+PIR_SCN="$(pir_load "$PIR_DIR/scenarios.md")"
+PIR_COO="$(pir_load "$ROOT/skills/coordinate-threads/SKILL.md")"
+# pir_has <AC> <file label> <joined content> <phrase> — fixed string must be present.
+pir_has() {
+  printf '%s\n' "$3" | grep -qF -- "$4" || fail "#76 $1: $2 missing '$4'"
+}
+# pir_not <AC> <file label> <joined content> <phrase> — fixed string must be absent.
+pir_not() {
+  if printf '%s\n' "$3" | grep -qF -- "$4"; then fail "#76 $1: $2 must not say '$4'"; fi
+}
+
+# AC-1: Exempt runs the scripts only; the close gate accepts the script-only row.
+pir_has "AC-1" validate.md "$PIR_VAL" "The two scripts are the whole conformance check; no model reviewer runs"
+pir_has "AC-1" validate.md "$PIR_VAL" 'plan-conformance.sh'
+pir_has "AC-1" validate.md "$PIR_VAL" 'scripts/intake-coverage.sh'
+pir_has "AC-1" validate.md "$PIR_VAL" '`reviewer n/a (Exempt)`'
+pir_has "AC-1" validate.md "$PIR_VAL" 'a script-only conformance row; both satisfy the close-out gate'
+pir_has "AC-1" close.md "$PIR_CLO" 'for Exempt, script PASS alone'
+pir_has "AC-1" close.md "$PIR_CLO" '`reviewer n/a (Exempt)`'
+pir_has "AC-1" template.md "$PIR_TPL" 'reviewer n/a (Exempt)'
+
+# AC-2: Routine runs ONE merged cold reviewer; Step 7 runs no diff reviewer for Routine or Exempt.
+pir_has "AC-2" validate.md "$PIR_VAL" 'the ONE merged cold reviewer'
+pir_has "AC-2" validate.md "$PIR_VAL" 'another model family than the step 7 helpers; only plan.md, amendments.md and the diff'
+pir_has "AC-2" validate.md "$PIR_VAL" 'correctness findings plus per-slice `matches` / `extra` / `missing`'
+pir_has "AC-2" validate.md "$PIR_VAL" 'runs the merged reviewer conformance-only and records the review row `exempt (mechanical: <reason>) @<head>`'
+pir_not "AC-2" validate.md "$PIR_VAL" '`interrogate` runs on every feature / bug-fix / refactoring diff'
+pir_has "AC-2" implement.md "$PIR_IMP" 'Exempt or Routine: run no diff reviewer (step 8 owns it)'
+pir_has "AC-2" coordinate-threads/SKILL.md "$PIR_COO" 'Routine: its one merged cold reviewer counts as both'
+pir_has "AC-2" coordinate-threads/SKILL.md "$PIR_COO" 'Exempt: the script-only conformance row'
+
+# AC-3: bounded fix-round re-review with one enumerated list of full-rerun triggers.
+pir_has "AC-3" validate.md "$PIR_VAL" '**Full-rerun triggers.**'
+pir_has "AC-3" validate.md "$PIR_VAL" '(a) plan.md sha256 differs from the plan-pass / Approval record'
+pir_has "AC-3" validate.md "$PIR_VAL" '(b) amendments.md sha256, or its presence, differs from the prior conformance row'
+pir_has "AC-3" validate.md "$PIR_VAL" '(c) a requirements change under **Freshness rules**'
+pir_has "AC-3" validate.md "$PIR_VAL" '(d) `intake-covers.sh` returns `NOT_ON_BRANCH`'
+pir_has "AC-3" validate.md "$PIR_VAL" '(e) the full-range script'"'"'s FAIL/WARN line set has a line the prior row'"'"'s set lacks'
+pir_has "AC-3" validate.md "$PIR_VAL" '(f) `git -C <worktree> merge-base origin/<default> HEAD` differs from the prior conformance row'"'"'s Base'
+pir_has "AC-3" validate.md "$PIR_VAL" 'or `intake-covers.sh` lists a `merge` line'
+pir_has "AC-3" validate.md "$PIR_VAL" '(g) the prior conformance row has no reviewer verdicts'
+pir_has "AC-3" validate.md "$PIR_VAL" 'A `WARN REVERTED <path>` whose path was a `FAIL OUT_OF_PLAN <path>` in the prior row'"'"'s set is a resolution, not a new line'
+pir_has "AC-3" validate.md "$PIR_VAL" "diff <rowHead>..<head> -- . ':(exclude)docs/specs/<docKey>-requirements.md' ':(exclude)docs/specs/<docKey>-plan.md' ':(exclude)docs/specs/<docKey>-amendments.md'"
+pir_has "AC-3" validate.md "$PIR_VAL" "the prior row's per-slice verdicts and open"
+pir_has "AC-3" validate.md "$PIR_VAL" 'its FAIL/WARN line set (the lines after its first, sorted, or `none`)'
+pir_has "AC-3" validate.md "$PIR_VAL" 'always rerun on the full `<base>..<head>`'
+pir_has "AC-3" validate.md "$PIR_VAL" 'Base = the current merge-base'
+pir_has "AC-3" close.md "$PIR_CLO" 'full-rerun trigger'
+pir_not "AC-3" close.md "$PIR_CLO" 'A conformance row always reruns in full'
+pir_not "AC-3" validate.md "$PIR_VAL" 'a delta alone'
+pir_not "AC-3" validate.md "$PIR_VAL" 'conformance in full'
+
+# AC-4: the Full tier's reviewer set, separate conformance reviewer and plan pass are kept.
+pir_has "AC-4" validate.md "$PIR_VAL" '`t3-pstack:interrogate` + `t3-pstack:thermos`; add `t3-pstack:blast-radius` when a called signature changed'
+pir_has "AC-4" validate.md "$PIR_VAL" '**Full:** the separate cold conformance reviewer'
+pir_has "AC-4" plan.md "$PIR_PLN" 'Full tier: run `t3-pstack:interrogate` on the plan doc'
+
+# AC-5: scenarios for Exempt, Routine and the bounded fix round; the version pin is the AC-8 check above.
+for pir_re in '^## [0-9]+[.] Exempt run' '^## [0-9]+[.] Routine run' '^## [0-9]+[.] Bounded fix round'; do
+  grep -qE -- "$pir_re" "$PIR_DIR/scenarios.md" || fail "#76 AC-5: scenarios.md has no heading matching '$pir_re'"
+done
+
+# AC-6: interrogate's seats come from crew config, with the sheet line as the fallback.
+pir_has "AC-6" validate.md "$PIR_VAL" '`crew_config_list intake_interrogate_seats`'
+pir_has "AC-6" validate.md "$PIR_VAL" 'one adversary per entry of the crew-config array key `intake_interrogate_seats` and no others'
+pir_has "AC-6" validate.md "$PIR_VAL" "the sheet's \`interrogate reviewers\` line, as before"
+pir_has "AC-6" validate.md "$PIR_VAL" 'never substitute a model of the same family'
+pir_has "AC-6" plan.md "$PIR_PLN" 'crew-config array key `intake_interrogate_seats`'
+pir_has "AC-6" plan.md "$PIR_PLN" "the sheet's \`interrogate reviewers\` line"
+pir_has "AC-6" implement.md "$PIR_IMP" 'crew-config array key intake_interrogate_seats, one per entry and no others'
+pir_has "AC-6" preflight.md "$PIR_PRE" 'fewer than 2 non-blank entries'
+pir_has "AC-6" preflight.md "$PIR_PRE" 'never fall back to the sheet'
+echo "ok: pstack-intake review tier asserts ran (#76)"
 
 echo "== Result =="
 if [ "$FAIL" -ne 0 ]; then

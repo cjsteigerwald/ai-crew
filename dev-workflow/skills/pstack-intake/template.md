@@ -106,12 +106,12 @@ Repo checks: `<lint/test/build commands>` -> <pass/fail> @<sha>
 | figure-it-out | - | <sha> | phase list <path> / n.a. | <date> |
 | plan | - | <sha> | <handoffs_dir>/<docKey>/plan.md, approved | <date> |
 | tickets | - | - | <sub-issue ids, each against its slice; Jira: GitHub parent owner/repo#N first> / none (single slice); written into plan.md before the plan pass (step 6, item 4) | <date> |
-| plan pass | - | plan.md sha256 <first 12 hex> | interrogate, findings dispositioned / n.a. (Routine) | <date> |
+| plan pass | - | plan.md sha256 <first 12 hex> | interrogate, findings dispositioned / n.a. (Exempt or Routine) | <date> |
 | handoff | - | - | <handoffs_dir>/<docKey>/handoff.md; memory <path> / skipped (no memory directory); runner: this thread / fresh <thread link> (step 6, item 7) | <date> |
 | poteto-mode run | <base sha> | <head sha> | playbook <chosen> (hint <plan's suggestion>), PR #<n>, worktree <path>, branch <docKey lowercase>/main, ledger: Run log `dispatch` lines of <date time> | <date> |
-| conformance | <merge-base sha> | <sha> | `plan-conformance: PASS\|FAIL <n> deviations @<sha>`; reviewer <target>: matches / <n> extra, <n> missing; amendments <A-ids> / none, sha256 <first 12 hex> / none | <date> |
-| review | <sha> | <sha> | <reviewers>: <n> fixed, <n> accepted, <n> deferred | <date> |
-| review | - | <sha> | exempt (<reason>) @<head> | <date> |
+| conformance | <merge-base sha> | <sha> | `plan-conformance: PASS\|FAIL <n> deviations @<sha>`; FAIL/WARN lines <the script's lines after its first, sorted> / none; coverage PASS; reviewer <target>: <S<id> matches / extra / missing, one per slice, open extra / missing text, inline or in a file under <handoffs_dir>/<docKey>/> / reviewer n/a (Exempt); amendments <A-ids> / none, sha256 <first 12 hex> / none; delta from <rowHead> (a fix-round delta row only) | <date> |
+| review | <sha> | <sha> | <reviewers>: <n> fixed, <n> accepted, <n> deferred (Routine: reviewer `merged cold reviewer`) | <date> |
+| review | - | <sha> | exempt (<reason>) @<head>; a mechanical Routine change: exempt (mechanical: <reason>) @<head> | <date> |
 | review | - | - | BLOCKED: independent review (<missing reviewers>) | <date> |
 | verify | - | <sha> | <n>/<m> verified; <AC-n>: failed / not delivered / unverified (<reason>) | <date> |
 | pr | <base branch> | <sha> | #<n>, head <docKey lowercase>/main, isDraft true, checks <state> | <date> |

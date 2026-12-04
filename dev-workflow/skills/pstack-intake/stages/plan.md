@@ -58,7 +58,10 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
    - When item 5's review or item 6's approval changes the slice list, rerun this item against
      the sub-issues that already exist (add or edit them under the same one-yes rule, offer
      each close with Skip), then rerun item 5.
-5. Full tier: run `t3-pstack:interrogate` on the plan doc (Delegate contract, report only).
+5. Full tier: run `t3-pstack:interrogate` on the plan doc (Delegate contract, report only),
+   with its adversaries on the entries of crew-config array key `intake_interrogate_seats`
+   (`crew_config_list intake_interrogate_seats`; **Interrogate seats**, stages/validate.md), or,
+   when that key is absent from the config file, on the sheet's `interrogate reviewers` line.
    Disposition each finding per **Review tiers** (stages/validate.md); record `plan pass @<plan.md sha256, first 12 hex>`.
 6. **Approval:** user OK on `plan.md`, shown with every slice's Verification block, appended
    to `requirements.md`'s Approvals with the plan.md sha256 and logged, before step 7.
