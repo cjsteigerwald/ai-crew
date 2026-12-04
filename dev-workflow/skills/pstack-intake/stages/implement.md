@@ -72,7 +72,7 @@ the docs/specs/<docKey>-requirements.md, -plan.md and -amendments.md copies. Git
 Slice: line goes in that final block, together with any Co-Authored-By: line, and nothing
 follows it.
 Design: <sketch or design path, or none>. Use it; redesign only if it is wrong, and say why.
-Repo rules: <quoted from step 0, item 6>
+Repo rules: <quoted from run-state.md's Repo procedure (step 0, item 5)>
 Checkout: worktree <path>, branch <docKey lowercase>/main, base origin/<default> @<sha>.
 All work lands on that branch. This thread's T3 checkout is not the target repo: treat
 <path> as a checkout other than the one t3_worktree_status names (poteto-mode Subagents).
@@ -88,10 +88,11 @@ with gh pr view <docKey lowercase>/main -R <owner>/<repo> --json url,isDraft,hea
 (isDraft true, head and base as above, or stop and report). Every gh command carries
 -R <owner>/<repo>. Title: the repo's conventions<; Jira: the key PROJ-571 after
 any conventional-commit prefix>. Body: opening-a-pr's headings, plus these lines:
-<Closes/Refs lines per Ticket references>, <the Jira issue URL>, deferred and unverified
-AC, skipped steps. Commit copies of the docs above as docs/specs/<docKey>-requirements.md,
-docs/specs/<docKey>-plan.md and, when Amendments is not none,
-docs/specs/<docKey>-amendments.md<, unless: the repo rule that says otherwise>.
+<Closes/Refs lines per Ticket references: Refs until step 9 verifies>, <the Jira issue URL>,
+every active AC not verified, with its result, skipped steps. Commit copies of the docs above
+as docs/specs/<docKey>-requirements.md, docs/specs/<docKey>-plan.md and, when Amendments is
+not none, docs/specs/<docKey>-amendments.md<, unless: the repo rule that says otherwise>;
+no other file from <handoffs_dir>/.
 Review: tier <tier>. Run <reviewers> on the actual diff and report each verdict with the
 head SHA it covered.
 CI: get checks green with bounded fixes (2 attempts per failure). No babysit drive mode.

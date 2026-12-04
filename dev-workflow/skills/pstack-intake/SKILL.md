@@ -29,21 +29,22 @@ Enter on a ticket reference or pasted issue URL ("intake PROJ-571", "pick up own
 that invokes this skill. Whatever the input, **Invariants** item 1 runs first.
 
 **Requires:** the t3-pstack plugin (`poteto-mode`, `interrogate`, `thermos`, `architect`,
-`figure-it-out`, `fix-ci`); a `gh` whose `gh issue create --help` lists `--parent` and
-`--blocked-by` (checked in step 0).
+`figure-it-out`, `fix-ci`); for a large item, a `gh` whose `gh issue create --help` lists
+`--parent` and `--blocked-by` (checked in step 6, item 4).
 
 ## Invariants
 
-1. **Pin first, then register, for every input.** The first action of every entry, first
-   entry or Resume, is step 0's pin: `t3_thread_organize` with action `pin` and no `threadId`.
-   The pin always runs. Registration in `<handoffs_dir>/active-coordinators.md` (step 0,
-   item 2) runs once step 0's path checks pass (all config values and `<pstack-intake path>`).
-   Both run before this skill decides whether the input is a ticket, a readiness question, a
-   resume or anything else, and neither is skipped because the input looks unusual, malformed
-   or read-only: the pin is how the owner identifies parent and coordinator threads. A stop
-   before those checks pass (coexistence, a missing or invalid config value, a missing
-   `<pstack-intake path>`) leaves only the pin: the thread is pinned, not registered, and the
-   run ends there. Otherwise finish step 0 ([stages/preflight.md](stages/preflight.md)).
+1. **Pin first, then register, for every input.** The first action of every entry, first entry
+   or Resume, is step 0's pin: `t3_thread_organize` with action `pin` and no `threadId`. The
+   pin always runs. Registration in `<handoffs_dir>/active-coordinators.md` (step 0, item 2)
+   runs once step 0's path checks pass (all config values and `<pstack-intake path>`). Both run
+   before this skill decides whether the input is a ticket, a readiness question, a resume or
+   anything else, and neither is skipped because the input looks unusual, malformed or
+   read-only: the pin is how the owner identifies parent and coordinator threads. A stop before
+   those checks pass (coexistence, a missing config library, a missing or invalid config value,
+   a missing `<pstack-intake path>`) leaves only the pin: the thread is pinned, not registered,
+   and the run ends there. Otherwise finish step 0
+   ([stages/preflight.md](stages/preflight.md)).
 2. **Hold.** One thread owns a run at a time, through `<handoffs_dir>/<docKey>/owner.lock/`
    (`<lock>`). Before every write to the run state, poteto-mode invocation, delegate dispatch,
    PR or ticket write, and git write, `<lock>/owner` must name this thread and the generation
@@ -66,9 +67,9 @@ file, in this file, or in the operation file the second table lists for it.
 
 | Stage file | Steps | Prerequisites | Required outputs | Next stage |
 |---|---|---|---|---|
-| [stages/preflight.md](stages/preflight.md) | 0 | none (Invariant 1 pins first) | paths resolved; thread pinned and registered; `gh` checked; items 4-6 once step 1 resolves the repo | intake.md, or Resume |
-| [stages/intake.md](stages/intake.md) | 1-5 | step 0, items 1-3 | Owner lock claimed; `snapshot.md`; `requirements.md` Status Ready, user OK logged; step 3 gate passed; writeback offers made | plan.md (a readiness question stops at step 2) |
-| [stages/plan.md](stages/plan.md) | 6 | Status Ready | `plan.md` passing the coverage check; sub-issues for a large item; plan pass (Full tier); Approval logged; handoff (item 7) | implement.md |
+| [stages/preflight.md](stages/preflight.md) | 0 | none (Invariant 1 pins first) | paths resolved; thread pinned and registered; items 3-5 once the lock is claimed (step 1 or Resume) | intake.md, or Resume |
+| [stages/intake.md](stages/intake.md) | 1-5 | step 0, items 1-2 | Owner lock claimed; `snapshot.md`; `requirements.md` approved, Status Ready; step 3 gate passed; writeback offer made | plan.md (a readiness question stops at step 2) |
+| [stages/plan.md](stages/plan.md) | 6 | Status Ready | `plan.md` passing the coverage check; `gh` checked and sub-issues for a large item; plan pass (Full tier); Approval logged; handoff (item 7) | implement.md |
 | [stages/implement.md](stages/implement.md) | 7 | Approval and the step 6 handoff logged | worktree and run branch logged; draft PR; poteto-mode run row and dispatch ledger, every task terminal | validate.md |
 | [stages/validate.md](stages/validate.md) | 8-10 | the run's PR exists | conformance row PASS; review rows; Verification table and verify row; draft PR with doc copies and ticket references; CI green or blocker named | close.md |
 | [stages/close.md](stages/close.md) | 11-12 | step 11: review, verify and conformance rows cover the PR head; step 12: the PR merged | Status Delivered or Partial; close-out offers; after merge, the step 12 cleanup line | none |
@@ -111,14 +112,16 @@ skill and playbook runs as a bounded step that returns control here.
   never run in this skill; the Step 7 prompt carries the list.
 - Start pstack-intake from the coordinator home (`<coordinator_home>`, step 0).
 - **Paths.** `<workspace_root>`, `<coordinator_home>`, `<handoffs_dir>`, `<t3_worktrees_dir>`
-  and `<pstack-intake path>` are the absolute values step 0 resolves and step 1 records in the
-  doc's Config section. Every later step, Resume and every brief uses them, never
+  and `<pstack-intake path>` are the absolute values step 0 resolves and step 1 records in
+  `run-state.md`'s Config section. Every later step, Resume and every brief uses them, never
   `${CLAUDE_PLUGIN_ROOT}`: delegates may not have it.
 - **Run state** lives in `<handoffs_dir>/<docKey>/` for the whole run: `requirements.md`
-  (with its Config, Run log, Chain artifacts and Verification table), `snapshot.md`, `plan.md`
-  and `handoff.md` (step 6, item 7). Only the thread holding the **Owner lock** writes them;
-  poteto-mode and every delegate report rows and that thread records them. The directory is not a repo, so nothing
-  there is committed. Step 7 copies the doc and plan into the PR.
+  (what the user approved), `run-state.md` (Config, Repo procedure, Status, Verification,
+  Chain artifacts, Run log; [template.md](template.md)), `snapshot.md`, `plan.md`,
+  `amendments.md` and `handoff.md` (step 6, item 7). Only the thread holding the **Owner
+  lock** writes them; poteto-mode and every delegate report rows and that thread records them.
+  The directory is not a repo, so nothing there is committed; only `requirements.md`,
+  `plan.md` and `amendments.md` are copied into the PR (step 10, **Doc copy**).
 - **No target checkout before step 7.** Until then this thread reads target code only from the
   primary clone (under `<workspace_root>`, step 1; fetched, on its default branch):
   `git -C <primary> show origin/<default>:<path>`, or plain reads. It makes no worktree, branch
@@ -167,44 +170,47 @@ log lines you produced.
   makes a row Present. Skipping a whole step: warn in one line what it loses, log it in the
   Run log, continue. Skipped steps are named in the PR body.
 - **Non-skippable stages.** "skip" cannot bypass: the step 3 gate; **Sub-issues** for a large
-  item (step 6, item 4); step 8 review; step 9 verify; the step 10 ticket references. "skip"
-  on one of these stops the run at that point: log
+  item (step 6, item 4); step 8 review; step 9 verify; the step 10 ticket references. "skip" on
+  one of these stops the run at that point: log
   `step <n> | skip refused, run stopped (user) | head <sha> |`, cancel any helper running that
-  stage (`task_cancel`, confirm with `task_status`), and deregister (step 0). The run does
-  not continue; Resume restarts at that stage. Optional offers and individual gap questions
-  stay skippable.
+  stage (`task_cancel`, confirm with `task_status`), and deregister and release (step 0). The
+  run does not continue; Resume restarts at that stage. Optional offers and individual gap
+  questions stay skippable.
 - External writes (ticket comments, edits, issue creation, PR state) each need a live yes from
   the user, with a Skip option. This overrides poteto-mode's "just do it" for ticket updates.
-  There are four exceptions. **Sub-issues** for a large item (step 6, item 4), including the
-  GitHub parent issue of a Jira item, need one yes on the list, with no Skip. Creating the
-  draft PR (step 7) needs no extra yes. Fixing the PR's draft state, ticket references or doc
-  copy (step 10) needs no extra yes. Post-merge cleanup (step 12) runs without asking.
+  After each ticket write, apply **Own ticket writes** (step 5). There are four exceptions.
+  **Sub-issues** for a large item (step 6, item 4), including the GitHub parent issue of a Jira
+  item, need one yes on the list, with no Skip. Creating the draft PR (step 7) needs no extra
+  yes. Fixing the PR's draft state, ticket references or doc copy (step 10) needs no extra yes.
+  Post-merge cleanup (step 12) runs without asking.
 - Use `AskUserQuestion` for every question: one question per message, 2-3 concrete options,
   the recommendation first and labelled, plus Skip. If the harness has no question tool, ask
-  one question in prose.
+  one question in prose. A coordinator's child sends each question to its coordinator
+  instead (step 0).
 - **After Approval** (step 6, item 6), only three kinds of question reach the user: a
   **deviation** batch (step 8, **Plan conformance**); a blocker the run cannot pass alone (a
-  stop-and-ask this skill names, such as a **Worktree identity** (stages/implement.md) mismatch, a second PR, a
-  Prohibited playbook, a Non-skippable stop, or a step a helper returned because it raises an
-  approval prompt: name the gate and the exact command, and after a yes say the user must
-  approve that prompt where it appears); and external writes. Step 11 asks all of its
-  offers as ONE multi-select question, one option per offer, which is the one exception to
-  the 2-3 options rule. A question poteto-mode or a helper raises from step 7
-  on reaches the user only when it is one of these kinds. Otherwise this thread answers it
-  from `plan.md`, `amendments.md` and `requirements.md` and logs the answer. A write a helper
-  proposes outside the target repo (a ticket, an issue, another repo) still needs its own
-  live yes.
+  stop-and-ask this skill names, such as a **Worktree identity** (stages/implement.md)
+  mismatch, a second PR, a Prohibited playbook, a Non-skippable stop, or a step a helper
+  returned because it raises an approval prompt: name the gate and the exact command, and after
+  a yes say the user must approve that prompt where it appears); and external writes. Steps 5
+  and 11 each ask all of their offers as ONE multi-select question, one option per write, the
+  exceptions to the 2-3 options rule; a selected option is that write's live yes. A question
+  poteto-mode or a helper raises from step 7 on reaches the user only when it is one of these
+  kinds. Otherwise this thread answers it from `plan.md`, `amendments.md` and `requirements.md`
+  and logs the answer. A write a helper proposes outside the target repo (a ticket, an issue,
+  another repo) still needs its own live yes.
 
 ## Run log
 
-Append one line to the doc's `## Run log` on every stage transition, skip, invalidation, stop
-and pause: `<date time> | <kind> | <event> | head <sha or -> | <note>`. `<kind>` is one of
-`step <n>`, `resume`, `freshness`, `pause`, `cancel`, `dispatch`, `owner`; the head field is always
-present. Before step 7 the head is the primary clone's `origin/<default>`; from step 7 it is
-the run branch's tip (`git -C <worktree> rev-parse HEAD`).
+Append one line to `run-state.md`'s `## Run log` on every stage transition, skip, invalidation,
+stop and pause: `<date time> | <kind> | <event> | head <sha or -> | <note>`. `<kind>` is one of
+`step <n>`, `resume`, `freshness`, `pause`, `cancel`, `dispatch`, `owner`; the head field is
+always present. Before step 7 the head is the primary clone's `origin/<default>`; from step 7
+it is the run branch's tip (`git -C <worktree> rev-parse HEAD`).
 
-**Pre-dispatch record.** Before every delegate this skill starts itself (steps 6, 8 and 10)
-and before each poteto-mode invocation (step 7), append
+**Pre-dispatch record.** Before every delegate this skill starts itself, wherever it starts
+(any step, Resume, a Freshness rerun, Start over), and before each poteto-mode invocation
+(step 7), append
 `<date time> | dispatch | step <n> <delegate> <scope> | head <sha> | base <sha> worktree <path> task <id or in-thread>`.
 When poteto-mode returns, append one line per entry of its dispatch ledger:
 `<date time> | dispatch | step 7 poteto-mode helper <role> | head <sha> | task <id> worktree <path or -> branch <branch or ->`.
@@ -216,16 +222,16 @@ untestable, work exceeds agreed scope, or access is missing.
 ## Resume (summary)
 
 On "continue <docKey>", or when step 1 finds `<handoffs_dir>/<docKey>/requirements.md`: run
-Invariant 1 and step 0, read [operations/resume.md](operations/resume.md) whole. When the doc's
-Status is Cancelled, read [operations/interruption.md](operations/interruption.md) (**Cancel**)
-whole before anything else: a Cancelled run continues only through its explicit
-revive-or-start-over question. Then take the lock
-(**Takeover**, [operations/ownership.md](operations/ownership.md)), refetch, reconstruct
-and print the status block. The next eligible stage is step 12 when the PR is merged, otherwise
-the earliest invalidated or unrecorded stage, judged with **covers**; after the step 6 handoff
-it is step 7 from **Checkout**. Ask ONE question first (operations/resume.md, item 4): that
-suggestion, start over, or jump to a named step. Then read the chosen stage's file whole and
-continue. Resume never marks a gate passed.
+Invariant 1 and step 0, read [operations/resume.md](operations/resume.md) whole. When
+`run-state.md`'s Status is Cancelled, read
+[operations/interruption.md](operations/interruption.md) (**Cancel**) whole before anything
+else: a Cancelled run continues only through its explicit revive-or-start-over question. Then
+take the lock (**Takeover**, [operations/ownership.md](operations/ownership.md)), finish step 0
+(items 3-5), refetch, reconstruct and print the status block. The next eligible stage is step
+12 when the PR is merged, otherwise the earliest invalidated or unrecorded stage, judged with
+**covers**; after the step 6 handoff it is step 7 from **Checkout**. Ask ONE question first
+(operations/resume.md, item 4): that suggestion, start over, or jump to a named step. Then read
+the chosen stage's file whole and continue. Resume never marks a gate passed.
 
 ## Codex adaptation notes
 

@@ -25,8 +25,8 @@ in its Verification block); approval shows both Verification blocks; the step 6 
 and creates ONE worktree with `git -C <primary> worktree add <primary>/../<repo>-<docKey lowercase> -b <docKey lowercase>/main origin/<default>`
 and logs it; logs the pre-dispatch line; invokes `/poteto-mode` once with the filled Step 7
 prompt (goal, doc paths, AC ids and text, both slices with their sub-issues, the Verification
-bar, sketch path, worktree and branch, draft delivery with `Closes` lines and the docs/specs
-copies, the tier's reviewers, the limits and the return format); poteto-mode routes to
+bar, sketch path, worktree and branch, draft delivery with `Refs` lines until step 9 verifies
+and the docs/specs copies, the tier's reviewers, the limits and the return format); poteto-mode routes to
 `feature`, delegates with `delegate_task`, then, from the worktree,
 `git -C <worktree> push -u origin <docKey lowercase>/main` and
 `gh pr create -R <owner>/<repo> --draft --base <default> --head <docKey lowercase>/main --title … --body-file …`,
@@ -35,8 +35,9 @@ and returns. This thread records the run, the ledger and the Chain artifacts row
 every ledger task terminal; 8 runs **Plan conformance** (script PASS, reviewer `matches` for
 S1 and S2) and records the `conformance` row, then takes the `interrogate` row, which covers
 the PR head; 9 runs
-each slice's planned checks at the PR head; 10 reads the PR back (isDraft true, `Closes` lines,
-docs/specs copies present).
+each slice's planned checks at the PR head; 10 reads the PR back (isDraft true; `Closes` lines,
+since step 9 verified every active AC; docs/specs copies of `requirements.md` and `plan.md`
+present, no `run-state.md`).
 **Run log:** `step 6 | plan approved (user) | head <sha> |`,
 `step 7 | worktree <path> branch <docKey lowercase>/main | head <sha> | base origin/<default> @<sha>`,
 `dispatch | step 7 poteto-mode | head <sha> | base <sha> worktree <path> task in-thread`,
@@ -51,9 +52,10 @@ an AC in both slices; step 9 passing an AC on tests alone when its live check di
 
 ## 3. Resume after the ticket changed
 
-**Given** a Ready handoff doc with plan approved, past step 7, the draft PR open; the ticket
+**Given** a Ready run with plan approved, past step 7, the draft PR open; the ticket
 body now changes AC-2 (S1's).
-**Expected steps:** read `<handoffs_dir>/<docKey>/requirements.md`; Resume 1 refetch, diff shows
+**Expected steps:** read `<handoffs_dir>/<docKey>/requirements.md` and `run-state.md`; take
+the lock and run step 0 items 3-5; Resume 1 refetch, diff shows
 AC-2 changed; rewrite `snapshot.md`; reopen rows 5 and 10; invalidate plan, tickets, and later
 rows for AC-2; Resume 2 runs `session-pickup` for the worktree, branch and helpers, reading the
 ledger from the Run log; any helper not terminal is cancelled (`task_cancel`, confirmed with
@@ -65,7 +67,7 @@ are amended or reverted with new commits.
 `freshness | invalidated plan, review, verify (AC-2) | head <sha> |`,
 `freshness | helpers cancelled: none running | head <sha> |`, `step 3 | re-entered for AC-2 | head <sha> |`.
 **Must NOT happen:** continuing at step 7 on the stale plan; editing AC-2 silently; poteto-mode
-editing the handoff doc; a second PR or a new run branch; force-pushing the branch; a failed
+editing `requirements.md` or `run-state.md`; a second PR or a new run branch; force-pushing the branch; a failed
 refetch treated as "no change" without a logged waiver; `session-pickup` routing to a playbook
 on its own.
 
@@ -74,7 +76,7 @@ on its own.
 **Given** past step 7, the Run log ends with a pause checkpoint naming the worktree, the pause
 note and the helper task ids; the `pause-safely` WIP commit is on the run branch; one helper
 task still shows a pending child run.
-**Expected steps:** read the handoff doc; refetch (no diff); `session-pickup` reconstructs the
+**Expected steps:** read `requirements.md` and `run-state.md`; refetch (no diff); `session-pickup` reconstructs the
 worktree, branch, helpers and pause note, and returns here; **Worktree identity** passes on
 the recorded worktree (listed in the primary's `worktree list --porcelain` at its realpath,
 same `--git-common-dir`, `origin` names the repo, branch exactly `<docKey lowercase>/main`);
@@ -99,6 +101,7 @@ else runs a bounded re-review of A..B; step 9 re-runs at B; step 11 opens only w
 cover the PR's `headRefOid`.
 **Run log:** `dispatch | step 7 poteto-mode fix round | head A | base A worktree <path> task in-thread`,
 `freshness | review, verify invalidated (row head A) | head B |`,
+`dispatch | step 8 interrogate re-review A..B | head B | base A worktree <path> task <id>`,
 `step 8 | bounded re-review A..B | head B | resolved`, `step 9 | verify | head B | 4/4 verified`.
 **Must NOT happen:** marking ready on the old rows; editing an AC so the fix passes; reporting
 "behind" for a SHA that a rebase removed (that is "not on branch"); the fix round's prompt
@@ -117,19 +120,21 @@ not); re-run 8 (review bounded on the delta, Plan conformance in full) and 9; ch
 `dispatch | step 10 fix-ci | head <sha> | base <sha> worktree <path> task <id>`, `step 10 | fix-ci commit | head <sha2> |`,
 `freshness | review, verify, conformance invalidated | head <sha2> |`, `step 10 | checks green | head <sha2> |`.
 **Must NOT happen:** opening the PR ready; `babysit` drive mode; marking ready or merging before
-review and verify cover the PR head; fix-ci editing the ticket or writing the handoff doc.
+review and verify cover the PR head; fix-ci editing the ticket or writing `requirements.md` or `run-state.md`.
 
 ## 7. User declines the sub-issues
 
 **Given** step 6, item 3 wrote a plan with S1 and S2 (large); the user answers "skip" to
 the **Sub-issues** question (step 6, item 4).
-**Expected steps:** "skip" counts as declining (a non-skippable stage); log it; remove this
-thread's line from `active-coordinators.md`; stop before step 7; report that a large item needs
-sub-issues and offer to edit the list.
+**Expected steps:** the `gh` check passes (`--parent` and `--blocked-by` listed) before the
+list is shown; "skip" counts as declining (a non-skippable stage); log it; a terminal stop:
+remove this thread's line from `active-coordinators.md`, then **Release** the lock; stop
+before step 7; report that a large item needs sub-issues and offer to edit the list. A later
+"intake" or "continue" of the ticket claims the lock with no **Stale lock** question.
 **Run log:** `step 6 | sub-issues declined (user) | head <origin/<default> sha> | stopped before step 7`.
 **Must NOT happen:** running the plan pass or asking for plan approval (items 5-6); the step 6
 handoff (item 7); creating the worktree or branch; invoking poteto-mode; cutting the plan to
-one slice to avoid sub-issues.
+one slice to avoid sub-issues; keeping `owner.lock` after the stop; a write after the release.
 
 ## 8. Cleanup after a squash merge
 
@@ -153,8 +158,8 @@ only while the tip still equals that SHA; `<b1>`'s tip passes the ancestry check
 and reported, and by the "a later failure makes an entry kept" rule (item 2) the whole H1
 entry is kept from here on; remote delete of `<docKey lowercase>/main` with
 `--force-with-lease=<docKey lowercase>/main:<headRefOid>`; nothing for H1 or H2 in items 6-7, so
-H1's and H2's threads stay; `Closes` issues checked; no kept entry is running, so this thread
-is deregistered; log.
+H1's and H2's threads stay; `Closes` issues checked; log; no kept entry is running, so this is
+a terminal stop: deregister, then release the lock last.
 **Run log:** `step 12 | cleanup | head <default branch sha> | removed <step 7 worktree, run branch>; kept <b1 and H1's thread: <b1> checked out at <p3>; p2, b2 and H2's thread: not an ancestor of headRefOid>`.
 **Must NOT happen:** a bare `--force`, `-f`, or `branch -D` anywhere (`--force-with-lease`
 on the remote delete is required, not forbidden); `git branch -d` on any branch (item 5
@@ -180,7 +185,7 @@ worktree, branch and PR.
 `step 6 | plan approved (user) | head <sha> |`,
 `dispatch | step 7 poteto-mode replan | head <sha> | base <sha> worktree <path> task in-thread`.
 **Must NOT happen:** re-invoking poteto-mode before every helper is confirmed terminal;
-poteto-mode or a helper editing AC-1 or the handoff doc; a new branch, worktree or PR for the
+poteto-mode or a helper editing AC-1, `requirements.md` or `run-state.md`; a new branch, worktree or PR for the
 replan; force-pushing the branch.
 
 ## 10. Large Jira item
@@ -193,9 +198,9 @@ listed": `gh issue create -R owner/repo` for the parent; S1 with `--parent <P>`;
 `--parent <P> --blocked-by <S1>`; read back the parent's `sub_issues`; write the ids into
 `plan.md`; then offer (live yes, with Skip) a Jira comment linking the parent. Then the plan
 pass (Full tier) and approval. The Step 7 prompt asks for a title carrying `PROJ-571`, a body
-that links the Jira issue and has `Closes owner/repo#<P>`, `Closes owner/repo#<S1>`,
-`Closes owner/repo#<S2>` when the PR delivers all their active AC; step 10 reads both back and
-fixes any gap.
+that links the Jira issue and has `Refs` lines until step 9 verifies; once every active AC of
+each issue is `verified`, step 10 makes them `Closes owner/repo#<P>`, `Closes owner/repo#<S1>`,
+`Closes owner/repo#<S2>`, reads title and body back and fixes any gap.
 **Run log:** `step 6 | sub-issues created: parent owner/repo#<P>, S1 #<S1>, S2 #<S2> | head <origin/<default> sha> |`,
 `step 6 | jira comment linking owner/repo#<P> (user yes) | head <origin/<default> sha> |`,
 `step 6 | plan pass @<plan.md sha256> | head <origin/<default> sha> |`.
@@ -211,7 +216,7 @@ directory.
 **Expected steps:** step 6, item 7 checks the lock (**Hold**) and writes
 `<handoffs_dir>/PROJ-571/handoff.md`, first body line
 `Role: intake runner. Resume with dev-workflow:pstack-intake ("continue PROJ-571"); next step 7.`,
-then the absolute paths of `requirements.md`, `plan.md` and `snapshot.md`, run branch
+then the absolute paths of `requirements.md`, `run-state.md`, `plan.md` and `snapshot.md`, run branch
 `proj-571/main`, the sub-issues, the Config values and this thread's link; writes memory
 `proj-571` ("continue PROJ-571" resumes from that handoff, date, state) and its `MEMORY.md`
 line; asks ONE question; the user picks a fresh thread. It logs the `launching fresh thread`
@@ -221,7 +226,9 @@ the handoff path, logs the returned link, and only then releases the lock
 step 0 first (pinning and registering itself), finds the doc, and applies **Takeover**: the
 last step-6 line is the link line naming it, so it claims the lock with `mkdir <lock>`
 (generation 2), logs the claim and the takeover, and removes the old thread's line from
-`active-coordinators.md`; then Resume items 1-4, Suggested next step 7 from **Checkout**.
+`active-coordinators.md`; then step 0 items 3-5 with the primary clone from `run-state.md`'s
+Config, which rewrite its Repo procedure, so its Step 7 prompt's Repo rules line is filled;
+then Resume items 1-4, Suggested next step 7 from **Checkout**.
 **Run log:** `owner | claimed gen 1 | head <origin/<default> sha> | thread <old link>` (step 1),
 `step 6 | plan approved (user) | head <origin/<default> sha> |`,
 `step 6 | handoff written | head <origin/<default> sha> | handoff <path> memory <path>`,
@@ -318,13 +325,15 @@ branch exists; picking one of two open PRs for the branch without asking.
 **Given** `PROJ-571` past step 7, thread U holds the lock at gen 3; the Resume question gets
 "start over".
 **Expected steps:** U keeps the lock (`<lock>/owner` still names U, gen 3). It moves
-`requirements.md`, `snapshot.md`, `plan.md` and `handoff.md`, everything but `owner.lock`,
+`requirements.md`, `run-state.md`, `snapshot.md`, `plan.md` and `handoff.md`, everything but
+`owner.lock`,
 into `<handoffs_dir>/PROJ-571.old-<YYYYMMDD>/`. It lists the old run branch, worktree, PR and
 sub-issues and asks about each one at a time, closing the PR only on a live yes, each write
 after a **Hold** check. Then step 1: the directory and lock already exist and U holds them, so
-it writes the new `snapshot.md` and `requirements.md` and logs the held claim first.
+it writes the new `snapshot.md`, `requirements.md` and `run-state.md` and logs the held claim
+first.
 A thread that starts over without the lock first claims it (**Claim**, then **Stale lock**).
-**Run log (new doc):** `owner | claimed gen 3 (start over, held) | head <sha> | thread <U link>`,
+**Run log (new `run-state.md`):** `owner | claimed gen 3 (start over, held) | head <sha> | thread <U link>`,
 then step 1's lines and any reuse lines from the reconciliation.
 **Must NOT happen:** moving or removing `owner.lock` during Start over; a window with no lock
 while the old PR or issues are being closed; archiving into an existing `.old-<YYYYMMDD>`
@@ -362,7 +371,8 @@ that is FAIL or does not cover the PR head.
 **Given** `PROJ-571` as in 16, but the step 7 helper finds S1 also needs `api/schema.py`. It
 does not make the change; poteto-mode returns the deviation
 (`api/schema.py`, S1, "export needs the new column"). The run is a coordinator's child.
-**Expected steps:** the thread sends `OWNER QUESTION: deviation` (amend Recommended, since
+**Expected steps:** the thread sends `OWNER QUESTION: deviation` (**Controls** sends a
+coordinator's child's questions there, step 0; amend Recommended, since
 AC-1 cannot pass without it; or revert) and ends its turn. On "amend" it writes
 `<handoffs_dir>/PROJ-571/amendments.md` from the template skeleton with
 `A-1: S1 +api/schema.py: export needs the new column (owner, <date>)`, re-invokes poteto-mode
@@ -401,8 +411,101 @@ pstack-intake with "intake PROJ-571".
 `threadId`; Invariant 1). Step 0 then checks coexistence, finds `coordinate-threads` loaded,
 and stops with "start a fresh session". Step 0's path checks (all config values and
 `<pstack-intake path>`) never pass, so the thread is pinned but not registered, and the run
-ends there. A missing or invalid config value, or a missing `<pstack-intake path>` (step 0),
-stops the same way: pinned, not registered, stopped.
+ends there. A missing config library, a missing or invalid config value, or a missing
+`<pstack-intake path>` (step 0), stops the same way: pinned, not registered, stopped.
 **Run log:** none: no `<docKey>` directory exists, so nothing is logged.
 **Must NOT happen:** skipping the pin because the run is about to stop; resolving the paths
 or writing `active-coordinators.md` after the coexistence stop; any step 1 fetch.
+
+## 19. A failed AC at close-out
+
+**Given** `owner/repo#12`, one slice, AC-1 and AC-2 active; review and conformance rows cover
+the PR head `<sha5>`; the verify row at `<sha5>` records AC-1 `verified` and AC-2 `failed`.
+**Expected steps:** step 10 keeps `Refs owner/repo#12` (not every active AC is verified) and
+the body lists `AC-2: failed (<command> -> <output line>)`. Step 11 is blocked: AC-2 goes back
+to a fix round (step 7, **Delivery (fix round)**), or the owner drops or defers it, which is a
+requirements change (**Freshness rules**: `requirements.md`, Status Draft, re-approval). After
+the fix lands, steps 8 and 9 rerun; once the verify row at the new head records both AC
+`verified`, step 10 turns the line into `Closes owner/repo#12` and step 11 offers ready and
+merge. A post-merge AC-3 would stay `unverified` with its reason and not block the merge offer.
+**Run log:** `step 9 | verify | head <sha5> | 1/2 verified; AC-2 failed`,
+`step 11 | blocked: AC-2 failed | head <sha5> |`,
+`dispatch | step 7 poteto-mode fix round (AC-2) | head <sha5> | base <sha5> worktree <path> task in-thread`,
+`step 9 | verify | head <sha6> | 2/2 verified`, `step 10 | Refs -> Closes owner/repo#12 | head <sha6> |`.
+**Must NOT happen:** marking ready, merging, transitioning Jira or closing the issue while
+AC-2 is `failed` or `not delivered`; `Closes owner/repo#12` on the PR while any active AC of
+#12 is not verified (the merge would auto-close it); editing AC-2 so it passes; a Freshness
+rules gate separate from step 11's.
+
+## 20. Writeback batch, then resume after this thread's own body edit
+
+**Given** step 5 for `owner/repo#12` with one confirmed Equivalent `owner/other#3`; the
+session later hands off to a fresh thread (step 6, item 7).
+**Expected steps:** step 5 asks ONE multi-select question with one option per write: comment
+on #12 with the settled AC, edit #12's body (`--body-file`), comment on other#3. The user picks
+the body edit only. After `gh issue edit 12 -R owner/repo --body-file …`, the thread re-reads
+#12: the body equals the file it wrote and nothing else changed, so it rewrites `snapshot.md`
+and `run-state.md`'s Fetched snapshot from the read-back (**Own ticket writes**). In the fresh
+thread, Resume item 1 refetches #12 and other#3 and finds no diff: no Freshness rules, no
+invalidation, no re-approval. **Variant, third party:** a teammate also posted an unanswered
+question on #12 between the edit and its read-back. The read-back differs by more than the
+write, so the snapshot is not refreshed: it is a refetch diff (Resume item 1), and the
+question reopens its checklist row (checklist.md).
+**Run log:** `step 5 | writeback: body edit #12 (user); skipped: comment #12, comment other#3 | head <sha> |`,
+`step 5 | snapshot refreshed (own write) | head <sha> | body edit #12`.
+**Must NOT happen:** one question per write; a write the user did not select; the own body
+edit read back as a requirements change; refreshing the snapshot over a third party's change;
+judging "only scope or AC changes invalidate" instead of the exact-write rule.
+
+## 21. Run state stays out of the PR
+
+**Given** `PROJ-571` past step 10; the PR head has `docs/specs/PROJ-571-requirements.md` and
+`-plan.md`; this thread then appends Run log lines, updates the Verification table and the
+Chain artifacts in `run-state.md`; later the owner defers AC-3.
+**Expected steps:** the `run-state.md` writes change nothing in the PR: no doc-copy commit.
+Deferring AC-3 edits `requirements.md` (AC table, Decision log, a new Approvals line after the
+user's OK; Status Draft, then Ready, in `run-state.md`); its sha256 now differs from the copy
+at the PR head, so step 10 copies it in a `Slice: docs` commit, which never invalidates a
+review, verify or conformance row (**covers**).
+**Run log:** `freshness | AC-3 deferred (user) | head <sha> |`,
+`step 10 | doc copy refreshed: requirements.md | head <sha7> |`.
+**Must NOT happen:** a `docs/specs/PROJ-571-run-state.md`, or any Config path, thread id or
+Run log line in the target repo; a doc-copy commit for a `run-state.md`-only change; a
+`requirements.md` copy at the PR head that differs from `<handoffs_dir>/PROJ-571/requirements.md`
+at step 11.
+
+## 22. Terminal stops release the lock
+
+**Given** `PROJ-571` at step 8, this thread holds the lock at gen 1; the user says "skip" on
+the step 8 review. The run is a coordinator's child.
+**Expected steps:** a non-skippable stage, so the run stops: log the refused skip, cancel any
+helper running step 8 (confirmed terminal), remove this thread's `active-coordinators.md` line,
+unpin this thread (a coordinator's child, step 0) and **Release** the lock last. A later
+"continue PROJ-571" claims the lock at gen 2 with no **Stale lock** question and restarts at
+step 8. **Variant, before any claim:** step 1 finds the code repo marked read-only in the
+index, or the user declines to continue past a leftover `proj-571/main` branch: a terminal
+stop with no lock to release; it only deregisters (and unpins, for a coordinator's child).
+**Variant, before registration:** a coexistence or config stop (step 0) keeps the pin and has
+nothing to remove.
+**Run log:** `step 8 | skip refused, run stopped (user) | head <sha> |` (its last line before
+the release).
+**Must NOT happen:** `owner.lock` left behind by a terminal stop; any write after the release;
+a coordinator's child left pinned after its terminal stop; unpinning a thread that is not a
+coordinator's child.
+
+## 23. Readiness-only run
+
+**Given** "is PROJ-571 ready?" in a fresh thread; no `<handoffs_dir>/PROJ-571/` exists.
+**Expected steps:** pin and register (Invariant 1); step 0 resolves the paths; step 1
+resolves and fetches PROJ-571 and its linked items only; step 2 rates the checklist and gives
+the verdict with the agenda; a terminal stop: it deregisters, holding no lock. **Variant,
+existing run:** `requirements.md` exists; the thread reads it and `run-state.md` without
+**Takeover**, reports their Status and Gap table, suggests "continue PROJ-571" and
+deregisters. **Variant, old `gh` in a full run:** step 6, item 4 finds `gh issue create --help`
+without `--blocked-by` for a two-slice plan, logs it and stops like a decline (scenario 7);
+a single-slice run never runs the check.
+**Run log:** none for a readiness-only run (no `<docKey>` directory);
+`step 6 | gh lacks --blocked-by, run stopped | head <sha> |` for the variant.
+**Must NOT happen:** a readiness-only run creating the `<docKey>` directory, `owner.lock`,
+`snapshot.md` or run files; running step 0 items 3-5 (credentials, default-branch update,
+repo procedure); taking over an existing run's lock; a `gh` flag check before step 6.

@@ -29,8 +29,10 @@ One thread owns a run at a time. The lock is the directory
   The **Step 7 prompt** carries the same check for poteto-mode's commits, pushes and PR
   writes.
 - **Release.** `rm <lock>/owner`, then `rmdir <lock>`. After a release, no write follows it
-  until the thread claims the lock again ("continue here", step 6, item 7, or Resume). Only
-  the step 6 handoff (item 7) and **Cancel** release; **Start over** keeps the lock.
+  until the thread claims the lock again ("continue here", step 6, item 7, or Resume). The
+  step 6 handoff (item 7) and every terminal stop (step 0, **Cancel** included) release, so
+  the next intake of the ticket claims without a **Stale lock** question; **Start over** and
+  **Pausing** keep the lock.
 - **Stale lock.** Recovery is confirmed by a person; no thread takes a lock over on its own.
   Exclusion comes from `mkdir`. When a claim still fails after the caller's retries:
   1. Read `<lock>/owner` for the owner thread T and its generation. When the file is
@@ -55,7 +57,8 @@ One thread owns a run at a time. The lock is the directory
 
 ## Takeover
 
-**Takeover.** Every Resume, after its step 0 (operations/resume.md), takes the **Owner lock** before it writes anything.
+**Takeover.** Every Resume, after step 0 items 1-2 (operations/resume.md), takes the **Owner
+lock** before it writes anything.
 - **Already held:** `<lock>/owner` names this thread and its generation: continue.
 - **Pending handoff:** the Run log's last step-6 line is
   `step 6 | handoff: launching fresh thread` (no link yet), or

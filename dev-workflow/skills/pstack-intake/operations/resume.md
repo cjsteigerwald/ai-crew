@@ -4,17 +4,19 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
 
 ## Resume
 
-The handoff doc `<handoffs_dir>/<docKey>/requirements.md` is authoritative for scope,
-approvals, and stage eligibility. Read it first. Use the paths in its Config section; when one
-differs from what step 0 resolved, stop and ask which holds.
+`<handoffs_dir>/<docKey>/requirements.md` is authoritative for scope and approvals,
+`run-state.md` for stage eligibility. Read both first. Use the paths in `run-state.md`'s
+Config; when one differs from what step 0 resolved, stop and ask which holds.
 
-Resume runs step 0 first: pin and register this thread, and check `gh`.
-When the doc's Status is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**)
-whole before anything else: a Cancelled run continues only through its explicit
-revive-or-start-over question, Draft reset and reconciliation.
-Then take the **Owner lock** (**Takeover**, operations/ownership.md) before item 1.
+Resume runs step 0 items 1-2 first: pin and register this thread. When `run-state.md`'s Status
+is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**) whole before
+anything else: a Cancelled run continues only through its explicit revive-or-start-over
+question, Draft reset and reconciliation. Then take the **Owner lock** (**Takeover**,
+operations/ownership.md) and run step 0 items 3-5 (credentials, default branch, Repo procedure
+rewritten) before item 1.
 
-1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`.
+1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`,
+   which **Own ticket writes** (step 5) keeps current after this run's own ticket writes.
    On a diff, apply **Freshness rules** (stages/validate.md) and rewrite the snapshot. If the snapshot file is missing,
    invalidate every scope-dependent stage (plan, tickets, later rows) rather than inferring an
    AC-specific diff. On a failed refetch, hold and ask for a waiver;

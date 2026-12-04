@@ -1,15 +1,21 @@
-# Requirements doc template
+# Run file templates
 
-Copy the block to `<handoffs_dir>/<docKey>/requirements.md`, with `<handoffs_dir>` and every
-other Config path written as an absolute path. Only the intake thread
-holding the Owner lock writes it; poteto-mode and delegates report their rows and Run log lines. Step 7 copies it into
-the target repo as `docs/specs/<docKey>-requirements.md`, a snapshot at PR time. Fill every section; a section
-with nothing to say gets "None" with a reason. No secrets or token values.
+Step 1 creates two files in `<handoffs_dir>/<docKey>/` from the blocks below, every path
+absolute. Only the intake thread holding the Owner lock writes them; poteto-mode and delegates
+report their rows and Run log lines. Fill every section; a section with nothing to say gets
+"None" with a reason. No secrets or token values.
+
+- `requirements.md` holds what the user approved. Step 10 copies it into the target repo as
+  `docs/specs/<docKey>-requirements.md` (**Doc copy**).
+- `run-state.md` holds how the run is going. It names local paths and thread ids, so it is
+  never copied into the target repo.
+
+## requirements.md
 
 ```markdown
 # <docKey>: <ticket title>
 
-## Fetched snapshot
+## Ticket
 | Field | Value |
 |---|---|
 | Tracker | github / jira |
@@ -18,24 +24,6 @@ with nothing to say gets "None" with a reason. No secrets or token values.
 | Id | <N or PROJ-571> |
 | URL | <canonical URL> |
 | docKey | <owner-repo-N or PROJ-571> |
-| Fetched | <YYYY-MM-DD>, source <api / mcp / pasted by user> |
-| Title | <title at fetch> |
-| Body | sha256 <first 12 hex> / first line: "<first line>" |
-| Snapshot | <handoffs_dir>/<docKey>/snapshot.md (full body and comments, primary and Equivalents, per-source id, timestamp, hash); resume diffs against it |
-
-## Config
-| Key | Value |
-|---|---|
-| workspace_root | <absolute path> |
-| coordinator_home | <absolute path> |
-| handoffs_dir | <absolute path> |
-| t3_worktrees_dir | <absolute path> |
-| pstack-intake path | <absolute path to skills/pstack-intake/SKILL.md> |
-| primary clone | <absolute path> |
-
-## Status
-<Draft | Ready | Partial | Delivered | Cancelled>: <last completed step; skipped steps and what each lost>
-Tier: <Exempt | Routine | Full> (<matching rule>)
 
 ## Linked items
 | Item | Class | Evidence |
@@ -52,8 +40,12 @@ As a <who>, I want <what>, so that <why>.
 **Out of scope**
 - <item>: <why, or owning ticket>
 
+## Constraints
+- <non-functional limit, rollout or dependency the work must respect (checklist rows 7-9)>
+
 ## Gap table
-<final checklist ratings with reasons; deferred rows show "deferred (user) <date>">
+<final checklist ratings with reasons; each contradiction (row 13) with both statements, where
+each lives and its resolution; deferred rows show "deferred (user) <date>">
 
 ## Acceptance criteria
 | Id | Text | Disposition | Verification method |
@@ -62,6 +54,42 @@ As a <who>, I want <what>, so that <why>.
 
 ## Decision log
 - Q: <question> -> A: <answer> (<date>)
+
+## Approvals
+- <date>: requirements Ready (user OK) / plan approved (user), plan.md sha256 <first 12 hex>
+```
+
+## run-state.md
+
+```markdown
+# <docKey> run state
+
+## Fetched snapshot
+| Field | Value |
+|---|---|
+| Fetched | <YYYY-MM-DD>, source <api / mcp / pasted by user> |
+| Title | <title at fetch> |
+| Body | sha256 <first 12 hex> / first line: "<first line>" |
+| Snapshot | <handoffs_dir>/<docKey>/snapshot.md (full body and comments, primary and Equivalents, per-source id, timestamp, hash); resume diffs against it |
+
+## Config
+| Key | Value |
+|---|---|
+| workspace_root | <absolute path> |
+| coordinator_home | <absolute path> |
+| handoffs_dir | <absolute path> |
+| t3_worktrees_dir | <absolute path> |
+| pstack-intake path | <absolute path to skills/pstack-intake/SKILL.md> |
+| primary clone | <absolute path> |
+
+## Repo procedure
+Read <date> @<origin/<default> sha> (step 0, item 5; each Resume rewrites it)
+- Rule: "<quoted repo rule>" (<file>)
+- Checks: lint `<command>`; test `<command>`; build `<command>` / none named
+
+## Status
+<Draft | Ready | Partial | Delivered | Cancelled>: <last completed step; skipped steps and what each lost>
+Tier: <Exempt | Routine | Full> (<matching rule>)
 
 ## Verification
 | AC | Result | Evidence | Head |
@@ -85,7 +113,7 @@ Repo checks: `<lint/test/build commands>` -> <pass/fail> @<sha>
 | review | <sha> | <sha> | <reviewers>: <n> fixed, <n> accepted, <n> deferred | <date> |
 | review | - | <sha> | exempt (<reason>) @<head> | <date> |
 | review | - | - | BLOCKED: independent review (<missing reviewers>) | <date> |
-| verify | - | <sha> | <n>/<m> verified | <date> |
+| verify | - | <sha> | <n>/<m> verified; <AC-n>: failed / not delivered / unverified (<reason>) | <date> |
 | pr | <base branch> | <sha> | #<n>, head <docKey lowercase>/main, isDraft true, checks <state> | <date> |
 
 ## Run log
