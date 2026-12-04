@@ -9,9 +9,10 @@ Resolve the reference ONCE into: tracker, host, repo or project, id, canonical U
 **Readiness-only.** For "is this ticket ready", step 1 only resolves and fetches: no
 read-only or leftover-branch check, no step 0 items 3-5, and nothing written under
 `<handoffs_dir>/<docKey>/` (no directory, lock, snapshot or run files). When
-`requirements.md` already exists, read it and `run-state.md` without **Takeover**, report
-their Status and Gap table, and suggest "continue <docKey>" (no **Resume**). Pin and
-register still run (Invariant 1).
+`requirements.md` already exists, read it and `run-state.md` without **Takeover** (a legacy
+run doc has no `run-state.md`: read `requirements.md` alone, operations/resume.md **Legacy run
+doc**, and never migrate it here), report their Status and Gap table, and suggest
+"continue <docKey>" (no **Resume**). Pin and register still run (Invariant 1).
 
 | Input | Tracker | docKey |
 |---|---|---|
@@ -104,15 +105,28 @@ chosen writes.
 **Own ticket writes.** After every ticket write this thread makes (here, step 6's Jira
 comment, step 11, **Cancel**, step 12), re-read the item and compare it with `snapshot.md`
 plus that write. Bodies are compared normalized (trimmed, LF line endings); timestamp and hash
-fields are ignored. An edit matches when the read-back body equals the written text; a comment
-matches when the read-back has a comment with the id the create call returned and this
-account as author, whatever its rendering (Jira ADF or wiki markup); a transition or close
-matches when the read-back state is the one set. When the write matches and nothing else
-differs, rewrite `snapshot.md` and the Fetched snapshot from the read-back and log
-`step <n> | snapshot refreshed (own write) | head <sha> | <write>`. When the read-back shows
-no trace of the write, it is not confirmed: log `step <n> | write not confirmed | head <sha> |
-<write>`, tell the user, and leave the snapshot. Any other difference is a refetch diff:
-handle it as Resume item 1 does. During **Cancel** and step 12 the run is ending, so such a
+fields are ignored. Two checks run on every read-back, independently of each other:
+
+- **Write confirmed?** An edit is confirmed when the read-back body equals the written text. A
+  comment is confirmed when the read-back has a comment with the id the create call returned,
+  this account as author, and text equal to the posted text, both canonicalized (trimmed, LF
+  line endings, each run of whitespace collapsed to one space); for Jira, compare the
+  plain-text rendering of the read-back comment (from ADF or wiki markup) with the posted
+  text. Matching id and author alone never confirm it: a comment someone edited before the
+  read-back, or whose content cannot be shown equal, is not confirmed. A transition or close is
+  confirmed when the read-back state is the one set; the fields the tracker sets together with
+  that state change (Jira resolution, status category and resolved date; GitHub `closed_at`
+  and `state_reason`) are part of that write, not a difference. An unconfirmed write is logged
+  `step <n> | write not confirmed | head <sha> | <write>` and the user is told.
+- **Anything else differs?** Every difference between the read-back and `snapshot.md` that a
+  confirmed write does not explain, including an unconfirmed write's own comment or body, is a
+  refetch diff: handle it as Resume item 1 does, whatever the first check found.
+
+Only when the write is confirmed and nothing else differs, rewrite `snapshot.md` and the
+Fetched snapshot from the read-back and log
+`step <n> | snapshot refreshed (own write) | head <sha> | <write>`. When the write is not
+confirmed and the read-back is otherwise unchanged, the log line and telling the user are
+all: leave the snapshot. During **Cancel** and step 12 the run is ending, so a refetch
 difference is only logged, `freshness | pending (cancel) | head <sha> | <what differs>`
 (`pending (step 12)` in step 12), and the snapshot is left as it was: it never starts
 Freshness rules there, and a later explicit revive (**Cancel**) meets it in Resume item 1. A

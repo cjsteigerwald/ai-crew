@@ -453,12 +453,27 @@ question on #12 between the edit and its read-back. The read-back differs by mor
 write, so the snapshot is not refreshed: it is a refetch diff (Resume item 1), and the
 question reopens its checklist row (checklist.md). **Variant, not landed:** the read-back
 body still equals the snapshot: `write not confirmed`, the user is told and the snapshot stays.
+**Variant, own comment edited before read-back:** the user picks the comment on #12; a
+maintainer edits that new comment before the read-back. The read-back has a comment with the
+returned id and this account as author, but its canonicalized text (trimmed, LF, whitespace
+collapsed) differs from the posted text: the write is not confirmed (`write not confirmed`,
+the user is told), and the edited comment is a refetch diff (Resume item 1); the snapshot is
+not refreshed from it. A Jira comment is compared by the plain-text rendering of its ADF or
+wiki markup. **Variant, not landed plus a concurrent AC change:** the body edit did not land
+and a teammate changed AC-2 in #12's body meanwhile: the thread logs `write not confirmed`,
+tells the user, and also treats the AC change as a refetch diff (Resume item 1, **Freshness
+rules**), since a difference no confirmed write explains is never only logged. **Variant,
+transition:** step 11 closes #12; the read-back has state closed plus `closed_at` and
+`state_reason` (Jira: resolution, status category, resolved date), all part of the write:
+`snapshot refreshed (own write)`, no refetch diff.
 **Run log:** `step 5 | writeback: body edit #12 (user); skipped: comment #12, comment other#3 | head <sha> |`,
 `step 5 | snapshot refreshed (own write) | head <sha> | body edit #12`.
 **Must NOT happen:** one question per write; a write the user did not select; the own body
 edit read back as a requirements change; refreshing the snapshot over a third party's change;
 judging "only scope or AC changes invalidate" instead of **Own ticket writes**; treating CRLF
-or trailing whitespace as a difference; refreshing the snapshot when the write is not confirmed.
+or trailing whitespace as a difference; refreshing the snapshot when the write is not confirmed;
+confirming a comment by id and author alone; only logging an unconfirmed write when something
+else also changed; reading a close's `closed_at` or Jira resolution as a refetch diff.
 
 ## 21. Run state stays out of the PR
 
@@ -483,13 +498,14 @@ at step 11.
 the step 8 review. The run is a coordinator's child.
 **Expected steps:** a non-skippable stage, so the run stops: cancel any helper running step 8
 (confirmed terminal), log the refused skip, **Release** the lock, unpin this thread, then send
-`DONE:` to the coordinator. Its `active-coordinators.md` line stays: the coordinator owns it
+`DONE: terminal stop: skip refused at step 8` with `Plan conformance: n/a (terminal stop)` and
+the draft PR's URL and state to the coordinator. Its `active-coordinators.md` line stays: the coordinator owns it
 (`dev-workflow:coordinate-threads` section 6). A later "continue PROJ-571" claims the lock at
 gen 2 with no **Stale lock** question and restarts at step 8. **Variant, not a child:** the
 same stop removes this thread's line, releases the lock last and keeps the pin. **Variant,
 before any claim:** step 1 finds the code repo marked read-only in the index, or the user
 declines to continue past a leftover `proj-571/main` branch: a terminal stop with no lock to
-release; it only deregisters (a coordinator's child only unpins and sends `DONE:`).
+release; it only deregisters (a coordinator's child only unpins and sends `DONE: terminal stop:`).
 **Variant, no lock:** a **Stale lock** stop (a live owner, or "no" to the takeover question) at
 step 1, Resume, Start over or Cancel, or a failed **Hold** check: also a terminal stop with no
 lock; the thread deregisters (a child unpins) and does not stay registered.
@@ -563,3 +579,22 @@ active AC is verified or post-merge.
 **Must NOT happen:** this thread or the coordinator answering the manual AC from `plan.md`,
 `requirements.md` or poteto-mode's evidence; recording "user confirmed" without the owner's
 answer; treating it as outside the allowed question kinds.
+
+## 27. A coordinator's child refuses a Stale lock before any PR
+
+**Given** a coordinator briefed child C to run "intake PROJ-571"; `<handoffs_dir>/PROJ-571/`
+holds a `requirements.md` and an `owner.lock` naming thread T, which has an active run.
+**Expected steps:** C pins and registers (its coordinator owns the line), goes to **Resume**,
+and **Takeover** meets a live owner: a **Stale lock** stop, a terminal stop holding no lock.
+C writes no Run log line under T's lock, unpins itself and ends with
+`DONE: terminal stop: PROJ-571 is owned by live thread <T link>` and
+`Plan conformance: n/a (terminal stop)`; it names no PR. The coordinator (coordinate-threads
+section 4) sees the terminal-stop form before its conformance check: it relays the stop and
+reason to the owner, does not send it back and does not restart the work. Section 6 then
+cleans C up as a no-PR child: removes a clean worktree with nothing unpushed, settles and
+deletes C's thread, and removes C's `active-coordinators.md` line.
+**Run log:** none from C (it never held the lock).
+**Must NOT happen:** C sending a bare `DONE:` without `Plan conformance: n/a (terminal stop)`;
+the coordinator sending it back for a missing `Conformance args:` line, running
+`plan-conformance.sh`, or re-launching the intake; C removing its own `active-coordinators.md`
+line; C's line, pin or thread left behind after section 6.

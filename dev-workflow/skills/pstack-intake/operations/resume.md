@@ -11,12 +11,14 @@ Config; when one differs from what step 0 resolved, stop and ask which holds.
 **Legacy run doc.** A run started by pstack-intake 0.2.21 or earlier has no `run-state.md`:
 its Fetched snapshot, Config, Status, Verification, Chain artifacts and Run log sit in
 `requirements.md`. When `run-state.md` is missing and `requirements.md` has a `## Run log` or
-`## Config` section, read its Config for the paths and, after step 0 items 1-2, ask ONE
-question: migrate (Recommended) or start over (**Start over**, operations/interruption.md).
+`## Config` section, read its Config for the paths and, after step 0 items 1-2, check them as
+above (a path that differs from step 0 stops and asks) before you ask ONE question: migrate
+(Recommended) or start over (**Start over**, operations/interruption.md).
 Migrate runs under the **Owner lock**: take it first (**Takeover**; **Claim** takes the
-generation from the old Run log's `owner | claimed gen <n>` lines), then move those sections
-verbatim into a new `run-state.md` from [template.md](../template.md), remove them from
-`requirements.md`, log `resume | migrated legacy run doc | head <sha> |` and continue below.
+generation from the old Run log's `owner | claimed gen <n>` lines and appends its own
+`owner | claimed gen <n>` line to that Run log in `requirements.md`, which moves with it),
+then move those sections verbatim into a new `run-state.md` from [template.md](../template.md),
+remove them from `requirements.md`, log `resume | migrated legacy run doc | head <sha> |` and continue below.
 
 Resume runs step 0 items 1-2 first: pin and register this thread. When `run-state.md`'s Status
 is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**) whole before
