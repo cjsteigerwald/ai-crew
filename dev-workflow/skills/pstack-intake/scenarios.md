@@ -594,7 +594,10 @@ C writes no Run log line under T's lock, unpins itself and ends with
 section 4) sees the terminal-stop form before its conformance check and, with no PR named,
 accepts it: it relays the stop and reason to the owner, does not send it back and does not restart the work. Section 6 then
 cleans C up as a no-PR child: removes a clean worktree with nothing unpushed, settles and
-deletes C's thread, and removes C's `active-coordinators.md` line.
+deletes C's thread, and removes C's `active-coordinators.md` line. Before accepting, the
+coordinator runs `gh pr list -R <owner>/<repo> --head proj-571/main --state all --json
+number,state,isDraft`; it lists nothing. **Variant, PR listed:** it lists a PR, which the
+coordinator handles by its state as a named PR (scenarios 29 and 30).
 **Run log:** none from C (it never held the lock).
 **Must NOT happen:** C sending a bare `DONE:` without `Plan conformance: n/a (terminal stop)`;
 the coordinator sending it back for a missing `Conformance args:` line, running
@@ -604,17 +607,27 @@ line; C's line, pin or thread left behind after section 6.
 ## 28. A coordinator's child completes step 12 after merge
 
 **Given** a coordinator's child C ran `PROJ-571` through step 11; its conformance row covers
-head `<h>`; the owner merges the PR and C runs step 12, removing its step 7 worktree.
+head `<h>`; the owner squash-merges the PR and C runs step 12, removing its step 7 worktree.
 **Expected steps:** step 12 cleans up, deregisters (C leaves its line) and releases the lock
 last, unpins, then sends a normal `DONE:` with the PR URL and state `MERGED`,
 `Plan conformance: <script line>; reviewer matches @<h>; amendments none` and
 `Conformance args: <plan.md> - <primary clone>`. The coordinator applies its conformance
-gate (section 4): it reads `<h>` and `<base>` from the PR, runs `plan-conformance.sh` and gets
+gate (section 4): it reads `<h>` from the PR; `git merge-base --is-ancestor <h> origin/main`
+exits 1 (squash), so the compare merge base is `<base>`. It runs `plan-conformance.sh`, gets
 `PASS 0 deviations @<h>`, relays the delivery, then cleans C up as PR merged (section 6).
+**Variant, merge commit:** the owner merges with a merge commit `<m>`, so `--is-ancestor`
+exits 0 and the compare merge base is `<h>` itself (an empty range). The coordinator takes
+`<base>` from `git merge-base <m>^1 <h>`, the commit C's branch started from, and gets the
+same PASS. **Variant, prior PASS:** the coordinator already got `PASS 0 deviations @<h>` for C
+before the merge: it accepts the `DONE:` without rerunning the script. **Variant, merged
+outside step 11:** no step 11 row covers `<h>`, so C sends
+`Plan conformance: none (merged at <h> without a step 11 row)` with `Conformance args:` for
+`<h>`, and the coordinator's own run decides.
 **Run log:** `step 12 | cleanup | head <default branch sha> | removed <paths>; kept none`.
 **Must NOT happen:** C sending `DONE: terminal stop:` or `Plan conformance: n/a` for the step
 12 completion; `Conformance args:` naming the removed worktree; the coordinator skipping the
-conformance gate for it.
+conformance gate for it; running the script on `<h>..<h>` after a merge-commit merge and
+sending C back for `FAIL EMPTY_SLICE`.
 
 ## 29. A child labels a ready PR as a terminal stop
 
@@ -626,7 +639,8 @@ the message as a normal `DONE:` and sends it back for the `Plan conformance:` an
 `Conformance args:` lines. **Variant, merged:** the PR is `MERGED` and the coordinator holds
 no `plan-conformance: PASS 0 deviations @<headRefOid>` for C: the same send-back. **Variant,
 merged with a prior PASS on that head:** the stop is accepted and C is cleaned up as PR
-merged.
+merged. **Variant, unreadable PR:** `gh pr view` fails (wrong account, private fork, bad URL):
+the coordinator relays the stop to the owner as not accepted.
 **Must NOT happen:** accepting the stop on the child's label; relaying the PR as done without
 a conformance PASS on its head; trusting the child's stated PR state over the coordinator's
 own read.

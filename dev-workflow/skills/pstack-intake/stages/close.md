@@ -97,6 +97,10 @@ never remove this thread's own checkout.
    stop (step 0): deregister and release the lock, last. A coordinator's child then reports a
    delivery, not a stop: a normal `DONE:` with the PR URL and state `MERGED`, and the
    `Plan conformance:` and `Conformance args:` lines from the step 11 conformance row that
-   covers the merged head, never `DONE: terminal stop:` (step 0, Terminal stops). When item 4
+   covers the merged head, never `DONE: terminal stop:` (step 0, Terminal stops). When no step
+   11 row covers the merged head (the owner merged outside step 11), it sends
+   `Plan conformance: none (merged at <sha> without a step 11 row)` with `Conformance args:`
+   for that head; the coordinator's own run on `headRefOid` decides, with its merged-PR base
+   rule (`dev-workflow:coordinate-threads` section 4). When item 4
    removed the step 7 worktree, `Conformance args:` names `<primary clone>` in its place: the
    script reads commits through it, and a worktree shares its primary clone's objects.

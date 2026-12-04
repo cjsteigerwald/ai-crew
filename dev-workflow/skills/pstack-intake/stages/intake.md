@@ -111,7 +111,9 @@ fields are ignored. Two checks run on every read-back, independently of each oth
   comment is confirmed when the read-back has a comment with the id the create call returned,
   this account as author, and text equal to the posted text, both canonicalized (trimmed, LF
   line endings, each run of whitespace collapsed to one space). For Jira, when the create call
-  returned the stored body, compare the read-back body with that stored body. Otherwise render
+  returned the stored body, compare the read-back body with that stored body in the same
+  representation: re-read it in the format the create call returned (both ADF, or both wiki
+  markup), or render both to plain text as below. Otherwise render
   BOTH sides to plain text before canonicalizing: the read-back from ADF or wiki markup, the
   posted text by stripping its markdown or wiki markers (list bullets and numbers, heading,
   emphasis, code and link markup, keeping link text), so a formatted comment can confirm.

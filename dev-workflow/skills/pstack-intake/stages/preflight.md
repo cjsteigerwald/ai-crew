@@ -64,8 +64,8 @@ owner, or any answer but yes) at step 1, Resume, **Start over** or **Cancel**, a
 coexistence and config stops above end before registration and keep the pin (Invariant 1):
 nothing to remove or release. A coordinator's child (its brief names a `Coordinator threadId`)
 never removes its `active-coordinators.md` line: its coordinator owns that line until it cleans
-the child up (`dev-workflow:coordinate-threads` section 6: after the child's PR merges, or once
-a no-PR result is relayed), so "deregister" in every pointer to this rule means leave the line.
+the child up (`dev-workflow:coordinate-threads` section 6: after the child's PR merges, once a
+closed-unmerged PR's stop is relayed, or once a no-PR result is relayed), so "deregister" in every pointer to this rule means leave the line.
 At each terminal stop it writes the stop's last Run log line, **Release**s the lock when it
 holds it, unpins itself (`t3_thread_organize`, action `unpin`, no `threadId`), then sends its
 coordinator a result, so only live coordinators stay pinned. At every terminal stop except
