@@ -10,16 +10,19 @@
 # <docdir>/owner.lock and its file `owner` holds two lines,
 # `thread <threadId>` and `generation <n>` (n a positive integer).
 #
-# Every verb runs under the mutex <docdir>/owner.lock.mutex (a directory made
-# with mkdir, holding the file `pid`), so the check and the change of one call
-# never interleave with another call's: a release and a new claim can never
-# land between move-stale's re-read and its move. A call waits for the mutex
-# up to INTAKE_LOCK_MUTEX_TRIES tries 0.1 s apart (default 100, about 10 s),
-# then exits 1. A mutex left by a holder that died (its `pid` names no running
-# process on this machine, or it has no `pid` and is over a minute old) is
-# removed under <docdir>/owner.lock.mutex.break, which re-checks it first; a
-# break directory over a minute old is left by a crash and exits 1, naming it,
-# for a person to remove once no intake-lock.sh runs on <docdir>.
+# claim, release and move-stale run under the mutex <docdir>/owner.lock.mutex
+# (a directory made with mkdir, holding the file `pid`), so the check and the
+# change of one call never interleave with another call's: a release and a new
+# claim can never land between move-stale's re-read and its move. hold takes
+# no mutex and writes nothing: it only reads the owner file, which claim writes
+# whole (temp file, then mv). A call waits for the mutex up to
+# INTAKE_LOCK_MUTEX_TRIES tries 0.1 s apart (default 100, about 10 s), then
+# exits 1 naming the mutex, its holder pid (or `none recorded`), whether that
+# pid runs on this machine, and the command that removes the mutex. Nothing
+# removes a mutex on its own: a person runs that command once no
+# intake-lock.sh runs on <docdir>. When the mutex cannot be made and does not
+# exist (a read-only <docdir>, no permission), the call exits 1 at once with
+# mkdir's reason.
 #
 # claim       `mkdir <docdir>/owner.lock` (never -p: it fails atomically when
 #             the lock exists). On success writes `owner` with
@@ -38,8 +41,9 @@
 #             failure after the mkdir (the Run log cannot be read, the owner
 #             file cannot be written) removes the lock again and exits 1.
 # hold        exit 0 when `owner` names <threadId> and <gen>; else names the
-#             owner, exit 3.
-# release     only when hold passes: removes `owner`, then the lock directory.
+#             owner (or `no lock`), exit 3. Read-only: no mutex, no write.
+# release     only when hold passes: removes `owner`, then the lock directory
+#             (a crash between the two leaves a lock with no owner file).
 # move-stale  takes the owner the user was asked about, as the owner line
 #             showed it: `<thread> <gen>`, `<thread> unknown` for
 #             `gen unknown`, or `unknown unknown` for `owner unknown`. Under the
@@ -57,12 +61,13 @@
 # The owner line is `intake-lock: owner thread <id> gen <n|unknown>` (unknown
 # when the generation is missing or not a positive integer), or
 # `intake-lock: owner unknown (no owner file)` for a lock with no `owner` file
-# (a crash between a claim's mkdir and its write), or `intake-lock: owner
+# (a crash between a claim's mkdir and its write, or inside a release between
+# removing the owner file and the lock directory), or `intake-lock: owner
 # unknown (owner file names no thread)`.
 #
-# Exit 0 ok, 1 unexpected error (filesystem, mutex busy or left by a crash),
-# 2 usage, 3 another owner or no lock. INTAKE_LOCK_TS overrides the move-stale
-# timestamp (tests only).
+# Exit 0 ok, 1 unexpected error (filesystem, mutex busy, left by a crash or not
+# creatable), 2 usage, 3 another owner or no lock. INTAKE_LOCK_TS overrides the
+# move-stale timestamp (tests only).
 #
 # Bash 3.2 compatible.
 set -eu
@@ -81,7 +86,6 @@ CMD="$1"; DOCDIR="$2"
 LOCK="$DOCDIR/owner.lock"
 OWNER="$LOCK/owner"
 MUTEX="$DOCDIR/owner.lock.mutex"
-BREAK="$DOCDIR/owner.lock.mutex.break"
 
 valid_gen() {
   case "$1" in ''|*[!0-9]*|0*) return 1 ;; esac
@@ -96,56 +100,47 @@ check_gen() { valid_gen "$1" || usage "gen must be a positive integer: '$1'"; }
 
 # --- mutex -------------------------------------------------------------------
 HAVE_MUTEX=0
-HAVE_BREAK=0
 cleanup() {
-  if [ "$HAVE_BREAK" = 1 ]; then rmdir "$BREAK" 2>/dev/null || true; fi
   if [ "$HAVE_MUTEX" = 1 ]; then rm -f "$MUTEX/pid"; rmdir "$MUTEX" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-# over_a_minute_old <path> — 0 when the path exists and is over a minute old.
-over_a_minute_old() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }
+# shq <s> — s single-quoted for a shell command line.
+shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
-# mutex_abandoned — 0 when the mutex's holder is gone: its pid names no running
-# process, or it has no pid and is over a minute old.
-mutex_abandoned() {
+# mutex_busy <tries> — exits 1 describing the mutex left in the way. It never
+# removes the mutex: a holder that just finished can lose it to a new caller
+# between any check and a removal, so only a person removes it.
+mutex_busy() {
   p="$(cat "$MUTEX/pid" 2>/dev/null || true)"
   case "$p" in
-    ''|*[!0-9]*) over_a_minute_old "$MUTEX" ;;
-    *) ! kill -0 "$p" 2>/dev/null ;;
+    ''|*[!0-9]*) who="holder pid none recorded" ;;
+    *) if kill -0 "$p" 2>/dev/null; then who="holder pid $p (running)"
+       else who="holder pid $p (not running on this machine)"; fi ;;
   esac
-}
-
-# break_abandoned_mutex — removes an abandoned mutex, re-checked under BREAK so
-# two waiters never remove a mutex a live call has just taken.
-break_abandoned_mutex() {
-  mutex_abandoned || return 0
-  if ! mkdir "$BREAK" 2>/dev/null; then
-    if over_a_minute_old "$BREAK"; then
-      die "$BREAK is left from a crash: remove it once no intake-lock.sh runs on $DOCDIR"
-    fi
-    return 0
-  fi
-  HAVE_BREAK=1
-  if mutex_abandoned; then
-    rm -f "$MUTEX/pid"
-    rmdir "$MUTEX" 2>/dev/null || die "cannot remove the abandoned $MUTEX"
-  fi
-  rmdir "$BREAK"
-  HAVE_BREAK=0
+  echo "intake-lock: error: cannot take $MUTEX after $1 tries; $who" >&2
+  echo "intake-lock: once no intake-lock.sh runs on $DOCDIR, remove it with: rm -f $(shq "$MUTEX/pid") && rmdir $(shq "$MUTEX")" >&2
+  exit 1
 }
 
 take_mutex() {
   tries="${INTAKE_LOCK_MUTEX_TRIES:-100}"
   valid_gen "$tries" || usage "INTAKE_LOCK_MUTEX_TRIES must be a positive integer: '$tries'"
-  n=0
-  while ! mkdir "$MUTEX" 2>/dev/null; do
-    if [ -e "$MUTEX" ] && [ ! -d "$MUTEX" ]; then die "$MUTEX exists and is not a directory"; fi
+  n=0; absent=0
+  while ! err="$(mkdir "$MUTEX" 2>&1)"; do
+    if [ ! -e "$MUTEX" ] && [ ! -L "$MUTEX" ]; then
+      # Not busy: mkdir failed for its own reason. A second try rules out a
+      # holder that released it between the mkdir and this test.
+      absent=$((absent + 1))
+      [ "$absent" -lt 2 ] || die "cannot create $MUTEX: $err"
+      continue
+    fi
+    absent=0
+    [ -d "$MUTEX" ] || die "$MUTEX exists and is not a directory"
     n=$((n + 1))
-    break_abandoned_mutex
-    [ "$n" -lt "$tries" ] || die "cannot take $MUTEX after $n tries (holder pid $(cat "$MUTEX/pid" 2>/dev/null || echo unknown)): retry, or remove it once no intake-lock.sh runs on $DOCDIR"
-    if [ -d "$MUTEX" ]; then sleep 0.1 2>/dev/null || sleep 1; fi
+    [ "$n" -lt "$tries" ] || mutex_busy "$n"
+    sleep 0.1 2>/dev/null || sleep 1
   done
   HAVE_MUTEX=1
   echo "$$" > "$MUTEX/pid" || die "cannot write $MUTEX/pid"
@@ -202,7 +197,8 @@ next_gen() {
   [ -f "$log" ] || log="$DOCDIR/requirements.md"
   if [ ! -f "$log" ]; then echo 1; return; fi
   [ -r "$log" ] || return 1
-  awk '
+  # Byte-wise: a multibyte locale makes macOS awk fail on some UTF-8 text.
+  LC_ALL=C awk '
     /^## / { inlog = ($0 ~ /^## Run log[[:space:]]*$/); next }
     inlog && match($0, /\|[[:space:]]*owner[[:space:]]*\|[[:space:]]*claimed gen [0-9]+/) {
       s = substr($0, RSTART, RLENGTH); sub(/.*claimed gen /, "", s)
@@ -244,7 +240,8 @@ case "$CMD" in
   hold|release)
     [ $# -eq 4 ] || usage "$CMD takes <docdir> <threadId> <gen>"
     THREAD="$3"; GEN="$4"; check_thread "$THREAD"; check_gen "$GEN"
-    take_mutex
+    # hold only reads, so it takes no mutex and writes nothing under <docdir>.
+    [ "$CMD" = hold ] || take_mutex
     if [ ! -d "$LOCK" ]; then
       echo "intake-lock: no lock"
       exit 3

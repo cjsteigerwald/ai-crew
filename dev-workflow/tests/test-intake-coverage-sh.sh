@@ -6,7 +6,7 @@
 # unknown AC id, multi-line AC maps, an escaped pipe in the Text cell, the
 # Disposition column read by header position, CRLF files, AC ranges (spaced
 # hyphens included), AC ids inside proof paths that are not criterion
-# references, and usage errors.
+# references, UTF-8 text next to AC ids under a UTF-8 locale, and usage errors.
 #
 # Every case writes its files under a temp dir.
 # Bash 3.2 compatible.
@@ -201,6 +201,23 @@ expect "a proof path holding AC-1-2026 passes" 0 '^intake-coverage: PASS 0 probl
 { slice S1 "AC-1" "AC-1: tests/AC-2.sh and AC-1-3.bats (automated)"; } | plan
 run "$TMP/req-one.md" "$PLAN"
 expect "ids inside file names are neither mapped nor ranges" 0 '^intake-coverage: PASS 0 problems$'
+
+# UTF-8 text next to an id: macOS awk under a UTF-8 locale fails on a byte cut
+# from a multibyte character unless the script scans bytes (LC_ALL=C).
+if locale -a 2>/dev/null | grep -qix 'en_US.UTF-8'; then
+  { slice S1 "“AC-1”" "AC-1: t — “ok” (automated)"; } | plan
+  OUT="$(LC_ALL=en_US.UTF-8 bash "$SCRIPT" "$TMP/req-one.md" "$PLAN" 2>&1)"; RC=$?
+  expect "curly quotes around an id pass under en_US.UTF-8" 0 '^intake-coverage: PASS 0 problems$'
+  { slice S1 "“AC-1”, AC-2" "AC-1: t (automated)"; } | plan
+  OUT="$(LC_ALL=en_US.UTF-8 bash "$SCRIPT" "$TMP/req-one.md" "$PLAN" 2>&1)"; RC=$?
+  expect "UTF-8 text still reports problems under en_US.UTF-8" 1 '^intake-coverage: FAIL 1 problems$'
+  has_line "names the unknown id next to UTF-8 text" '^FAIL UNKNOWN AC-2 in S1$'
+  { slice S1 "AC-1–AC-2" "AC-1: t (automated)"; } | plan
+  OUT="$(LC_ALL=en_US.UTF-8 bash "$SCRIPT" "$TMP/req-one.md" "$PLAN" 2>&1)"; RC=$?
+  has_line "an en dash range is still a range under en_US.UTF-8" '^FAIL RANGE AC-1–AC-2 in S1$'
+else
+  echo "skip: UTF-8 cases (no en_US.UTF-8 locale)"
+fi
 
 run
 expect "usage no args" 2 '^usage: '

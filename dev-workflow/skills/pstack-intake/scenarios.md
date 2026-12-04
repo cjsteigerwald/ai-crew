@@ -291,7 +291,8 @@ completion line covers.
   keeps a release and a claim from landing between its re-read and its move. U reports V and
   stops.
 - **Unknown owner:** U's **Claim** prints `owner unknown`: `<lock>` has no `owner` file (a
-  crash inside a claim), or its `owner` file names no thread. U checks the dispatched tasks the
+  crash inside a claim, or inside a release between removing the `owner` file and `<lock>`),
+  or its `owner` file names no thread. U checks the dispatched tasks the
   same way; none is live, so it asks: take over the run from unknown owner? On yes U runs
   `move-stale <docdir> unknown unknown`, which moves the lock only while its `owner` file is
   still missing or names no thread, to `owner.lock.stale-unknown-<UTC timestamp>`.

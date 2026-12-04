@@ -23,7 +23,7 @@
 # id standing alone, not inside a word or path, so a proof command such as
 # `./tests/AC-1-2026.sh` names no AC. A range of criterion references, such as
 # `AC-1..AC-10`, `AC-1–AC-3`, `AC-1-3` or `AC-1 - AC-2`, is a RANGE problem and
-# names neither end. Files may have CRLF line ends.
+# names neither end. Files may have CRLF line ends and any UTF-8 text.
 #
 # Output: `intake-coverage: PASS|FAIL <n> problems`, then one line per problem:
 #   FAIL UNPLANNED <AC>              an active AC in no slice
@@ -57,7 +57,10 @@ REQ="$1"; PLAN="$2"
 [ -f "$PLAN" ] && [ -r "$PLAN" ] || usage "plan not readable: $PLAN"
 
 rc=0
-awk -v req="$REQ" '
+# LC_ALL=C: the id scan takes single bytes (substr), and macOS awk under a UTF-8
+# locale fails with `towc: multibyte conversion failure` on a byte cut from a
+# multibyte character, such as the one before `AC-1` in `“AC-1”`.
+LC_ALL=C awk -v req="$REQ" '
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 # wordch <c> — 1 when c continues a word or path (`AC-1.sh`, `t/AC-1`).
 function wordch(c) { return c != "" && (c ~ /[A-Za-z0-9_]/ || index("./-", c) > 0) }

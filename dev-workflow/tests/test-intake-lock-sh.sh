@@ -8,8 +8,9 @@
 # overwritten, no lock, an owner file naming no thread, an own owner file with
 # no valid gen), the mutex (move-stale waits for it and sees a release and
 # re-claim made under it, every verb releases it, a live holder is waited for
-# and never removed, a dead holder's mutex is removed, a crashed break dir is
-# an error) and usage.
+# and never removed, a dead holder's mutex is never removed and the error
+# carries the removal command, hold takes no mutex), a read-only doc dir (hold
+# passes, claim fails at once with mkdir's reason) and usage.
 #
 # Every case uses a fresh doc dir under a temp dir.
 # Bash 3.2 compatible.
@@ -240,36 +241,73 @@ expect "move-stale waits for the mutex and refuses the new owner" 3 '^intake-loc
 new_dir mutex-clean
 run claim "$D" thread-a; run hold "$D" thread-a 1; run claim "$D" thread-b; run release "$D" thread-a 1
 run claim "$D" thread-a; run move-stale "$D" thread-a 1; run hold "$D" thread-a 1
-[ ! -e "$D/owner.lock.mutex" ] && [ ! -e "$D/owner.lock.mutex.break" ] && ok "every verb releases the mutex" || bad "mutex left: $(ls -A "$D")"
+[ ! -e "$D/owner.lock.mutex" ] && ok "every verb releases the mutex" || bad "mutex left: $(ls -A "$D")"
+
+# rm_cmd <dir> — the removal command the busy error names for <dir>'s mutex.
+rm_cmd() { echo "rm -f '$1/owner.lock.mutex/pid' && rmdir '$1/owner.lock.mutex'"; }
+# has_line <name> <fixed string> — OUT holds the line.
+has_line() { printf '%s\n' "$OUT" | grep -Fqx -- "$2" && ok "$1" || bad "$1: no line '$2' in: $OUT"; }
 
 new_dir mutex-busy
 run claim "$D" thread-a
 mkdir "$D/owner.lock.mutex"; echo "$$" > "$D/owner.lock.mutex/pid"
-export INTAKE_LOCK_MUTEX_TRIES=3; run hold "$D" thread-a 1; unset INTAKE_LOCK_MUTEX_TRIES
-expect "a mutex held by a live process is an error after the tries" 1 "^intake-lock: error: cannot take $D/owner.lock.mutex after 3 tries \\(holder pid $$\\)"
-[ "$(cat "$D/owner.lock.mutex/pid")" = "$$" ] && ok "a live holder's mutex is never removed" || bad "live mutex removed"
+export INTAKE_LOCK_MUTEX_TRIES=3; run release "$D" thread-a 1; unset INTAKE_LOCK_MUTEX_TRIES
+expect "a mutex held by a live process is an error after the tries" 1 "^intake-lock: error: cannot take $D/owner.lock.mutex after 3 tries; holder pid $$ \\(running\\)$"
+has_line "the busy error names the removal command" "intake-lock: once no intake-lock.sh runs on $D, remove it with: $(rm_cmd "$D")"
+[ "$(cat "$D/owner.lock.mutex/pid")" = "$$" ] && [ -f "$D/owner.lock/owner" ] && ok "a live holder's mutex is never removed" || bad "live mutex removed"
+run hold "$D" thread-a 1
+expect "hold passes while another call holds the mutex" 0 '^intake-lock: held gen 1$'
 rm "$D/owner.lock.mutex/pid"; rmdir "$D/owner.lock.mutex"
-mkdir "$D/owner.lock.mutex"
-export INTAKE_LOCK_MUTEX_TRIES=2; run hold "$D" thread-a 1; unset INTAKE_LOCK_MUTEX_TRIES
-expect "a fresh mutex with no pid is busy" 1 '^intake-lock: error: cannot take '
+mkdir "$D/owner.lock.mutex"; touch -t 202001010000 "$D/owner.lock.mutex"
+export INTAKE_LOCK_MUTEX_TRIES=2; run claim "$D" thread-b; unset INTAKE_LOCK_MUTEX_TRIES
+expect "an old mutex with no pid is busy, not removed" 1 '^intake-lock: error: cannot take .* after 2 tries; holder pid none recorded$'
+[ -d "$D/owner.lock.mutex" ] && ok "an old mutex with no pid stays" || bad "an old mutex with no pid was removed"
 rmdir "$D/owner.lock.mutex"
 
+# A dead holder's mutex is never removed automatically: a finishing holder can
+# lose it to a new caller between any check and a removal.
 new_dir mutex-dead
 ( exit 0 ) & dead=$!; wait "$dead"
 mkdir "$D/owner.lock.mutex"; echo "$dead" > "$D/owner.lock.mutex/pid"
+export INTAKE_LOCK_MUTEX_TRIES=3; run claim "$D" thread-a; unset INTAKE_LOCK_MUTEX_TRIES
+expect "a mutex whose holder died is an error, not removed" 1 "^intake-lock: error: cannot take $D/owner.lock.mutex after 3 tries; holder pid $dead \\(not running on this machine\\)$"
+has_line "the dead-holder error names the removal command" "intake-lock: once no intake-lock.sh runs on $D, remove it with: $(rm_cmd "$D")"
+[ "$(cat "$D/owner.lock.mutex/pid" 2>/dev/null)" = "$dead" ] && [ ! -e "$D/owner.lock" ] && ok "a dead holder's mutex stays and no lock is made" || bad "dead mutex: $(ls -A "$D")"
+eval "$(rm_cmd "$D")"
 run claim "$D" thread-a
-expect "a mutex whose holder died is removed" 0 '^intake-lock: claimed gen 1$'
-mkdir "$D/owner.lock.mutex"; touch -t 202001010000 "$D/owner.lock.mutex"
-run hold "$D" thread-a 1
-expect "a mutex with no pid over a minute old is removed" 0 '^intake-lock: held gen 1$'
-[ ! -e "$D/owner.lock.mutex" ] && [ ! -e "$D/owner.lock.mutex.break" ] && ok "breaking leaves no mutex or break dir" || bad "left: $(ls -A "$D")"
+expect "claim after a person runs the removal command" 0 '^intake-lock: claimed gen 1$'
 
-new_dir mutex-break-crash
-mkdir "$D/owner.lock.mutex"; echo "$dead" > "$D/owner.lock.mutex/pid"
-mkdir "$D/owner.lock.mutex.break"; touch -t 202001010000 "$D/owner.lock.mutex.break"
-run claim "$D" thread-a
-expect "a break dir left by a crash is an error naming it" 1 "^intake-lock: error: $D/owner.lock.mutex.break is left from a crash"
-[ -d "$D/owner.lock.mutex" ] && [ -d "$D/owner.lock.mutex.break" ] && [ ! -e "$D/owner.lock" ] && ok "a crashed break changes nothing" || bad "crashed break: $(ls -A "$D")"
+new_dir mutex-quote
+D="$D/it's"; mkdir "$D"
+mkdir "$D/owner.lock.mutex"
+export INTAKE_LOCK_MUTEX_TRIES=1; run claim "$D" thread-a; unset INTAKE_LOCK_MUTEX_TRIES
+cmd="$(printf '%s\n' "$OUT" | sed -n 's/^intake-lock: once .* remove it with: //p')"
+eval "$cmd"
+[ ! -e "$D/owner.lock.mutex" ] && ok "the removal command quotes a path with a quote" || bad "removal command failed: $cmd"
+
+# --- read-only doc dir -------------------------------------------------------
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip: read-only doc dir (running as root)"
+else
+  new_dir readonly
+  run claim "$D" thread-a
+  chmod 555 "$D"
+  export INTAKE_LOCK_MUTEX_TRIES=3; run hold "$D" thread-a 1; unset INTAKE_LOCK_MUTEX_TRIES
+  expect "hold passes on a read-only doc dir" 0 '^intake-lock: held gen 1$'
+  run hold "$D" thread-b 1
+  expect "hold on a read-only doc dir still names another owner" 3 '^intake-lock: owner thread thread-a gen 1$'
+  [ "$(ls -A "$D")" = owner.lock ] && ok "hold writes nothing under the doc dir" || bad "hold wrote: $(ls -A "$D")"
+  chmod 755 "$D"
+  new_dir readonly-claim
+  chmod 555 "$D"
+  start=$SECONDS
+  run claim "$D" thread-a
+  took=$((SECONDS - start))
+  chmod 755 "$D"
+  expect "claim on a read-only doc dir fails with the real reason" 1 "^intake-lock: error: cannot create $D/owner.lock.mutex: .*Permission denied"
+  [ "$took" -lt 5 ] && ok "claim on a read-only doc dir fails at once (${took}s)" || bad "claim on a read-only doc dir took ${took}s"
+  [ ! -e "$D/owner.lock" ] && [ ! -e "$D/owner.lock.mutex" ] && ok "failed read-only claim leaves nothing" || bad "read-only claim left: $(ls -A "$D")"
+fi
 
 # --- usage -------------------------------------------------------------------
 new_dir usage

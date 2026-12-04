@@ -8,12 +8,15 @@ One thread owns a run at a time, through the directory `<docdir>/owner.lock/` (`
 `<docdir>` = `<handoffs_dir>/<docKey>`. A script decides it (no model): `<lock script>` is
 `<pstack-intake path>` with `skills/pstack-intake/SKILL.md` replaced by
 `scripts/intake-lock.sh`. Its first line is the verdict; exit 3 is another owner or no lock;
-exit 2 and 1 are errors, never a pass. Every call runs under the script's mutex
-`<docdir>/owner.lock.mutex/`, so one call's check and change never interleave with another's.
-A call waits about 10 seconds for it, then exits 1. The script removes a mutex whose holder
-died. A `<docdir>/owner.lock.mutex.break/` over a minute old was left by a crash: the call
-exits 1 naming it, and a person removes it once no lock script runs on `<docdir>`. Never
-create, move or remove the mutex otherwise.
+exit 2 and 1 are errors, never a pass. Claim, Release and Stale lock's move run under the
+script's mutex `<docdir>/owner.lock.mutex/`, so one call's check and change never interleave
+with another's; **Hold** takes no mutex and writes nothing. A call waits about 10 seconds for
+the mutex, then exits 1 naming it, its holder pid (or `none recorded`), whether that pid runs on
+this machine, and the command that removes it. Nothing removes the mutex on its own, a dead
+holder's included: stop and show the user that error; a person runs the command once no lock
+script runs on `<docdir>`. When the mutex cannot be made at all (a read-only `<docdir>`, no
+permission), the call exits 1 at once with the reason. Never create, move or remove the mutex
+otherwise.
 
 - **Claim.** `<lock script> claim <docdir> <threadId>` creates `<lock>` atomically (`mkdir`,
   never `-p`) and numbers the generation from the Run log's `owner | claimed gen <n>` lines.
@@ -24,7 +27,8 @@ create, move or remove the mutex otherwise.
   prints the owner line: `owner thread <id> gen <n>`; `owner thread <id> gen unknown` when the
   file's generation is missing or not a positive integer, this thread's own file included
   (only **Stale lock** recovers it); or `owner unknown` when the `owner` file is missing (a
-  crash inside a claim) or names no thread. Each counts the same. What follows
+  crash inside a claim, or inside a release between removing the `owner` file and `<lock>`)
+  or names no thread. Each counts the same. What follows
   depends on the caller: "continue here" (step 6, item 7) stops and says so; a pending handoff retries first (**Takeover**);
   step 1, Resume, Start over and **Cancel** then apply **Stale lock**.
 - **Hold.** Before every write to the run state (any file under `<handoffs_dir>/<docKey>/`,
@@ -33,8 +37,10 @@ create, move or remove the mutex otherwise.
   this thread or its poteto-mode run (push, `worktree add` or `remove`, `update-ref` and
   other ref deletes, `pull` or `merge` on any clone, and commits in the step 7 worktree), run
   `<lock script> hold <docdir> <threadId> <n>` with the generation this thread claimed. On
-  anything but exit 0, write nothing more and dispatch nothing: tell the user which thread
-  owns the run (its link) and stop, a terminal stop with no lock (step 0). This check is the
+  anything but exit 0, write nothing more and dispatch nothing. Exit 3 printed the owner line
+  or `no lock`: tell the user which thread owns the run (its link, or that no lock exists)
+  and stop, a terminal stop with no lock (step 0). Exit 1 or 2 is an error and names no owner:
+  show the user the error and stop the same way; never read it as another owner. This check is the
   ownership rule; polling and messages are not. The **Step 7 prompt** carries the same call
   for poteto-mode's commits, pushes and PR writes.
 - **Release.** `<lock script> release <docdir> <threadId> <n>` (only when **Hold** passes).
