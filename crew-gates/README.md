@@ -304,43 +304,104 @@ not count, and neither do task notifications or T3 wake-ups.
 A PR merge happens only when the owner authorizes it in the thread, so agents can merge
 by themselves once CI is green and never otherwise.
 
-**What counts as a merge.** `gh pr merge`, `gh api .../repos/OWNER/REPO/pulls/N/merge`,
-a `gh api graphql` call carrying `mergePullRequest` or `enablePullRequestAutoMerge`, and
-T3's `mcp__t3-code__pull_request_merge`. Bash is parsed as shell (heredoc bodies dropped,
-split on `;` `&&` `||` `|` `&` and newlines with quotes respected, `VAR=val` and
-`command`/`exec`/`time`/`env` prefixes skipped, `$(...)` and backticks followed, `cd DIR`
-tracked), so text that only mentions a merge as data (`grep 'gh pr merge' f`, a heredoc
-body, `echo "gh pr merge 5"`, `git merge main`) is not one. A merge whose PR cannot be
-read off the call is denied: no number (`gh pr merge`, a branch name, graphql, a
-non-numeric path), or the merge sits inside text another program runs (`bash -c`, `sh`,
-`zsh`, `eval`, `xargs`, `ssh`, `find -exec`, `timeout`, a heredoc fed to a shell) or in a
-command that cannot be parsed. `--disable-auto` is not a merge.
+**Threat model.** The gate stops cooperating agents from merging by mistake or by
+misreading the owner. It is not a sandbox against a deliberately evasive agent. So for
+Bash it fails **closed** on anything merge-shaped that it cannot prove is either a fully
+parsed `gh` merge or plain data. Out of scope, by design: merge text assembled at runtime
+from pieces (`p=mer; ${p}ge`, string concatenation inside another language), scripts on
+disk run by name, `gh` aliases created earlier, `curl` and other HTTP clients, and pushes
+to the default branch.
 
-**Who authorizes.** The owner's latest genuine message in the transcript. Tool results,
-task and wake notifications, hook/system/meta records, subagent records and any user-role
-message starting `[T3 Code: the agent in T3 thread` (another agent, not the owner) are
-skipped; the next older genuine message is the one read. In that one message a line
-authorizes when the whole trimmed line, case-insensitive, is
+The Bash reading lives in `hooks/shell-scan.py`, a helper `merge-gate.py` loads (it is
+not a hook).
+
+**What counts as a merge.** `gh pr merge`, `gh api .../repos/OWNER/REPO/pulls/N/merge`,
+a `gh api graphql` call that merges (`mergePullRequest`, `enablePullRequestAutoMerge`),
+and T3's `mcp__t3-code__pull_request_merge`. `--help`/`-h` is not a merge; every other
+flag is, `--disable-auto` included. How Bash is read:
+
+- The command is decoded before anything else: backslash-newline joined, quote
+  characters, backslashes and `$'` dropped, so `mer""ge`, `"mer"ge`, `mer\ge` and
+  `$'merge'` all read as `merge`. With neither `merge` nor `graphql` in the decoded text
+  the call is not looked at further.
+- Shell comments are stripped the way bash does (a word starting with `#` begins one), so
+  `gh pr merge #5` is a bare `gh pr merge` with no PR number and is denied. Write the
+  number as plain digits (`gh pr merge 5`); `merge #N` is only the owner's chat grammar.
+- Each simple command (split on `;` `&&` `||` `|` `&` newlines and parentheses, quotes
+  respected, `$(...)`, backticks and `<(...)` followed, redirections skipped anywhere) is
+  one of three things when its decoded text carries a merge marker (the words `gh`..`merge`,
+  `mergePullRequest`, `enablePullRequestAutoMerge`, or a `pulls/<n>/merge` path):
+  1. a fully parsed `gh [-R repo] pr [-R repo] merge N ...` or `gh api` merge: checked
+     against the owner's authorization;
+  2. plain data: its command is one of `grep egrep fgrep rg ag cat echo printf head tail
+     wc less`, or it is a literal `gh` command that is not a merge (`gh pr list --search
+     merge`, `gh pr create --body '... gh pr merge ...'`);
+  3. anything else is a merge with no readable PR number, denied even when the owner
+     authorized every PR: `python -c`, `xargs`, `env -S`, `caffeinate`, `stdbuf`, `ssh`,
+     `bash -c`, `git -c alias.m=!...`, `gh alias set`, `$G pr merge`, `gh $p merge`, a
+     command substitution as the command, an assignment holding the text.
+- A heredoc body that carries a marker is data only when its delimiter is quoted
+  (`<<'EOF'`, `<<"EOF"`) **and** every command on the opener line is a data command or
+  `tee` (`cat > f <<'EOF'`, `tee f <<'EOF'`). Otherwise it is a denied merge. A string
+  that merely looks like an opener (`printf '<<EOF'`) does not start a heredoc.
+- The PR argument is plain digits or a complete `https://github.com/OWNER/REPO/pull/N`
+  URL (which also names the repo). A branch name, `#5`, `github.com/o/r/pull/74`,
+  a partial URL, a `$` expansion or two arguments name no PR: denied. A URL whose repo
+  differs from `-R`/`GH_REPO` is denied.
+- `gh api graphql` is denied when it uses `--input`, a field value starting with `@`
+  (`-F query=@q.graphql`, `@-`), a `$` expansion in its `query`, or carries a merge
+  marker in the command or its heredoc.
+
+False positives, accepted: `xargs grep 'gh pr merge'`, `sed -n '/gh pr merge/p' f`,
+`git commit -m 'docs: gh pr merge'`, and a python or `git commit -F - <<EOF` heredoc that
+mentions the words. Put such text in a file and pass the file (`git commit -F msg.txt`).
+
+**Who authorizes.** The owner's latest genuine message in the transcript, decided from
+record fields: a record with `origin.kind` or `turnOrigin` `human`, or `promptSource`
+`typed`, is the owner whatever its text starts with (so an owner message beginning
+"Update on pull request #74" counts, and revokes older authorization because it does not
+itself authorize). Excluded by field: meta, sidechain and summary records, tool results,
+`promptSource` `system` or any value other than typed/sdk, an `origin.kind` other than
+`human` (`peer`, `observer`, `task-notification`) and a `turnOrigin` other than
+human/sdk (`task_notification`, `peer`, `scheduled`). T3 writes an owner-typed message, a
+message another agent sent with `t3_thread_send`, a delegated-task report and a PR-watch
+notice with **identical** fields (`promptSource` `sdk`, `turnOrigin` `sdk`, no
+`origin`), so there the gate falls back to text: a message starting `[T3 Code: the
+agent in T3 thread`, a delegated-task or handoff wake prefix, a task notification tag, or
+the shape of T3's PR-watch notice (`Update on pull request #N (URL), which T3 Code is
+watching for you`) is not the owner and is skipped; the next older genuine message is the
+one read. In that one message a line authorizes when the whole trimmed line,
+case-insensitive, is
 
     merge <refs>[ when green][.!]
 
 where `<refs>` is one or more of `#N` or `owner/name#N`, separated by spaces, commas or
 `and` (`merge #74`, `Merge #74 and #75.`, `merge o/r#74, o/r#75 when green`). Nothing else
-authorizes: `looks good`, `don't merge #74`, `merge #74 please`, `please merge #74`. An
-older message never carries over once a newer genuine one does not authorize.
+authorizes: `looks good`, `don't merge #74`, `merge #74 please`, `please merge #74`. A line
+inside a fenced code block (```` ``` ````/`~~~`) or starting with `>` (a quote) never
+authorizes. An older message never carries over once a newer genuine one does not
+authorize.
 
 **Decision, per PR in the call (all must pass).**
 
 - No authorization for that PR number: denied, with the reply to ask the owner for.
-- The authorization names a repo (`o/r#74`): the call's repo (`-R`/`--repo`, a PR URL, an
-  API path, or the T3 `repository` field) must be known and equal, case-insensitive.
-- `when green`: unless the call is GitHub auto-merge (`--auto`, T3 `auto: true`, which
-  waits for required checks itself), the gate runs
-  `gh pr checks N [-R repo] --required --json name,bucket` in the call's directory (hook
-  `cwd`, moved by a leading `cd DIR &&`). With no required checks it falls back to all
-  checks. It allows only when at least one check is reported and every `bucket` is `pass`
-  or `skipping`; otherwise it denies and lists the checks that are not green. A `gh`
-  error or a 10 s timeout also denies.
+- The authorization names a repo (`o/r#74`): the call's repo must be known and equal,
+  case-insensitive. It comes from `-R`/`--repo` (before `pr` or between `pr` and `merge`),
+  a PR URL, an API path, a `GH_REPO=` assignment **directly in front of the merge command**
+  (`GH_REPO=x/y gh ...`, `env GH_REPO=x/y gh ...`) or the T3 `repository` field; with none
+  of those, `gh repo view --json nameWithOwner` in the effective directory. `GH_REPO`
+  anywhere else in the command (`export`, an earlier stage) is unresolved: denied.
+- `when green`, **always, whatever flags the call passes** (`--auto` and `--disable-auto`
+  are no exemption, `--auto=false` cannot bypass it): the gate runs
+  `gh pr checks N -R repo --required --json name,bucket` (always with an explicit `-R`,
+  resolved as above). With no required checks it falls back to all checks. It allows only
+  when at least one check is reported and every `bucket` is `pass` or `skipping`;
+  otherwise it denies and lists the checks that are not green. A `gh` error or a 10 s
+  timeout also denies.
+- The effective directory is the hook `cwd`, changed only by top-level leading
+  `cd DIR &&` stages. Any other `cd`, `pushd` or `env -C` (inside parentheses or braces,
+  after the merge, after `;`, `||` or a pipe) leaves it unresolved, which denies `when
+  green` and repo-qualified authorization when the command names no repo itself.
 - A plain `merge #N` allows without looking at CI. A T3 call with `stack: true` is denied:
   merge one PR at a time.
 - Allowed calls print nothing; the gate never emits `permissionDecision: "allow"`.
