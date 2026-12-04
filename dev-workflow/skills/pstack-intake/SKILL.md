@@ -132,7 +132,8 @@ log lines you produced.
   **deviation** batch (step 8, **Plan conformance**); a blocker the run cannot pass alone (a
   stop-and-ask this skill names, such as a **Worktree identity** mismatch, a second PR, a
   Prohibited playbook or a Non-skippable stop); and external writes. Step 11 asks all of its
-  offers as ONE multi-select question. A question poteto-mode or a helper raises from step 7
+  offers as ONE multi-select question, one option per offer, which is the one exception to
+  the 2-3 options rule. A question poteto-mode or a helper raises from step 7
   on reaches the user only when it is one of these kinds. Otherwise this thread answers it
   from `plan.md`, `amendments.md` and `requirements.md` and logs the answer. A write a helper
   proposes outside the target repo (a ticket, an issue, another repo) still needs its own
@@ -589,8 +590,9 @@ needs the user's live yes (this overrides "just do it"); never write anything un
 if it does not, stop and return; if scope or an AC must change, stop and return. Stay
 inside each slice's Files and Tests paths in plan.md and the paths Amendments allows for
 it. A file outside them, or behaviour the plan does not name, is a deviation: do not make
-it; stop and return it (path or behaviour, slice, why it seems needed). This overrides
-poteto-mode's "make any choice you can undo". Put these limits in every helper brief.
+it; stop and return it (path or behaviour, slice, why it seems needed). Restoring a path
+to its base content because the fix round asks for that revert is not a deviation. This
+overrides poteto-mode's "make any choice you can undo". Put these limits in every helper brief.
 Return: PR URL; head SHA; commits; the playbook chosen; per AC, evidence (command plus one
 output line); per planned check, its result (command plus one output line, or "not run" /
 "replaced by <check>: <why>"); review rows (reviewer, verdict, head); the dispatch ledger
@@ -624,9 +626,12 @@ they would review. After `git -C <worktree> fetch origin`, take `<head>` = the P
    replaced by `scripts/plan-conformance.sh`. Its first line is the verdict
    (`plan-conformance: PASS|FAIL <n> deviations @<sha>`); exit 2 is a usage error to fix, never
    a pass.
-2. **Cold reviewer:** one `delegate_task`, Delegate contract, report only, pre-dispatch
-   record, medium effort, on a target from another model family than the step 7 helpers.
-   With no such target, the row is `BLOCKED: independent review`. Its brief carries ONLY
+2. **Cold reviewer:** one `delegate_task`, report only, pre-dispatch record, medium effort,
+   on a target from another model family than the step 7 helpers. With no such target, the
+   row is `BLOCKED: independent review`. It gets the Delegate contract with its
+   `Requirements:` and `Active AC:` lines removed (this overrides "verbatim" for this delegate
+   only), Permitted phase `plan-conformance review base..head`, and You may write `nothing,
+   report only`. Its brief carries ONLY
    `plan.md`, `amendments.md` (when it exists) and the output of `git -C <worktree> diff
    <base>..<head>` saved to a file outside the worktree and `<handoffs_dir>`. Never pass the
    requirements doc, the sketch or the chat, so it cannot argue drift into scope. It answers
@@ -652,7 +657,8 @@ they would review. After `git -C <worktree> fetch origin`, take `<head>` = the P
      accepted with a reason. `REVERTED` marks an out-of-plan path a later commit undid; the
      script judges `OUT_OF_PLAN` on the endpoint diff, so a revert clears it. Record it as
      resolved by revert, with the commit it names.
-   Then rerun the script, and the reviewer on the fix delta only. The tier reviewers start
+   Then rerun the script, and the reviewer on the full `<base>..<head>` diff (a delta alone
+   cannot show that every slice is built). The tier reviewers start
    once the script prints PASS and the reviewer reports no `extra` or `missing`.
 
 Pick the tier from **Review tiers** on the actual diff
@@ -700,7 +706,8 @@ Fix each gap in this thread (no extra yes, **Controls**), and record `isDraft`:
   `Refs` lines by the GitHub rule above.
 
 CI is bounded: wait for checks. On red run `t3-pstack:fix-ci` (Delegate contract: fix CI
-only; it may push the PR branch only, fast-forward), then apply **Freshness rules**: re-run 8
+only; it may push the PR branch only, fast-forward; each commit ends with the trailer
+`Slice: S<id>` of the slice whose files it fixes, or `Slice: docs`), then apply **Freshness rules**: re-run 8
 (bounded, delta only) and 9. Stop when checks are green or a human blocker is named. Do not
 use the `babysit` playbook's drive mode.
 
@@ -711,6 +718,7 @@ Blocked until a review row, a verify row and a conformance row (script PASS, rev
 (`gh pr view <n> -R <owner>/<repo> --json headRefOid`), judged with **covers** (Freshness
 rules) after `git -C <worktree> fetch origin`. A row that fails the ancestor check needs a full
 re-review (step 8) and verify (step 9); one that fails only the range check needs the delta.
+A conformance row always reruns in full (step 8, **Plan conformance**).
 
 Then offer these in ONE multi-select question (**Controls**), each option skippable: mark the PR ready; once it is ready and CI is green, merge it (live
 yes; only when step 3 recorded that this session merges); a Jira transition; a final ticket
@@ -813,7 +821,10 @@ satisfies the close-out gate. No independent reviewer able to run is a different
 Every Chain artifacts row records base and head SHAs. A review, verify or conformance row **covers** HEAD
 when its head equals HEAD, or `git merge-base --is-ancestor <rowHead> HEAD` holds AND every
 commit in `rowHead..HEAD` touches only `docs/specs/<docKey>-*` (the doc copy; doc-only commits
-never invalidate). Check the range with `git log --format= --name-only <rowHead>..HEAD`. Run
+never invalidate) and none of them is a merge. Check the range with
+`git log --format= --name-only <rowHead>..HEAD`, and check that
+`git rev-list --merges <rowHead>..HEAD` prints nothing: `git log` lists no paths for a merge,
+so any merge fails the range check. Run
 the ancestor check first: when it fails, the range check never runs and the row needs a full
 re-review. Use this one predicate wherever a row's coverage is judged (steps 8 and 11,
 Resume). The plan pass covers `plan.md` only while its sha256 matches the recorded one. A
@@ -822,8 +833,8 @@ recorded one: a new amendment changes what the script accepts, so the row reruns
 
 - Any other commit after a review, verify or conformance row (fix, CI fix, rebase, squash)
   invalidates it, whether or not the row head is an ancestor. Review reruns bounded on the
-  delta `rowHead..HEAD`; verify reruns on HEAD; conformance reruns the script on the full
-  `<base>..HEAD` range (it costs no tokens) and the cold reviewer on the delta only. Resume at the earliest invalidated stage and log a
+  delta `rowHead..HEAD`; verify reruns on HEAD; conformance reruns the script and the cold
+  reviewer on the full `<base>..HEAD` range. Resume at the earliest invalidated stage and log a
   `freshness` line.
 - A row head that is not an ancestor of HEAD is reported "not on branch", never a "behind"
   count, and needs a fresh full review, not a delta. Otherwise report "N commits behind HEAD".
