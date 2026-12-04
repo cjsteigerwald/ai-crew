@@ -292,17 +292,28 @@ def _load_sibling():
 
 # --- Bash classification ---------------------------------------------------------------
 
-def _strip_heredocs(cmd):
-    """Drop heredoc bodies: their lines are data, not commands."""
-    out, pending = [], []
+def _heredocs(cmd):
+    """(code, bodies): the command with heredoc bodies dropped, and each dropped body as
+    (opening line, body text). Body lines are data, not commands."""
+    out, bodies, pending = [], [], []
     for line in cmd.split("\n"):
         if pending:
-            if line.strip() == pending[0]:
+            if line.strip() == pending[0][0]:
                 pending.pop(0)
+            else:
+                pending[0][2].append(line)
             continue
         out.append(line)
-        pending.extend(m.group(3) for m in RE_HEREDOC.finditer(line))
-    return "\n".join(out)
+        for m in RE_HEREDOC.finditer(line):
+            body = []
+            pending.append((m.group(3), line, body))
+            bodies.append((line, body))
+    return "\n".join(out), [(ln, "\n".join(b)) for ln, b in bodies]
+
+
+def _strip_heredocs(cmd):
+    """Drop heredoc bodies: their lines are data, not commands."""
+    return _heredocs(cmd)[0]
 
 
 def _pipelines(cmd):

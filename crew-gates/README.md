@@ -2,8 +2,9 @@
 
 PreToolUse gates that make an orchestrator delegate to cheaper lanes instead of doing
 everything itself, plus a UserPromptSubmit hook that keeps the routing policy in front
-of the model every turn. All five hooks fail open: a broken gate must never brick a
-session. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
+of the model every turn. Four of the five PreToolUse/UserPromptSubmit hooks fail open (a
+broken gate must never brick a session); `merge-gate.py` fails closed for a call that is
+a PR merge, and open for every other call. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
 never fire inside a subagent or a T3 `delegate_task` child (see § T3 sessions), while
 `lane-model-gate.py` and `routing-table.py` apply to
 the main session's Agent dispatches and prompts. `coordinator-gate.py` also never fires
@@ -17,6 +18,7 @@ inside a subagent, and is inert unless the session loaded `coordinate-threads`.
 | `read-budget-gate.py` | PreToolUse, `Read\|Grep\|Glob\|Bash` | Caps inline bulk reading in the main session (call count + byte total, plus a one-call overdraft) since the last task boundary — a user message, a slash command, or a `Skill` launch — and denies the 3rd read-only call in a row. |
 | `lane-model-gate.py` | PreToolUse, `Agent\|Task` and T3's `delegate_task\|t3_thread_launch\|create_threads` | Denies dispatching the frontier-tier model to any lane except the configured verifier lane, and denies `model: opus` without an `escalate:` reason. On the T3 tools, Fable must be explicit: denies a child that would inherit a frontier-tier parent model without naming it. |
 | `coordinator-gate.py` | PreToolUse, `Edit\|MultiEdit\|Write\|NotebookEdit\|Read\|Grep\|Glob\|Bash` | In a coordinator session, keeps the main session out of repo content: denies reading, searching or changing repos, cloud CLIs and CI logs, so workers do that. |
+| `merge-gate.py` | PreToolUse, `Bash` and T3's `pull_request_merge` | Blocks any PR merge unless the owner's latest genuine message in the session authorizes that PR (`merge #N`, optionally `when green`). |
 | `routing-table.py` | UserPromptSubmit | Injects a compact routing table (lane names, disqualifiers, evidence rules) into context every turn, so the policy doesn't rely on a large doc the model has to remember to read. T3 threads get a T3 variant and `delegate_task` children a leaf notice (see § T3 sessions). |
 
 ### Classification tokens (`delegation-gate.py`)
@@ -297,6 +299,62 @@ Invalid values fall back to defaults here, while `pstack-intake`, `coordinate-th
 message lifts the gate until the next genuine user message. Quoting it mid-sentence does
 not count, and neither do task notifications or T3 wake-ups.
 
+### PR merges (`merge-gate.py`)
+
+A PR merge happens only when the owner authorizes it in the thread, so agents can merge
+by themselves once CI is green and never otherwise.
+
+**What counts as a merge.** `gh pr merge`, `gh api .../repos/OWNER/REPO/pulls/N/merge`,
+a `gh api graphql` call carrying `mergePullRequest` or `enablePullRequestAutoMerge`, and
+T3's `mcp__t3-code__pull_request_merge`. Bash is parsed as shell (heredoc bodies dropped,
+split on `;` `&&` `||` `|` `&` and newlines with quotes respected, `VAR=val` and
+`command`/`exec`/`time`/`env` prefixes skipped, `$(...)` and backticks followed, `cd DIR`
+tracked), so text that only mentions a merge as data (`grep 'gh pr merge' f`, a heredoc
+body, `echo "gh pr merge 5"`, `git merge main`) is not one. A merge whose PR cannot be
+read off the call is denied: no number (`gh pr merge`, a branch name, graphql, a
+non-numeric path), or the merge sits inside text another program runs (`bash -c`, `sh`,
+`zsh`, `eval`, `xargs`, `ssh`, `find -exec`, `timeout`, a heredoc fed to a shell) or in a
+command that cannot be parsed. `--disable-auto` is not a merge.
+
+**Who authorizes.** The owner's latest genuine message in the transcript. Tool results,
+task and wake notifications, hook/system/meta records, subagent records and any user-role
+message starting `[T3 Code: the agent in T3 thread` (another agent, not the owner) are
+skipped; the next older genuine message is the one read. In that one message a line
+authorizes when the whole trimmed line, case-insensitive, is
+
+    merge <refs>[ when green][.!]
+
+where `<refs>` is one or more of `#N` or `owner/name#N`, separated by spaces, commas or
+`and` (`merge #74`, `Merge #74 and #75.`, `merge o/r#74, o/r#75 when green`). Nothing else
+authorizes: `looks good`, `don't merge #74`, `merge #74 please`, `please merge #74`. An
+older message never carries over once a newer genuine one does not authorize.
+
+**Decision, per PR in the call (all must pass).**
+
+- No authorization for that PR number: denied, with the reply to ask the owner for.
+- The authorization names a repo (`o/r#74`): the call's repo (`-R`/`--repo`, a PR URL, an
+  API path, or the T3 `repository` field) must be known and equal, case-insensitive.
+- `when green`: unless the call is GitHub auto-merge (`--auto`, T3 `auto: true`, which
+  waits for required checks itself), the gate runs
+  `gh pr checks N [-R repo] --required --json name,bucket` in the call's directory (hook
+  `cwd`, moved by a leading `cd DIR &&`). With no required checks it falls back to all
+  checks. It allows only when at least one check is reported and every `bucket` is `pass`
+  or `skipping`; otherwise it denies and lists the checks that are not green. A `gh`
+  error or a 10 s timeout also denies.
+- A plain `merge #N` allows without looking at CI. A T3 call with `stack: true` is denied:
+  merge one PR at a time.
+- Allowed calls print nothing; the gate never emits `permissionDecision: "allow"`.
+
+**Failure policy.** Fails **closed** for a call classified as a merge (any error after
+classification denies with `merge-gate internal error`, and so does an error before it
+when the raw payload carries a merge marker), and open for everything else. There is no
+off switch.
+
+**settings.json ask rules are a separate decision.** The gate does not remove the
+`Bash(gh pr merge:*)` and `Bash(gh api *pulls/*/merge*)` ask rules. While they exist,
+every Bash merge still prompts the owner, because Claude Code evaluates ask rules
+regardless of a hook's result. Removing them is an owner decision, taken separately.
+
 ### Model tier (`lane-model-gate.py`)
 
 No lane may run on the frontier-tier model alias except the configured verifier lane
@@ -364,6 +422,9 @@ a T3 table: writers, panels, reviewers and swarm workers go through `delegate_ta
 model-sheet models; `claude-scout` / `claude-reader` Agent lanes handle quick read-only
 lookups and digests. Terminal sessions (no `T3CODE_THREAD_ID`) get today's lane table.
 
+`merge-gate.py` has no subagent or `delegate_task` child exemption: a child has no owner
+message of its own, so it cannot merge until the owner's message is in its own transcript.
+
 ## Crew config
 
 `routing-table.py` and `lane-model-gate.py` read lane names from
@@ -398,7 +459,8 @@ Defaults:
 
 ## Off switches
 
-Each gate can be disabled independently, per session:
+Each gate except `merge-gate.py` (no off switch) can be disabled independently, per
+session:
 
 - `CLAUDE_DELEGATION_GATE=off`
 - `CLAUDE_READ_BUDGET=off`

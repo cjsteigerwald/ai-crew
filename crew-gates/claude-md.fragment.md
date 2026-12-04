@@ -103,6 +103,25 @@ Claude provider (they can resolve to Fable unnamed). Fails open, off switch
 
 Every dispatch names its lane with a one-line justification.
 
+## PR merges need the owner's authorization
+
+`merge-gate.py` (PreToolUse on `Bash` and T3's `pull_request_merge`) blocks any PR merge —
+`gh pr merge`, `gh api .../pulls/N/merge`, a graphql merge mutation, the T3 merge tool —
+unless the owner's latest genuine message in this session authorizes that PR. A line of
+it authorizes when the whole trimmed line, case-insensitive, is
+`merge <refs>[ when green][.!]`, where `<refs>` is one or more of `#N` or `owner/name#N`
+separated by spaces, commas or `and`. Prose (`looks good`, `don't merge #74`) does not;
+nor does a message another agent sent (`[T3 Code: the agent in T3 thread ...`) or a task
+notification. Name the PR number in every merge call (`gh pr merge 74 -R owner/repo`); a
+merge with none, or one wrapped in `bash -c` / `eval` / `xargs`, is denied. With `when
+green` the gate checks `gh pr checks N --required` (all checks when none are required):
+every check must be `pass` or `skipping`, else wait and retry; `--auto` /
+`auto: true` skips that check. T3 `stack: true` is denied: merge one PR at a time. Fails
+closed for merges (an error denies), open for everything else; no off switch. Removing
+the settings.json ask rules `Bash(gh pr merge:*)` and `Bash(gh api *pulls/*/merge*)` is a
+separate owner decision: while they exist every Bash merge still prompts, because Claude
+Code evaluates ask rules regardless of a hook's result.
+
 ## Review tier — check in order, first match wins
 
 Tier review effort to blast radius:

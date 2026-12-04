@@ -27,6 +27,18 @@ else
 fi
 echo
 
+echo "== test_merge_gate.py =="
+mg_out="$(python3 -m unittest discover -s "$HERE" -p 'test_merge_gate.py' 2>&1)"
+rc=$?
+printf '%s\n' "$mg_out" | tail -3
+if [ "$rc" != 0 ] || printf '%s' "$mg_out" | grep -q 'skipped='; then
+  echo "  FAIL  merge-gate unittest suite"
+  fail=1
+else
+  echo "  PASS  merge-gate unittest suite"
+fi
+echo
+
 echo "== test_lane_model_gate.py =="
 lm_out="$(python3 -m unittest discover -s "$HERE" -p 'test_lane_model_gate.py' 2>&1)"
 rc=$?
@@ -50,10 +62,18 @@ for event in data.get("hooks", {}).values():
     for entry in event:
         for h in entry.get("hooks", []):
             cmds.append(h.get("command", ""))
-ok = len(cmds) == 5
+ok = len(cmds) == 6
 import re
 lmg = [e.get("matcher", "") for e in data["hooks"].get("PreToolUse", [])
        if any("lane-model-gate.py" in h.get("command", "") for h in e.get("hooks", []))]
+mgg = [e.get("matcher", "") for e in data["hooks"].get("PreToolUse", [])
+       if any("merge-gate.py" in h.get("command", "") for h in e.get("hooks", []))]
+for tool, want in (("Bash", True), ("mcp__t3-code__pull_request_merge", True),
+                   ("mcp__t3-code__pull_request_read", False), ("Read", False),
+                   ("mcp__t3-code__pull_request_merge_x", False)):
+    if len(mgg) != 1 or bool(re.search(mgg[0], tool)) != want:
+        ok = False
+        print(f"FAIL: merge-gate matcher {mgg} {'misses' if want else 'matches'} {tool}")
 for tool, want in (("Agent", True), ("Task", True), ("mcp__t3-code__delegate_task", True),
                    ("mcp__t3-code__t3_thread_launch", True),
                    ("mcp__t3-code__create_threads", True), ("TaskCreate", False),
@@ -75,7 +95,7 @@ for c in cmds:
 sys.exit(0 if ok else 1)
 PY
 then
-  echo "  PASS  hooks.json valid, all 5 commands reference existing files"
+  echo "  PASS  hooks.json valid, all 6 commands reference existing files"
 else
   echo "  FAIL  hooks.json"
   fail=1
