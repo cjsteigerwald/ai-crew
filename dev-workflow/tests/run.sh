@@ -173,6 +173,30 @@ else
   fail "test-plan-conformance-sh.sh reported a failure (see above)"
 fi
 
+echo "== intake-lock.sh behavior =="
+
+if bash "$HERE/test-intake-lock-sh.sh"; then
+  :
+else
+  fail "test-intake-lock-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-covers.sh behavior =="
+
+if bash "$HERE/test-intake-covers-sh.sh"; then
+  :
+else
+  fail "test-intake-covers-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-coverage.sh behavior =="
+
+if bash "$HERE/test-intake-coverage-sh.sh"; then
+  :
+else
+  fail "test-intake-coverage-sh.sh reported a failure (see above)"
+fi
+
 echo "== review-policy skill =="
 
 # Content pin on the skill BODY (everything after the frontmatter's closing

@@ -142,12 +142,13 @@ Design: <sketch path / none>. Phases: <phase list path / single phase>.
 - Tests: <file or test name>: <what it proves>
 - Live check: <command, request or UI step>; pass when <exact output or state>
 - Perf: <metric, probe, threshold> / n/a: <reason>
-- AC map: <AC-n>: <which check proves it> (<automated command / manual by user / post-merge>)
+- AC map: <AC-n>: <which check proves it> (<automated command / manual by user / post-merge>); <AC-m>: ...
 
 ## Coverage check
-Every active AC in exactly one slice, proved by a check in its Verification block; deferred and
-dropped AC in none: <pass / what fails>
+<the first line of intake-coverage.sh: PASS, or FAIL and what fails>
 ```
+
+`scripts/intake-coverage.sh` parses these lines (rules in its header); list AC ids singly, no ranges.
 
 `dev-workflow/scripts/plan-conformance.sh <plan.md> <amendments.md|-> <worktree> <base> <head>`
 checks a diff against this plan: each `## S<id>:` heading starts a slice, and its `Files:` and
