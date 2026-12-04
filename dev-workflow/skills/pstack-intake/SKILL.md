@@ -131,7 +131,9 @@ log lines you produced.
 - **After Approval** (step 6, item 6), only three kinds of question reach the user: a
   **deviation** batch (step 8, **Plan conformance**); a blocker the run cannot pass alone (a
   stop-and-ask this skill names, such as a **Worktree identity** mismatch, a second PR, a
-  Prohibited playbook or a Non-skippable stop); and external writes. Step 11 asks all of its
+  Prohibited playbook, a Non-skippable stop, or a step a helper returned because it raises an
+  approval prompt: name the gate and the exact command, and after a yes say the user must
+  approve that prompt where it appears); and external writes. Step 11 asks all of its
   offers as ONE multi-select question, one option per offer, which is the one exception to
   the 2-3 options rule. A question poteto-mode or a helper raises from step 7
   on reaches the user only when it is one of these kinds. Otherwise this thread answers it
@@ -592,7 +594,10 @@ inside each slice's Files and Tests paths in plan.md and the paths Amendments al
 it. A file outside them, or behaviour the plan does not name, is a deviation: do not make
 it; stop and return it (path or behaviour, slice, why it seems needed). Restoring a path
 to its base content because the fix round asks for that revert is not a deviation. This
-overrides poteto-mode's "make any choice you can undo". Put these limits in every helper brief.
+overrides poteto-mode's "make any choice you can undo". Before any step known to raise an
+approval prompt (a hook or permission rule that answers ask, such as a terraform/tofu
+apply or destroy), do not run it: stop and return the gate and the exact command, since a
+prompt in a helper stalls unseen. Put these limits in every helper brief.
 Return: PR URL; head SHA; commits; the playbook chosen; per AC, evidence (command plus one
 output line); per planned check, its result (command plus one output line, or "not run" /
 "replaced by <check>: <why>"); review rows (reviewer, verdict, head); the dispatch ledger
