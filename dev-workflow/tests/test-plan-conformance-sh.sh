@@ -295,13 +295,29 @@ expect_rc backslash-lookalike 1
 expect_line backslash-lookalike '^FAIL OUT_OF_PLAN lit/ab '
 expect_line backslash-lookalike '^FAIL OUT_OF_PLAN app/.i/page\.tsx '
 
-# --- a file added then removed on the branch is still reported ------------------
-new_case addrm; write_plan; standard_commits
-commit_files S1 "add tmp" tmp.sh
-git -C "$REPO" rm -q tmp.sh; git -C "$REPO" commit -q -m "rm tmp" -m "Slice: S1"
+# --- a deviation reverted by a later commit warns and passes --------------------
+# added then removed, and an existing unplanned file edited then restored
+new_case reverted; write_plan; standard_commits
+commit_files S1 "add tmp" tmp.sh README
+add_sha="$(git -C "$REPO" rev-parse --short HEAD)"
+git -C "$REPO" rm -q tmp.sh; echo base > "$REPO/README"; git -C "$REPO" add README
+git -C "$REPO" commit -q -m "revert tmp" -m "Slice: S1"
 run -
-expect_rc addrm 1
-expect_line addrm '^FAIL OUT_OF_PLAN tmp\.sh '
+expect_rc reverted 0
+expect_line reverted "^plan-conformance: PASS 0 deviations @$HEAD_SHA\$"
+expect_line reverted "^WARN REVERTED tmp\.sh \(commit $add_sha\)\$"
+expect_line reverted "^WARN REVERTED README \(commit $add_sha\)\$"
+expect_no_line reverted '^FAIL '
+
+# --- a deviation only partly reverted still fails --------------------------------
+new_case unreverted; write_plan; standard_commits
+commit_files S1 "add tmp" tmp.sh README
+git -C "$REPO" rm -q tmp.sh; git -C "$REPO" commit -q -m "rm tmp only" -m "Slice: S1"
+run -
+expect_rc unreverted 1
+expect_line unreverted '^plan-conformance: FAIL 1 deviations '
+expect_line unreverted '^FAIL OUT_OF_PLAN README \(commit [0-9a-f]+, Slice: S1\)$'
+expect_line unreverted '^WARN REVERTED tmp\.sh '
 
 # --- a wrapped trailer value is not a valid slice -------------------------------
 new_case wrap; write_plan; standard_commits

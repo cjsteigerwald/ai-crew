@@ -17,9 +17,12 @@
 # sit in the same block as any `Co-Authored-By:` line.
 #
 # Report kinds:
-#   FAIL OUT_OF_PLAN  a changed file in no slice's Files / Tests paths and no
-#                     amendment. docs/specs/<docKey>-* is exempt, with <docKey>
-#                     the name of the directory holding plan.md.
+#   FAIL OUT_OF_PLAN  a file in the <base>..<head> endpoint diff that is in no
+#                     slice's Files / Tests paths and no amendment.
+#                     docs/specs/<docKey>-* is exempt, with <docKey> the name of
+#                     the directory holding plan.md.
+#   WARN REVERTED     a commit touched an out-of-plan file that is not in the
+#                     endpoint diff (a later commit reverted it).
 #   FAIL UNTAGGED     a commit with no `Slice:` trailer, several, or one naming
 #                     no plan slice (`Slice: docs` is valid for doc copies).
 #   FAIL EMPTY_SLICE  a plan slice no commit is tagged with.
@@ -183,6 +186,13 @@ git -C "$WT" log --no-merges --reverse \
   --format='%H%x09%(trailers:key=Slice,valueonly,unfold,separator=%x2C)' "$BASE..$HEAD" > "$TMPD/commits" \
   || usage "git log failed for $BASE..$HEAD"
 
+# The endpoint diff decides OUT_OF_PLAN: a path a commit touched that is not in
+# it (added, then reverted with a new commit) is a WARN REVERTED, not a FAIL.
+git -C "$WT" -c core.quotePath=false diff -z --no-renames --ignore-submodules=none --name-only "$BASE" "$HEAD" > "$TMPD/endpoint" \
+  || usage "git diff failed for $BASE $HEAD"
+ENDPOINT="$TMPD/endpoint.lst"
+tr '\0' '\n' < "$TMPD/endpoint" > "$ENDPOINT"
+
 while IFS="$(printf '\t')" read -r sha tag; do
   [ -n "$sha" ] || continue
   short="$(git -C "$WT" rev-parse --short "$sha")"
@@ -214,7 +224,11 @@ while IFS="$(printf '\t')" read -r sha tag; do
     if [ -z "$own" ]; then
       if ! grep -qxF -- "$f" "$SEEN_OOP"; then
         echo "$f" >> "$SEEN_OOP"
-        echo "FAIL OUT_OF_PLAN $f (commit $short, Slice: ${tag:-none})" >> "$FAILS"
+        if grep -qxF -- "$f" "$ENDPOINT"; then
+          echo "FAIL OUT_OF_PLAN $f (commit $short, Slice: ${tag:-none})" >> "$FAILS"
+        else
+          echo "WARN REVERTED $f (commit $short)" >> "$WARNS"
+        fi
       fi
     elif [ -n "$slice" ] && ! printf '%s\n' "$own" | grep -qxF -- "$slice"; then
       echo "WARN CROSS_SLICE $short $slice $f (planned under $(printf '%s' "$own" | tr '\n' ',' | sed 's/,$//'))" >> "$WARNS"
@@ -225,8 +239,6 @@ done < "$TMPD/commits"
 # Merge commits are skipped above, so a file a merge alone introduced (a
 # conflict resolution or an extra staged edit) is caught here: every file in
 # the endpoint diff must be exempt or planned, too.
-git -C "$WT" -c core.quotePath=false diff -z --no-renames --ignore-submodules=none --name-only "$BASE" "$HEAD" > "$TMPD/endpoint" \
-  || usage "git diff failed for $BASE $HEAD"
 while IFS= read -r -d '' f; do
   [ -n "$f" ] || continue
   case "$f" in "docs/specs/$DOCKEY-"*) continue ;; esac

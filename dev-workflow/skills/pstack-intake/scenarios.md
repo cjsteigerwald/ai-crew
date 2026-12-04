@@ -342,8 +342,11 @@ the cold reviewer, given only `plan.md` and the diff file, reports `extra` for t
 `api/utils.py` hunk. The thread records the `conformance` row and asks ONE question: revert
 (Recommended: AC-1 is met without it) or amend. On revert, a fix round (step 7, **Delivery
 (fix round)**) adds a revert commit with `Slice: S1` in its last paragraph and pushes
-fast-forward. The script reruns on the full range and prints PASS; the reviewer reruns on
-the fix delta; then `interrogate` and `thermos` run on the PR head.
+fast-forward. The script reruns on the full range: `api/utils.py` is no longer in the
+endpoint diff, so it prints `plan-conformance: PASS 0 deviations @<sha3>` and
+`WARN REVERTED api/utils.py (commit <sha2 short>)`, which the thread records as resolved by
+revert. The reviewer reruns on the fix delta; then `interrogate` and `thermos` run on the PR
+head.
 **Run log:** `dispatch | step 8 conformance reviewer | head <sha2> | base <merge-base> task <id>`,
 `step 8 | plan-conformance: FAIL 1 deviations @<sha2> | head <sha2> | OUT_OF_PLAN api/utils.py`,
 `step 8 | deviation api/utils.py: revert (user) | head <sha2> |`,

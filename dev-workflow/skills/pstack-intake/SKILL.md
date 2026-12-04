@@ -649,7 +649,9 @@ they would review. After `git -C <worktree> fetch origin`, take `<head>` = the P
    - A `missing` item or `EMPTY_SLICE` is unbuilt plan work: a fix round builds it, unless the
      owner drops it, which is a requirements change.
    - WARN lines (`CROSS_SLICE`, `UNTOUCHED`) are dispositioned like review findings: fixed or
-     accepted with a reason.
+     accepted with a reason. `REVERTED` marks an out-of-plan path a later commit undid; the
+     script judges `OUT_OF_PLAN` on the endpoint diff, so a revert clears it. Record it as
+     resolved by revert, with the commit it names.
    Then rerun the script, and the reviewer on the fix delta only. The tier reviewers start
    once the script prints PASS and the reviewer reports no `extra` or `missing`.
 
