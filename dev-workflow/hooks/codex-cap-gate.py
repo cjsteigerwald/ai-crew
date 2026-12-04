@@ -233,7 +233,7 @@ def main():
         ledger_error(str(exc) or type(exc).__name__)
         return 0
 
-    if decision != "deny":                 # allow, override, or an older row's ask
+    if decision != "deny":                 # allow or override
         return 0
     emit("deny", f"codex-cap-gate: the Codex cap is reached: this would be round {n + 1} for {key} "
                  f"(cap {rl.CAP}, counted across sessions in this clone's review ledger); not counted. "

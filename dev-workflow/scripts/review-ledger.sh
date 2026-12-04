@@ -19,7 +19,8 @@
 #         cannot see). Prints "<allow|override|deny> <count> <tool_use_id>":
 #         allow below --cap (default 3); at or above it, override (row kept
 #         with "reason": <reason>) with --override, else deny with nothing
-#         written. Rows written before 0.2.18 may carry "ask". Without --id an id
+#         written. Rows written before 0.2.18 may carry "ask"; re-recording
+#         such an id answers deny, or with --override converts the row. Without --id an id
 #         gen:cli:<ts>:<hash> is generated (id_source generated). An id already
 #         in the key's current generation is not counted again.
 # link    copies <from-key>'s current-generation rows into <to-key>'s current
