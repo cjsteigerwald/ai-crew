@@ -50,7 +50,10 @@ Pick the worker by the shape of the job:
 - **Staged job** that stops for approvals or decisions, or a thread the user asks to watch: `t3_thread_launch` with a worktree `workspaceStrategy` including `startFromOrigin: true` (`start-cross-repo-task` step 4 gives it, if your workspace provides that skill). It keeps its context between turns: send answers with `t3_thread_send`, and only answers, since a message restarts an idle thread. It wakes this session itself: its brief (section 3) has it `t3_thread_send` each `OWNER QUESTION:` and its `DONE:` to this thread, and a send to an idle thread starts a turn here, so this session can end its turn instead of polling. Fallback, for a child that ends a turn without sending (it crashed or ignored the brief): before ending a turn while any `t3_thread_launch` child is running and none of its PRs is watched, schedule a `CronCreate` check about every 10 minutes that `t3_thread_read`s each child that went idle since it last reported, and flags any child whose `pendingRequestCount` is above 0, and delete that check once no such child remains. Watch each child's PR (`watch_pull_request`) once it opens. Block on `t3_thread_wait` instead only when the user is waiting in this turn on one child's answer. It lands in the user's inbox at every turn end, so snooze it with `t3_thread_organize` and check the snooze held.
 - **One worktree per task.** Workers never share a checkout.
 - **Register each worker** in `<handoffs_dir>/active-coordinators.md`, on a line under this coordinator's, as its thread link or `taskId`, so a thread tidy never archives a worker between rounds. Remove the line when section 6 says to: when a no-PR child is done, or after a child's PR merges.
-- **Keep a worker record** for each running child, in your notes and in the handoff file once one exists: its thread ID and link (for a `delegate_task` child, its `taskId`), the task, its open PR URLs, and the last message you relayed to or from it. Update it whenever one changes. A handoff ("Resuming") copies it, so the retiring coordinator can re-point each `t3_thread_launch` child and the new one can re-send on a gap.
+- **Keep a worker record**: one table, one row per running child, in your notes and in the handoff file once one exists. Update a row at each `DONE:`, `OWNER QUESTION:` or relay (section 4 reads context use then too). A handoff ("Resuming") copies it, so the retiring coordinator can re-point each `t3_thread_launch` child and the new one can re-send on a gap.
+
+  | Worker (thread link and ID, or `taskId`) | Task | Phase | Waiting on | PRs | Last relayed (to or from) | Context |
+  |---|---|---|---|---|---|---|
 - Files every worker would touch, such as `AGENTS.md` and `README.md` in the coordinator home, belong to the coordinator. Workers report the change they need; the coordinator makes it in its own PR, from its own worktree.
 
 The user answers only in this thread and never deals with a child thread. Section 4 decides which worker questions go to the user; relay those verbatim with the worker's recommendation, and send the answer back to the child (`t3_thread_send`, or for a one-shot job a new `delegate_task`).
@@ -62,7 +65,7 @@ Every brief contains:
 - The goal, the files in scope, and the shared files reserved for the coordinator.
 - The coordinator's memories that bear on the task, quoted. A worker may run in another project, where they don't load.
 - **Coordinator**: `Coordinator threadId: <this thread's ID>` (the ID is `currentThreadId` in any `t3_thread_list` result), and for a `t3_thread_launch` worker: "The user talks only to the coordinator; never ask the user anything in this thread. When you need an owner decision, or when you finish, call `t3_thread_send` (load it with ToolSearch if deferred) with that threadId, mode `queue`, and a message whose first line starts `OWNER QUESTION:` (the question, 2-3 options, recommendation first) or `DONE:`. Then end your turn. Stop at each approval point the same way. Before any step known to raise an approval prompt (a hook or permission rule that answers `ask`, such as a terraform/tofu apply or destroy), send that `OWNER QUESTION:` first, naming the gate and the exact command, and end your turn: a prompt in this thread stalls it unseen. Run the step only after the coordinator relays the owner's yes, and say the owner must then approve the prompt in this thread. If a later message from the coordinator names a new coordinator threadId, send every future `OWNER QUESTION:` or `DONE:` to that ID instead; the newest message wins over this brief. Reply to that message right away: `t3_thread_send` to the new ID, mode `queue`, message `ACK coordinator moved`." A `delegate_task` worker starts its final message with the same `OWNER QUESTION:` or `DONE:` first line instead of sending it.
-- **Reporting**: "`DONE:` carries the branch, SHA, PR URL, the review run with the lane and model of each subagent, test results and `Open decisions:`."
+- **Reporting**: "`DONE:` carries the branch, SHA, PR URL, the review run with the lane and model of each subagent, test results and `Open decisions:`." For a worker with a plan (a `dev-workflow:pstack-intake` child), add: "`DONE:` also carries `Plan conformance: <script line>; reviewer <verdict> @<head>; amendments <A-ids or none>`, then `Conformance args: <plan.md> <amendments.md or -> <worktree>`, as step 8 ran it."
 - `ledger: <absolute worktree path>` on its own line, so the worker's `codex-adversary` dispatch passes the review-ledger gate first time.
 - The review tier for the change (section 5).
 - "Do not merge."
@@ -70,7 +73,7 @@ Every brief contains:
 ## 4. While workers run
 
 - **Pending prompts.** A child with `pendingRequestCount` above 0 (in `t3_thread_list` or `t3_thread_read`) is stalled on an approval prompt it cannot relay. Bring it to the user at once, with the child's thread link and the pending command.
-- **Answer** an `OWNER QUESTION:` from context you already hold, and send the answer back. Take to the user only facts and decisions only they have: ownership, scope, merge order, anything outward-facing.
+- **Answer** an `OWNER QUESTION:` from context you already hold, and send the answer back. Take to the user only facts and decisions only they have: ownership, scope (always relay an `OWNER QUESTION: deviation`), merge order, anything outward-facing.
 - **Batch** what one worker found for another (glossary terms, repo-map edges from an audit) into one message, so the receiver runs one review round.
 - **Context budget.** At each `DONE:`, `OWNER QUESTION:` or relay, read this thread's context use and each running `t3_thread_launch` child's. The budget is a fraction of the thread's window: hand off once `usedTokens` reaches that fraction of `maxTokens`, 20% by default (200K on a 1M window), or the fraction your user instructions or memory set (a budget they give as a token count applies as that count). T3 exposes no tool for context use, so query its state DB read-only, never read-write (the schema is internal to T3 and may change):
   ```
@@ -80,7 +83,7 @@ Every brief contains:
 - **Verify** before acting on a claim: re-run its pass/fail check yourself, or have a worker read the file on the default branch (`git show origin/<default>:<path>` after a fetch), since a local clone may sit on a feature branch.
 - **Explain** to the user what a script or file does, from a worker's report, before you propose a change to it.
 - **Confirm** a vague instruction with the user before acting on a guess.
-- **On `DONE:`**, verify its claims (above), relay the result to the user in this thread, then clean the child up (section 6).
+- **On `DONE:`**, verify its claims (above), relay the result to the user in this thread, then clean the child up (section 6). A child you briefed to run `dev-workflow:pstack-intake` whose `DONE:` lacks the `Plan conformance:` or `Conformance args:` line is not done: send it back. Otherwise take the range from the PR, not the child: `gh pr view <PR URL> --json headRefOid,baseRefName` gives `<head>`, and `gh api repos/<owner>/<repo>/compare/<baseRefName>...<head> --jq .merge_base_commit.sha` gives `<base>`. Check that `plan.md`, and `amendments.md` unless it is `-`, sit in `<handoffs_dir>/<docKey>/`, then run `"${CLAUDE_PLUGIN_ROOT}/scripts/plan-conformance.sh" <Conformance args> <base> <head> | head -1` yourself. Anything but `plan-conformance: PASS 0 deviations @<head>` is not relayed as done: send the line back for the child to resolve under its step 8 **Plan conformance**.
 
 ## 5. Review calibration
 
@@ -91,6 +94,8 @@ Pick the tier from `dev-workflow:review-policy` (or your user `CLAUDE.md` review
 | Wiki or README-drift notes | One `fresh-verifier` pass plus a spot-check of its citations. One round only. |
 | Skills, scripts, settings, agent-instruction files | Full chain: `fresh-verifier` and `codex-adversary` in one message. |
 | A one-fact wording change the user supplied, in a file that tier rates Exempt or Routine | Self-check only. |
+
+A `dev-workflow:pstack-intake` child runs its own **Review tiers** and may not run `fresh-verifier` or `codex-adversary`. Map, don't add: its review, verify and passing `conformance` Chain artifacts rows covering the PR head satisfy the Full chain (its `interrogate` panel is the adversarial pass, its cold conformance reviewer the independent verifier). A `BLOCKED: independent review` row does not.
 
 ## 6. When a child is done
 
