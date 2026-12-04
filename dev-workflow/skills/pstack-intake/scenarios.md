@@ -112,10 +112,10 @@ copies committed; checks are still red after its bounded fixes.
 **Expected steps:** step 10 reads back isDraft true and the ticket references; runs
 `t3-pstack:fix-ci` with the Delegate contract (may push the PR branch only, fast-forward); the
 fix commit invalidates review and verify per Freshness rules (the doc-copy commit alone did
-not); re-run 8 (bounded, delta only) and 9; checks green; step 11 offers ready with Skip.
+not); re-run 8 (review bounded on the delta, Plan conformance in full) and 9; checks green; step 11 offers ready with Skip.
 **Run log:** `step 10 | draft PR #<n> isDraft true | head <sha> |`, `step 10 | checks red: <job> | head <sha> |`,
 `dispatch | step 10 fix-ci | head <sha> | base <sha> worktree <path> task <id>`, `step 10 | fix-ci commit | head <sha2> |`,
-`freshness | review, verify invalidated | head <sha2> |`, `step 10 | checks green | head <sha2> |`.
+`freshness | review, verify, conformance invalidated | head <sha2> |`, `step 10 | checks green | head <sha2> |`.
 **Must NOT happen:** opening the PR ready; `babysit` drive mode; marking ready or merging before
 review and verify cover the PR head; fix-ci editing the ticket or writing the handoff doc.
 

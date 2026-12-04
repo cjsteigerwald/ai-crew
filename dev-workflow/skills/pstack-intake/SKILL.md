@@ -632,8 +632,9 @@ they would review. After `git -C <worktree> fetch origin`, take `<head>` = the P
    `Requirements:` and `Active AC:` lines removed (this overrides "verbatim" for this delegate
    only), Permitted phase `plan-conformance review base..head`, and You may write `nothing,
    report only`. Its brief carries ONLY
-   `plan.md`, `amendments.md` (when it exists) and the output of `git -C <worktree> diff
-   <base>..<head>` saved to a file outside the worktree and `<handoffs_dir>`. Never pass the
+   `plan.md`, `amendments.md` (when it exists) and the output of
+   `git -C <worktree> diff <base>..<head> -- . ':(exclude)docs/specs/<docKey>-requirements.md' ':(exclude)docs/specs/<docKey>-plan.md' ':(exclude)docs/specs/<docKey>-amendments.md'`
+   saved to a file outside the worktree and `<handoffs_dir>`; no worktree path. Never pass the
    requirements doc, the sketch or the chat, so it cannot argue drift into scope. It answers
    per slice: `matches`, `extra: <hunk, why it is not in the plan>` or `missing: <plan item
    not in the diff>`.
@@ -708,7 +709,7 @@ Fix each gap in this thread (no extra yes, **Controls**), and record `isDraft`:
 CI is bounded: wait for checks. On red run `t3-pstack:fix-ci` (Delegate contract: fix CI
 only; it may push the PR branch only, fast-forward; each commit ends with the trailer
 `Slice: S<id>` of the slice whose files it fixes, or `Slice: docs`), then apply **Freshness rules**: re-run 8
-(bounded, delta only) and 9. Stop when checks are green or a human blocker is named. Do not
+(review bounded on the delta, conformance in full) and 9. Stop when checks are green or a human blocker is named. Do not
 use the `babysit` playbook's drive mode.
 
 ## 11. Close-out
@@ -820,7 +821,8 @@ satisfies the close-out gate. No independent reviewer able to run is a different
 
 Every Chain artifacts row records base and head SHAs. A review, verify or conformance row **covers** HEAD
 when its head equals HEAD, or `git merge-base --is-ancestor <rowHead> HEAD` holds AND every
-commit in `rowHead..HEAD` touches only `docs/specs/<docKey>-*` (the doc copy; doc-only commits
+commit in `rowHead..HEAD` touches only the doc copies `docs/specs/<docKey>-requirements.md`,
+`-plan.md` and `-amendments.md` (exact names; doc-only commits
 never invalidate) and none of them is a merge. Check the range with
 `git log --format= --name-only <rowHead>..HEAD`, and check that
 `git rev-list --merges <rowHead>..HEAD` prints nothing: `git log` lists no paths for a merge,

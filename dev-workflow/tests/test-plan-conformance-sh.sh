@@ -295,6 +295,16 @@ expect_rc backslash-lookalike 1
 expect_line backslash-lookalike '^FAIL OUT_OF_PLAN lit/ab '
 expect_line backslash-lookalike '^FAIL OUT_OF_PLAN app/.i/page\.tsx '
 
+# --- only the three exact doc copies are exempt, not the docs/specs/<docKey>- prefix
+new_case docprefix; write_plan; standard_commits
+commit_files docs "copies" docs/specs/demo-key-requirements.md docs/specs/demo-key-amendments.md docs/specs/demo-key-tools/run.sh docs/specs/demo-key-notes.md
+run -
+expect_rc docprefix 1
+expect_line docprefix '^plan-conformance: FAIL 2 deviations '
+expect_line docprefix '^FAIL OUT_OF_PLAN docs/specs/demo-key-tools/run\.sh '
+expect_line docprefix '^FAIL OUT_OF_PLAN docs/specs/demo-key-notes\.md '
+expect_no_line docprefix 'OUT_OF_PLAN docs/specs/demo-key-(requirements|amendments)\.md'
+
 # --- a deviation reverted by a later commit warns and passes --------------------
 # added then removed, and an existing unplanned file edited then restored
 new_case reverted; write_plan; standard_commits
