@@ -1,0 +1,156 @@
+# pstack intake: validate (steps 8-10)
+
+Part of [pstack-intake](../SKILL.md). Read the router first; read this file whole before acting in this stage.
+
+## 8. Review by tier
+
+**Plan conformance** runs first, before the tier reviewers, because a revert changes the diff
+they would review. After `git -C <worktree> fetch origin`, take `<head>` = the PR head and
+`<base>` = `git -C <worktree> merge-base origin/<default> <head>`. `<amendments>` is
+`<handoffs_dir>/<docKey>/amendments.md` when it exists, otherwise `-`.
+1. **Script** (no model): run
+   `<conformance script> <handoffs_dir>/<docKey>/plan.md <amendments> <worktree> <base> <head>`,
+   where `<conformance script>` is `<pstack-intake path>` with `skills/pstack-intake/SKILL.md`
+   replaced by `scripts/plan-conformance.sh`. Its first line is the verdict
+   (`plan-conformance: PASS|FAIL <n> deviations @<sha>`); exit 2 is a usage error to fix, never
+   a pass.
+2. **Cold reviewer:** one `delegate_task`, report only, pre-dispatch record, medium effort,
+   on a target from another model family than the step 7 helpers. With no such target, the
+   row is `BLOCKED: independent review`. It gets the Delegate contract with its
+   `Requirements:` and `Active AC:` lines removed (this overrides "verbatim" for this delegate
+   only), Permitted phase `plan-conformance review base..head`, and You may write `nothing,
+   report only`. Its brief carries ONLY
+   `plan.md`, `amendments.md` (when it exists) and the output of
+   `git -C <worktree> diff <base>..<head> -- . ':(exclude)docs/specs/<docKey>-requirements.md' ':(exclude)docs/specs/<docKey>-plan.md' ':(exclude)docs/specs/<docKey>-amendments.md'`
+   saved to a file outside the worktree and `<handoffs_dir>`; no worktree path. Never pass the
+   requirements doc, the sketch or the chat, so it cannot argue drift into scope. It answers
+   per slice: `matches`, `extra: <hunk, why it is not in the plan>` or `missing: <plan item
+   not in the diff>`.
+3. Record a `conformance` Chain artifacts row: base, head, the script's first line, the
+   reviewer's verdict, and the amendments.md sha256 (first 12 hex) or `none`.
+4. **Resolve.** Every FAIL line and every `extra` is a deviation; each is reverted or amended,
+   never left. Ask ONE question per batch of deviations (**Controls**): revert (Recommended
+   when the slice's AC are met without it) or amend. A coordinator's child sends
+   `OWNER QUESTION: deviation` instead, since scope belongs to the owner.
+   - **Revert:** a fix round (step 7) with new commits, never a force-push.
+   - **Amend:** this thread appends `A-<n>: S<id> +<path or behaviour>: <why> (owner, <date>)`
+     to `amendments.md`, written from the skeleton in [template.md](../template.md) on the first
+     approval. An `UNTAGGED` commit already pushed gets
+     `A-<n>: commit <sha> Slice: <S<id>|docs>: <why> (owner, <date>)`, since history is never
+     rewritten. Copy the file into the PR as `docs/specs/<docKey>-amendments.md` (a
+     `Slice: docs` commit, step 10's **Doc copy** rule). An amendment that changes an AC is a
+     requirements change: apply **Freshness rules**.
+   - A `missing` item or `EMPTY_SLICE` is unbuilt plan work: a fix round builds it, unless the
+     owner drops it, which is a requirements change.
+   - WARN lines (`CROSS_SLICE`, `UNTOUCHED`) are dispositioned like review findings: fixed or
+     accepted with a reason. `REVERTED` marks an out-of-plan path a later commit undid; the
+     script judges `OUT_OF_PLAN` on the endpoint diff, so a revert clears it. Record it as
+     resolved by revert, with the commit it names.
+   Then rerun the script, and the reviewer on the full `<base>..<head>` diff (a delta alone
+   cannot show that every slice is built). The tier reviewers start
+   once the script prints PASS and the reviewer reports no `extra` or `missing`.
+
+Pick the tier from **Review tiers** on the actual diff
+(`git -C <worktree> merge-base origin/<default> HEAD` to the PR head). For each reviewer the
+tier requires, take poteto-mode's review row. Run that reviewer yourself on the PR diff
+(Delegate contract, report only, pre-dispatch record) when its row is missing or does not
+cover the PR head (**covers**, Freshness rules). Disposition every finding: fixed, accepted
+with a reason, or deferred to a ticket (a live yes). Fixes go back through poteto-mode (step 7,
+fix round); then a bounded re-review of the fix delta only. Record each review row with base
+and head.
+
+## 9. Verify AC
+
+`git -C <worktree> fetch origin`; the worktree's HEAD must equal the PR head, otherwise stop
+and ask. Run the repo checks once per verify pass. For each active AC, run the planned checks
+its slice's Verification block maps to it, by its verification method; poteto-mode's evidence
+is input, not proof. Record the result `verified / failed / unverified / not delivered`,
+evidence (command plus one output line, or "user confirmed <date>" for manual), and head SHA in
+the Verification table. A planned check that was not run, or was replaced, is reported as such
+(with the replacement and why) and never silently passed. Post-merge AC are `unverified` with
+the reason. Never edit an AC to make it pass; a mismatch is a requirements change. Record
+`verify @<sha>`.
+
+## 10. Ship (draft)
+
+Read the PR back: `gh pr view <n> -R <owner>/<repo> --json url,isDraft,title,body,headRefName,baseRefName,headRefOid`.
+Fix each gap in this thread (no extra yes, **Controls**), and record `isDraft`:
+- **Draft:** not a draft: `gh pr ready <n> -R <owner>/<repo> --undo`. Head not
+  `<docKey lowercase>/main`, base not `<default>`, or a second PR from this run: stop and ask.
+- **Doc copy:** `docs/specs/<docKey>-requirements.md`, `docs/specs/<docKey>-plan.md` and,
+  when `amendments.md` exists, `docs/specs/<docKey>-amendments.md` must be at the PR head and
+  match the handoff copies, unless the repo's own rules say otherwise. Missing or stale: copy
+  them from `<handoffs_dir>/<docKey>/`, commit in the worktree with the trailer `Slice: docs`
+  and push (fast-forward). The copy is a
+  snapshot taken at PR time; the handoff doc stays authoritative.
+- **Body:** lists deferred and unverified AC and every skipped step.
+
+**Ticket references (required).** Fix the title and body when a reference is missing:
+- GitHub: one line per issue the PR touches. `Closes owner/repo#N` when the PR delivers all of
+  that issue's active AC. `Refs owner/repo#N` when it delivers part of them, or for a parent
+  whose other sub-issues are still open. Always use the full `owner/repo#N` form.
+- Jira: the key goes in the title. Put it after the conventional-commit prefix when the repo
+  requires one, e.g. `feat(scope): PROJ-571 add export`. The body links the issue URL. For a
+  large Jira item, the GitHub parent and each sub-issue (step 6, item 4) also get `Closes` /
+  `Refs` lines by the GitHub rule above.
+
+CI is bounded: wait for checks. On red run `t3-pstack:fix-ci` (Delegate contract: fix CI
+only; it may push the PR branch only, fast-forward; each commit ends with the trailer
+`Slice: S<id>` of the slice whose files it fixes, or `Slice: docs`), then apply **Freshness rules**: re-run 8
+(review bounded on the delta, conformance in full) and 9. Stop when checks are green or a human blocker is named. Do not
+use the `babysit` playbook's drive mode.
+
+## Review tiers
+
+First match wins, applied to the diff (or the planned change in step 6).
+
+| Tier | Matches | Diff reviewers |
+|---|---|---|
+| Exempt | docs or comments only, no behavioural or factual load | none |
+| Full | infra-as-code, CI/CD, auth or credentials, hooks or settings, agent / skill / command definitions; more than 3 files; more than 150 changed lines; a signature other files call | `t3-pstack:interrogate` + `t3-pstack:thermos`; add `t3-pstack:blast-radius` when a called signature changed |
+| Routine | everything else | `t3-pstack:interrogate` |
+
+pstack's minimum applies on top: `interrogate` runs on every feature / bug-fix / refactoring diff
+except a mechanical change (rename, dependency bump), which is recorded as such. Full tier also
+needs the plan pass from step 6. `interrogate` only reports; the disposition loop is intake's.
+Exempt tier, or a mechanical change in the Routine tier, records the review row `exempt (<reason>) @<head>`, which
+satisfies the close-out gate. No independent reviewer able to run is a different row:
+`BLOCKED: independent review`, which keeps steps 10-11 closed.
+
+## Freshness rules
+
+Every Chain artifacts row records base and head SHAs. A review, verify or conformance row **covers** HEAD
+when its head equals HEAD, or `git merge-base --is-ancestor <rowHead> HEAD` holds AND every
+commit in `rowHead..HEAD` touches only the doc copies `docs/specs/<docKey>-requirements.md`,
+`-plan.md` and `-amendments.md` (exact names; doc-only commits
+never invalidate) and none of them is a merge. Check the range with
+`git log --no-renames --format= --name-only <rowHead>..HEAD` (`--no-renames` lists a rename's
+source too, so a file renamed onto a doc-copy name fails), and check that
+`git rev-list --merges <rowHead>..HEAD` prints nothing: `git log` lists no paths for a merge,
+so any merge fails the range check. Run
+the ancestor check first: when it fails, the range check never runs and the row needs a full
+re-review. Use this one predicate wherever a row's coverage is judged (steps 8 and 11,
+Resume). The plan pass covers `plan.md` only while its sha256 matches the recorded one. A
+conformance row also needs the current `amendments.md` sha256 (or its absence) to match the
+recorded one: a new amendment changes what the script accepts, so the row reruns.
+
+- Any other commit after a review, verify or conformance row (fix, CI fix, rebase, squash)
+  invalidates it, whether or not the row head is an ancestor. Review reruns bounded on the
+  delta `rowHead..HEAD`; verify reruns on HEAD; conformance reruns the script and the cold
+  reviewer on the full `<base>..HEAD` range. Resume at the earliest invalidated stage and log a
+  `freshness` line.
+- A row head that is not an ancestor of HEAD is reported "not on branch", never a "behind"
+  count, and needs a fresh full review, not a delta. Otherwise report "N commits behind HEAD".
+- Apply this check on resume and after every tree change in the current run.
+- Marking ready, transitioning Jira, or closing the issue is blocked until a review row, a
+  verify row and a passing conformance row all cover the current PR head.
+- A requirements change (refetch diff, user edit, AC mismatch, poteto-mode stopping for scope)
+  reopens the affected checklist rows and invalidates the plan, tickets, and every later row
+  for the affected AC. Past step 7, first cancel poteto-mode's running helpers (`task_cancel`
+  each recorded or reported task) and confirm each with `task_status` (terminal, no
+  `hasPendingChildRuns`); log `freshness | helpers cancelled: <task ids> | head <sha> |`.
+  Then this thread updates the doc (Status Draft until the user OKs again, step 3 for the
+  affected rows), reruns **Sub-issues** (step 6, item 4) against the sub-issues that already
+  exist, the plan pass and Approval, and re-invokes poteto-mode with consolidated scope (step
+  7; **Delivery choice** picks its Delivery line). Commits already on the branch are amended or reverted with new commits,
+  never force-pushed.

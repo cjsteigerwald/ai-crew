@@ -1,0 +1,91 @@
+# pstack intake: close (steps 11-12)
+
+Part of [pstack-intake](../SKILL.md). Read the router first; read this file whole before acting in this stage.
+
+## 11. Close-out
+
+Blocked until a review row, a verify row and a conformance row (script PASS, reviewer
+`matches` for every slice) all cover the current PR head
+(`gh pr view <n> -R <owner>/<repo> --json headRefOid`), judged with **covers** (Freshness
+rules, stages/validate.md) after `git -C <worktree> fetch origin`. A row that fails the ancestor check needs a full
+re-review (step 8) and verify (step 9); one that fails only the range check needs the delta.
+A conformance row always reruns in full (step 8, **Plan conformance**).
+
+Then offer these in ONE multi-select question (**Controls**), each option skippable: mark the PR ready; once it is ready and CI is green, merge it (live
+yes; only when step 3 recorded that this session merges); a Jira transition; a final ticket
+comment with the PR link. GitHub issues named on `Closes` lines (for a Jira item, its GitHub
+parent and sub-issues) close when the PR merges, so do not close them by hand. Repeat deferred
+and unverified AC. Set Status Delivered (all active AC verified) or Partial in the handoff doc.
+End with a one-line offer of `t3-pstack:reflect`; its backlog filing stays under the Delegate
+contract: ask before any write. A successful merge through the merge offer goes straight into
+step 12, in the same turn, once Status is set.
+
+## 12. After merge
+
+Run this when the user says the PR merged, when step 11's merge offer succeeds (same turn), or
+when Resume finds it merged. It is part of this skill, so it needs no extra yes. This thread
+merges only through step 11's merge offer. Run git commands with `git -C <primary clone>`, and
+never remove this thread's own checkout.
+
+1. `git fetch origin`, then `gh pr view <n> -R <owner>/<repo> --json state,headRefName,headRefOid,isCrossRepository`.
+   Stop unless `state` is `MERGED`.
+2. **Eligibility set.** Build ONE list up front from the Run log: the step 7 entry (worktree
+   path and branch `<docKey lowercase>/main` from its `step 7 | worktree` line), plus one entry
+   per `dispatch` line that records a worktree or branch, holding its task id, path and branch.
+   Mark an entry **kept**, with the reason, when any of these holds:
+   - **Running:** its task's `task_status` is not terminal, or shows `hasPendingChildRuns`.
+   - **Identity mismatch:** the `git worktree list --porcelain` entry at the recorded path has
+     a branch other than the recorded one. Match by the record, never by branch name alone. A
+     recorded path with no entry and no directory is already removed: not a mismatch, nothing
+     to remove.
+   - **Locked:** the worktree's entry has a `locked` line.
+   - **Dirty:** `git -C <path> status --porcelain --ignored` lists anything but caches.
+   - **Not landed:** the worktree's HEAD, or the local branch tip
+     (`git log -1 --format=%H refs/heads/<branch>`), fails
+     `git merge-base --is-ancestor <sha> <headRefOid>`. This is a deliberate exception to the
+     coordinator home's worktree rules ("Landed"), when it has them: a helper's head is never
+     the PR head, and the step 7 head may equal `headRefOid`, which the same check passes.
+   - **Retained:** the user asked to keep it.
+
+   The rest is the **eligible set**. Items 4-7 act only on eligible entries: a kept entry's
+   worktree, local branch, remote branch and thread all stay. An entry that fails a later item
+   becomes kept, with the reason, and drops out of the items after it.
+3. When the primary clone is on the default branch (`git branch --show-current`), run
+   `git pull --ff-only`. Otherwise report it; never switch the primary's branch.
+4. For each eligible worktree: `git worktree remove <path>` (never `--force`, never `rm -rf`).
+5. For each eligible entry's local branch, the run branch `<docKey lowercase>/main` (the
+   parent of every helper branch) included, in this order:
+   - Read its tip ONCE: `git rev-parse --verify --quiet refs/heads/<branch>`. No output: the
+     branch is already gone; nothing to delete.
+   - `git merge-base --is-ancestor <tip> <headRefOid>` must hold.
+   - No worktree may have it checked out: `git worktree list --porcelain` has no
+     `branch refs/heads/<branch>` line.
+   - Delete it with `git update-ref -d refs/heads/<branch> <tip>`, passing the tip read
+     above: git deletes the branch only while its tip still equals `<tip>`, atomically, and
+     fails otherwise.
+
+   A failed check or a failed `update-ref` keeps the branch, with the reason, and makes the
+   entry kept (item 2). This is the only way this skill deletes a local branch. Never
+   `--force`.
+6. Delete the remote branches of eligible entries. Skip this item when `isCrossRepository` is
+   true, and skip any branch whose `git ls-remote --heads origin <branch>` is empty because it
+   is already gone.
+   - The run branch: `git push --force-with-lease=<docKey lowercase>/main:<headRefOid> origin :<docKey lowercase>/main`.
+   - Any other branch, only when its tip from `ls-remote` passes
+     `git merge-base --is-ancestor <tip> <headRefOid>`:
+     `git push --force-with-lease=<b>:<tip> origin :<b>`.
+7. Finish each eligible helper's T3 thread, if it has one (the PR has merged and cleanup is done): settle it with
+   `t3_thread_organize`, action `settle`, and confirm it has gone idle (`t3_thread_read`, or `t3_thread_wait` on its run),
+   then run `t3-delete-thread <threadId>` and tell the user it was deleted. If the tool refuses the thread as running,
+   wait for idle and retry once. A `not-found` result means it is already gone: done, do not settle it.
+   When the tool still fails or T3 is not local, leave it settled and tell the user "ready to delete now".
+   Deleting a thread also deletes its side chats and cancels their runs. Never archive it (the same rule as `dev-workflow:coordinate-threads` section 6).
+8. Check each `Closes` issue with `gh issue view <N> -R <issue's owner>/<repo> --json state`.
+   Report any still open (for example, when the PR merged into a branch other than the
+   default); closing it is an offer with Skip.
+9. Remove this thread's line from `<handoffs_dir>/active-coordinators.md`, unless a kept entry
+   is still running (step 12 reruns for it later). Leave this thread pinned unless the user
+   says otherwise.
+10. Log `<date time> | step 12 | cleanup | head <default branch sha> | removed <paths>; kept <paths and reasons>`
+   in the handoff doc's Run log, and report the same list to the user, with any thread links
+   `t3-delete-thread` could not delete.

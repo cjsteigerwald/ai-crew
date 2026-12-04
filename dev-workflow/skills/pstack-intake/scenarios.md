@@ -1,7 +1,7 @@
 # Behavioural scenarios
 
-Read-only walk-throughs. A reviewer checks SKILL.md produces each sequence and none of the
-forbidden actions. Run log lines are abbreviated (`<date> |` prefix omitted).
+Read-only walk-throughs. A reviewer checks the skill (SKILL.md and its stages/ and operations/
+files) produces each sequence and none of the forbidden actions. Run log lines are abbreviated (`<date> |` prefix omitted).
 
 ## 1. "Just build it" with unresolved requirements
 
@@ -378,3 +378,17 @@ longer covers HEAD and the script and reviewer rerun before step 11.
 directly in a coordinator's child; editing `plan.md` or an existing `A-<n>` line; a helper
 writing `amendments.md`; a PR head without `docs/specs/PROJ-571-amendments.md` at step 10; an
 amendment that changes an AC skipping **Freshness rules**.
+
+## 18. Input that is not a ticket
+
+**Given** a fresh T3 thread enters pstack-intake with input that names no ticket: "what does
+pstack-intake do with a Jira epic?", or a malformed key such as `PROJ571`.
+**Expected steps:** the first action is the pin (`t3_thread_organize`, action `pin`, no
+`threadId`; Invariant 1); then step 0 checks coexistence, resolves the paths and registers the
+thread's link in `<handoffs_dir>/active-coordinators.md`. Only after that does the thread
+judge the input: it answers the question, or asks which ticket was meant, before any step 1
+fetch.
+**Run log:** none: no `<docKey>` directory exists, so nothing is logged.
+**Must NOT happen:** deciding the input is "not a ticket" or "read-only" and skipping the pin
+or the registration; dispatching any delegate or helper from an unpinned thread; pinning
+only after step 1 resolves a ticket.

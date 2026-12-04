@@ -1,0 +1,38 @@
+# pstack intake: resume
+
+Part of [pstack-intake](../SKILL.md). Read the router first; read this file whole before acting on it.
+
+## Resume
+
+The handoff doc `<handoffs_dir>/<docKey>/requirements.md` is authoritative for scope,
+approvals, and stage eligibility. Read it first. Use the paths in its Config section; when one
+differs from what step 0 resolved, stop and ask which holds.
+
+Resume runs step 0 first: pin and register this thread, and check `gh`.
+
+1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`.
+   On a diff, apply **Freshness rules** (stages/validate.md) and rewrite the snapshot. If the snapshot file is missing,
+   invalidate every scope-dependent stage (plan, tickets, later rows) rather than inferring an
+   AC-specific diff. On a failed refetch, hold and ask for a waiver;
+   continue only after logging `freshness waived (user) @<date>`.
+2. Past step 7, or when the prior run was another thread or was paused, run poteto-mode's
+   `session-pickup` playbook to reconstruct operational facts only (worktree, branch, running
+   or interrupted helpers, pause note), reading the dispatch ledger from the Run log's
+   `dispatch` lines. It returns here before any execution; its "route to playbook" step is
+   replaced by this resume. Before anything reuses the recorded worktree, run **Worktree
+   identity** (step 7) on it.
+3. Print ONE status block: run branch @ short SHA (`origin/<default>` before step 7); Status;
+   plan path and approval; ticket ids; each Chain artifacts row with "N commits behind HEAD"
+   or "not on branch"; the conformance row's script line, reviewer verdict and amendment ids
+   (or "none"); Verify; PR number, head, isDraft, checks; past step 7, each recorded
+   helper's task id and `task_status`.
+4. "Suggested next": step 12 when the PR is merged; otherwise the earliest invalidated or
+   unrecorded stage. When the last stage is the step 6 handoff (`handoff.md` present, approval
+   logged), that is step 7 from **Checkout**; item 7 of step 6 is not rerun. Ask ONE question:
+   the suggestion (Recommended), start over, or jump to a named step.
+
+Resume only chooses where to continue; it never marks a gate passed. An interrupted
+poteto-mode run is not trusted: `task_cancel` each recorded helper that is not terminal,
+confirm with `task_status`, and re-invoke poteto-mode (step 7; **Delivery choice** picks its
+Delivery line) with consolidated scope. Its commits stay on the branch as unreviewed input that the new run reviews and
+verifies like its own.
