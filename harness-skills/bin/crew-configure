@@ -11,9 +11,14 @@
 #   crew-configure unset key
 #
 # Keys use dotted form for lane overrides (lanes.scout=my-org:my-scout).
-# org_allowlist and marketplaces are arrays and can only be written with
-# set-list, never set. marketplaces entries are "name:repo" pairs
-# (set-list marketplaces cjs-plugins:~/repos/ai-crew,other:~/repos/other).
+# org_allowlist, marketplaces and intake_interrogate_seats are arrays and can
+# only be written with set-list, never set. marketplaces entries are
+# "name:repo" pairs (set-list marketplaces cjs-plugins:~/repos/ai-crew,other:~/repos/other).
+# intake_interrogate_seats entries are model-sheet-format seats, e.g.
+# 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6-astra reasoningEffort=medium':
+# a comma always splits, whitespace around each value is trimmed, spaces
+# inside a value are kept, blank values are dropped, and a list with no
+# non-blank value is refused.
 #
 # Safety:
 #   - An absent config file starts from {} — never from `jq ... /dev/null`,
@@ -36,7 +41,7 @@ BIN_HERE="$(cd "$(dirname "$0")" && pwd)"
 PROG="crew-configure"
 
 VALID_SCALAR_KEYS="research_root research_state_dir audit_output_root audit_cache_dir package_output_root delivery_dir token_map codex_default_project workspace_root coordinator_home handoffs_dir t3_worktrees_dir"
-VALID_ARRAY_KEYS="org_allowlist marketplaces"
+VALID_ARRAY_KEYS="org_allowlist marketplaces intake_interrogate_seats"
 LAYOUT_KEYS="workspace_root coordinator_home handoffs_dir t3_worktrees_dir"
 VALID_LANE_KEYS="scout reader implementer_haiku implementer_sonnet implementer_opus writer verifier adversary"
 
@@ -292,6 +297,22 @@ cmd_set_list() {
     marketplaces)
       doc="$(printf '%s' "$base" | jq --arg csv "$csv" \
         '.marketplaces = ($csv | split(",") | map(select(length > 0) | split(":") | {name: .[0], repo: (.[1:] | join(":"))}))')" || {
+        echo "$PROG: jq failed to apply the update" >&2
+        exit 1
+      }
+      ;;
+    intake_interrogate_seats)
+      seats="$(jq -cn --arg csv "$csv" \
+        '$csv | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')" || {
+        echo "$PROG: jq failed to apply the update" >&2
+        exit 1
+      }
+      if [ "$seats" = "[]" ]; then
+        echo "$PROG: '$key' needs at least one non-blank value" >&2
+        exit 2
+      fi
+      doc="$(printf '%s' "$base" | jq --argjson seats "$seats" \
+        '.intake_interrogate_seats = $seats')" || {
         echo "$PROG: jq failed to apply the update" >&2
         exit 1
       }

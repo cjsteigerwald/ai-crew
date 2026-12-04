@@ -32,6 +32,7 @@ this plugin.
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set research_root=~/Notes lanes.scout=my-org:my-scout
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list org_allowlist acme,example-org
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list marketplaces cjs-plugins:~/repos/ai-crew,other:~/repos/other
+   "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list intake_interrogate_seats 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6-astra reasoningEffort=medium'
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" unset lanes.scout
    ```
    `crew-configure` already does everything an ad hoc jq recipe would get
@@ -75,6 +76,7 @@ this plugin.
 | `t3_worktrees_dir` | string | `~/.t3/worktrees` (where T3 Code creates worktrees) |
 | `org_allowlist` | array of string | `[]` |
 | `marketplaces` | array of `{name, repo}` | `[{"name":"cjs-plugins","repo":"~/repos/ai-crew"}]` |
+| `intake_interrogate_seats` | array of string | unset (key absent: `pstack-intake` uses the t3-pstack sheet's `interrogate reviewers` line). Each entry is a model-sheet seat, `<providerInstanceId>/<modelId> <optionId>=<value>...`; set 2 or more with `set-list`. |
 | `lanes.scout` | string | `claude-crew:claude-scout` |
 | `lanes.reader` | string | `claude-crew:claude-reader` |
 | `lanes.implementer_haiku` | string | `claude-crew:claude-implementer-haiku` |
@@ -84,7 +86,7 @@ this plugin.
 | `lanes.verifier` | string | `fresh-verifier` |
 | `lanes.adversary` | string | `codex-adversary` |
 
-`org_allowlist` and `marketplaces` are arrays and can only be written with
+`org_allowlist`, `marketplaces` and `intake_interrogate_seats` are arrays and can only be written with
 `set-list` — `crew-configure` refuses `set org_allowlist=...` and tells you
 so. See `lib/crew-config.example.json` for the full defaults as one
 document.

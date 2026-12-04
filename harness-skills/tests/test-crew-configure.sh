@@ -225,6 +225,37 @@ OUT="$(run_cc set research_root=relative 2>&1)"
 rc=$?
 assert_eq "non-layout key not path-validated" "0" "$rc"
 
+# --- cases: intake_interrogate_seats (#76) -------------------------------------
+CFG="$TMP/seats.json"
+run_cc set-list intake_interrogate_seats 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6-astra reasoningEffort=medium' >/dev/null 2>&1
+rc=$?
+assert_eq "set-list intake_interrogate_seats exit" "0" "$rc"
+assert_eq "set-list intake_interrogate_seats stores 2 entries, inner spaces kept" \
+  '["claudeAgent/claude-fable-5-2 effort=high","codex/gpt-6-astra reasoningEffort=medium"]' \
+  "$(jq -c .intake_interrogate_seats "$CFG" 2>/dev/null)"
+OUT="$(run_cc set intake_interrogate_seats=x 2>&1)"
+rc=$?
+assert_eq "set intake_interrogate_seats=x refused exit" "2" "$rc"
+if echo "$OUT" | grep -q "use: .*set-list"; then
+  pass "set intake_interrogate_seats=x message points to set-list"
+else
+  fail "set intake_interrogate_seats=x message wrong (got: $OUT)"
+fi
+run_cc set-list intake_interrogate_seats 'a effort=high, b effort=low' >/dev/null 2>&1
+assert_eq "set-list intake_interrogate_seats trims whitespace around commas" \
+  '["a effort=high","b effort=low"]' "$(jq -c .intake_interrogate_seats "$CFG" 2>/dev/null)"
+run_cc set-list intake_interrogate_seats 'a, ,b' >/dev/null 2>&1
+assert_eq "set-list intake_interrogate_seats stores no blank entry" \
+  '["a","b"]' "$(jq -c .intake_interrogate_seats "$CFG" 2>/dev/null)"
+OUT="$(run_cc set-list intake_interrogate_seats '' 2>&1)"
+rc=$?
+assert_eq "set-list intake_interrogate_seats empty list refused exit" "2" "$rc"
+assert_eq "empty list refusal leaves the stored seats unchanged" \
+  '["a","b"]' "$(jq -c .intake_interrogate_seats "$CFG" 2>/dev/null)"
+OUT="$(run_cc set-list intake_interrogate_seats ' , ' 2>&1)"
+rc=$?
+assert_eq "set-list intake_interrogate_seats blank-only list refused exit" "2" "$rc"
+
 if [ "$FAILED" -ne 0 ]; then
   echo "One or more tests FAILED"
   exit 1
