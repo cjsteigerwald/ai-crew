@@ -5,30 +5,39 @@
 # as the last argument) and four fixtures in fixtures/pstack-intake-split/:
 #   sections.txt   destination map: splits the old file into segments (every old heading
 #                  starts one; extra entries mark a section split across files) and names
-#                  the one new file each segment moved to.
+#                  the one new file each segment moved to. A segment that does not start
+#                  with an old heading also names the one heading of that file its lines
+#                  sit under (`(none)`: before any heading). The expected heading of every
+#                  segment comes from the old file and this fixture, never from the tree
+#                  under test.
 #   allowlist.txt  old -> new pairs for lines changed on purpose (cross-reference wording,
 #                  file-path qualifiers, Invariant 1).
 #   added.txt      every line the new files hold that no old line accounts for, by file.
-#   reorder.txt    intended exceptions to b and c: `order:` names a segment that may sit out
-#                  of old order in its file; `heading:` names an old line that sits under a
+#   reorder.txt    intended exceptions to b and c: `order: <file> | <segment> | after:
+#                  <segment>` moves one whole segment to sit as a block right after another
+#                  segment of the same file; `heading:` names one old line that sits under a
 #                  heading the split added.
 #
 # Over the new files (SKILL.md, stages/*.md, operations/*.md), counting non-blank lines,
 # headings included, and skipping table separator rows (`|---|`), it proves:
 #   a. destination: every old line (or its allowlisted replacement) is in its segment's
 #      destination file, as many times as the old file held it;
-#   b. order: across each whole destination file, the moved lines keep their old order
-#      (read in new order, their old line numbers increase; the fewest breaking lines are
-#      reported), except an `order:` segment, whose own lines keep their order;
+#   b. order: in each destination file, read in new order, the moved lines follow one fixed
+#      sequence: old order, except that each `order:` segment sits as one contiguous block
+#      right after its `after:` segment (no other moved line inside or between them). The
+#      fewest breaking lines are reported. So an `order:` entry permits exactly the one
+#      whole-segment move it names, not interleaving, and not a move to another place;
 #   c. headings: every old heading is in its destination verbatim (or via an allowlist
-#      pair), and every moved line sits under the new copy of its nearest old heading when
-#      that heading moved to the same file, otherwise under the same heading as its
-#      segment's first line, except `heading:` lines;
+#      pair), and every moved line sits under its segment's heading in the destination
+#      file: the new copy of the segment's first line when that is an old heading,
+#      otherwise the heading sections.txt declares for the segment (which must occur
+#      exactly once in the file), except `heading:` lines. A line moved into another
+#      section therefore fails even when its own section was emptied or moved;
 #   d. added lines are gated: every new line no segment claims is listed in added.txt for
 #      that file, and every added.txt entry is used;
 #   e. obsolete text is gone: no new line equals the old text of an allowlist pair;
-#   f. fixture entries are live: an unused added.txt entry, or a reorder.txt entry the tree
-#      does not need, fails.
+#   f. fixture entries are live: an unused added.txt entry, a `heading:` entry no line
+#      needs, or an `order:` entry for a file already in plain old order, fails.
 # It does not prove:
 #   - the added lines are correct prose, or where they sit; review reads those (-v lists them);
 #   - blank lines: they are skipped, so merging two paragraphs or splitting one, or moving a
@@ -42,8 +51,11 @@
 # coexistence guard to close.md, appending a policy line to resume.md, restoring the old
 # pin line beside its replacement, swapping two lines within a section, dropping a heading,
 # rewording a line, moving step 4's body below step 5's (each section still in order on its
-# own), and moving step 1's last line into step 4. The script passes only when the real tree
-# PASSES and every mutation FAILS.
+# own), moving step 1's last line into step 4, moving the Start over body into the Cancel
+# section after its "handoff doc and log" line (leaving `## Start over` empty), and moving
+# the whole Start over section between Pausing and Cancel (out of old order, but not the
+# move reorder.txt names). The script passes only when the real tree PASSES and every
+# mutation FAILS.
 #
 # This is the pass-1 proof for the split (ai-crew, refactor/pstack-intake-router).
 # Later passes change policy text on purpose, so it is not wired into run.sh;
@@ -117,13 +129,18 @@ files = ["SKILL.md"] + [os.path.relpath(p, skill_dir) for p in
          sorted(glob.glob(os.path.join(skill_dir, "operations", "*.md")))]
 new = {f: content(os.path.join(skill_dir, f)) for f in files}
 
-# sections.txt -> segments: list of (dest, start index into old).
+# sections.txt -> segments: list of (dest, start index into old, declared heading). The
+# declared heading is None when the segment starts with an old heading (that heading is its
+# own), "(none)" for lines that sit before any heading, else the new heading text the fixture
+# names. It comes from the fixture alone, never from the tree under test.
+NO_HEADING = "(none)"
 segments, cursor = [], -1
 for n, raw in fixture_lines("sections.txt"):
     if " <- " not in raw:
         fixture_errors.append(f"sections.txt line {n}: no ' <- '")
         continue
-    dest, anchor = raw.split(" <- ", 1)
+    target, anchor = raw.split(" <- ", 1)
+    dest, head = target.split(" | ", 1) if " | " in target else (target, None)
     if dest not in new:
         fixture_errors.append(f"sections.txt line {n}: destination {dest} is not a new file")
     hits = [i for i in range(cursor + 1, len(old)) if old[i] == anchor]
@@ -131,10 +148,18 @@ for n, raw in fixture_lines("sections.txt"):
         fixture_errors.append(f"sections.txt line {n}: start line not found after the previous entry: {anchor!r}")
         continue
     cursor = hits[0]
-    segments.append((dest, cursor))
+    if HEADING.match(anchor) and head is not None:
+        fixture_errors.append(f"sections.txt line {n}: the segment starts with a heading, which is its "
+                              f"own; give no heading column")
+    elif not HEADING.match(anchor) and head is None:
+        fixture_errors.append(f"sections.txt line {n}: the segment does not start with a heading; "
+                              f"name its destination heading: '<dest> | <heading> <- <old line>'")
+    elif head is not None and head != NO_HEADING and not HEADING.match(head):
+        fixture_errors.append(f"sections.txt line {n}: declared heading is not a heading or {NO_HEADING}: {head!r}")
+    segments.append((dest, cursor, head))
 if segments and segments[0][1] != 0:
     fixture_errors.append("sections.txt: the first segment must start at the old file's first line")
-starts = {s for _, s in segments}
+starts = {s for _, s, _ in segments}
 for i in old_headings:
     if i not in starts:
         fixture_errors.append(f"sections.txt: old heading starts no segment: {old[i]!r}")
@@ -176,25 +201,44 @@ for n, raw in fixture_lines("added.txt"):
         continue
     added_ok[f][text] += 1
 
-# reorder.txt -> segments allowed out of whole-file order, and lines allowed under an added
-# heading.
-reorder, heading_moves = set(), set()
+# reorder.txt -> segment moves (segment k sits right after segment `after` in their shared
+# file), and lines allowed under an added heading.
+reorder, heading_moves = {}, set()
+def segment_in(f, anchor, n):
+    ks = [k for k, (d, s, _) in enumerate(segments) if d == f and old[s] == anchor]
+    if len(ks) != 1:
+        fixture_errors.append(f"reorder.txt line {n}: no single {f} segment starts with {anchor!r}")
+        return None
+    return ks[0]
 for n, raw in fixture_lines("reorder.txt"):
-    if raw.startswith("order: ") and " | " in raw:
-        f, anchor = raw[7:].split(" | ", 1)
-        ks = [k for k, (d, s) in enumerate(segments) if d == f and old[s] == anchor]
-        if len(ks) != 1:
-            fixture_errors.append(f"reorder.txt line {n}: no single {f} segment starts with {anchor!r}")
-        else:
-            reorder.add(ks[0])
+    if raw.startswith("order: ") and " | " in raw and " | after: " in raw:
+        f, rest = raw[7:].split(" | ", 1)
+        anchor, after = rest.rsplit(" | after: ", 1)
+        k, a = segment_in(f, anchor, n), segment_in(f, after, n)
+        if k is None or a is None:
+            continue
+        if k == a or k in reorder:
+            fixture_errors.append(f"reorder.txt line {n}: a segment moves once, after another segment")
+            continue
+        reorder[k] = a
     elif raw.startswith("heading: ") and raw.count(" | ") >= 2:
         f, h, l = raw[9:].split(" | ", 2)
         if f not in new:
             fixture_errors.append(f"reorder.txt line {n}: {f} is not a new file")
         heading_moves.add((f, h, l))
     else:
-        fixture_errors.append(f"reorder.txt line {n}: neither 'order: <file> | <segment start>' "
-                              f"nor 'heading: <file> | <new heading> | <line>'")
+        fixture_errors.append(f"reorder.txt line {n}: neither 'order: <file> | <segment start> | after: "
+                              f"<segment start>' nor 'heading: <file> | <new heading> | <line>'")
+
+# Segment sequence: old order, with each order: segment moved to right after its `after`
+# segment. rank[k] is a segment's place in that sequence.
+seq = [k for k in range(len(segments)) if k not in reorder]
+for k, a in sorted(reorder.items()):
+    if a not in seq:
+        fixture_errors.append(f"reorder.txt: the segment {old[segments[k][1]]!r} follows a segment that moves itself")
+        continue
+    seq.insert(seq.index(a) + 1, k)
+rank = {k: r for r, k in enumerate(seq)}
 
 if fixture_errors:
     for e in fixture_errors:
@@ -202,21 +246,22 @@ if fixture_errors:
     print("test-pstack-intake-split: FAIL (fixture)")
     sys.exit(2)
 
-# a: claim each old line in its segment's destination file. Claiming walks each file in old
-# order across segments (the cursor does not reset per segment), so duplicate lines are
-# matched in order; an allowlisted reorder segment walks from the file's start on its own.
+# a: claim each old line in its segment's destination file. Claiming walks each file in
+# segment-sequence order (the cursor does not reset per segment), so duplicate lines are
+# matched in order.
 claimed = {f: [False] * len(new[f]) for f in files}
 moved = Counter()
-bounds = [s for _, s in segments] + [len(old)]
+bounds = [s for _, s, _ in segments] + [len(old)]
 seg_of = [0] * len(old)
 for k in range(len(segments)):
     for i in range(segments[k][1], bounds[k + 1]):
         seg_of[i] = k
 at = {}                                 # old index -> new position in its destination
 file_pos = {f: -1 for f in files}
-for k, (dest, start) in enumerate(segments):
+for k in seq:
+    dest, start, _ = segments[k]
     lines = new[dest]
-    pos = -1 if k in reorder else file_pos[dest]
+    pos = file_pos[dest]
     for i in range(start, bounds[k + 1]):
         want = expected[i]
         kind = "HEADING" if HEADING.match(want) else "LINE"
@@ -237,8 +282,7 @@ for k, (dest, start) in enumerate(segments):
             fails.append(f"MISPLACED {kind} expected in {dest}, found in {elsewhere[0]}: {want}")
         else:
             fails.append(f"MISSING {kind} expected in {dest}: {want}")
-    if k not in reorder:
-        file_pos[dest] = pos
+    file_pos[dest] = pos
 
 def increasing_keep(seq):
     """Indices into seq of one longest strictly increasing subsequence."""
@@ -265,38 +309,28 @@ def order_fail(f, i, why):
     kind = "heading" if HEADING.match(expected[i]) else "line"
     fails.append(f"ORDER {f}: old line {old_lineno[i]} ({kind}) {why}: {expected[i]}")
 
-# b: order across the whole destination file. Read in new order, the old indices of the
-# claimed lines must increase; the fewest lines that break that are reported. A reorder
-# segment is checked on its own (its lines keep their order) and is left out of the file's
-# sequence.
+# b: order across the whole destination file. Read in new order, the claimed lines' keys
+# (segment rank, old index) must increase: old order, except that an order: segment sits as
+# one block right after its `after` segment. The fewest lines that break that are reported.
+# An order: entry is stale when the file is already in plain old order.
 for f in files:
-    placed = sorted((p, i) for i, p in at.items() if segments[seg_of[i]][0] == f)
-    main = [i for _, i in placed if seg_of[i] not in reorder]
-    keep = increasing_keep(main)
-    main_ordered = len(keep) == len(main)
-    for j, i in enumerate(main):
+    placed = [i for _, i in sorted((p, i) for i, p in at.items() if segments[seg_of[i]][0] == f)]
+    keys = [(rank[seg_of[i]], i) for i in placed]
+    keep = increasing_keep(keys)
+    for j, i in enumerate(placed):
         if j not in keep:
-            order_fail(f, i, "is out of old order in the file")
-    for k in sorted(reorder):
-        if segments[k][0] != f:
-            continue
-        seg = [i for _, i in placed if seg_of[i] == k]
-        keep = increasing_keep(seg)
-        for j, i in enumerate(seg):
-            if j not in keep:
-                order_fail(f, i, "is out of old order in its reorder segment")
-        if main_ordered and len(increasing_keep([i for _, i in placed if seg_of[i] not in reorder or seg_of[i] == k])) == len(main) + len(seg):
-            fails.append(f"STALE-REORDER-ENTRY {f} | {old[segments[k][1]]} (the segment is already in old order)")
+            order_fail(f, i, "is out of order (old order, with reorder.txt's order: moves)")
+    if len(increasing_keep(placed)) == len(placed):
+        for k in sorted(reorder):
+            if segments[k][0] == f:
+                fails.append(f"STALE-REORDER-ENTRY order: {f} | {old[segments[k][1]]} (the file is already in old order)")
 
-# c: heading boundaries. Each claimed line must sit under the new copy of its nearest old
-# heading when that heading moved to the same file; otherwise (a segment split off from its
-# heading's section) under the same new heading as its segment's first line. heading:
-# entries in reorder.txt name the lines that sit under an added heading on purpose.
-old_heading_of, cur = [], None
-for i, l in enumerate(old):
-    if HEADING.match(l):
-        cur = i
-    old_heading_of.append(cur)
+# c: heading boundaries. Every claimed line sits under its segment's heading in the
+# destination file: the new copy of the segment's start line when that is an old heading,
+# otherwise the heading sections.txt declares for it ((none): before any heading). The
+# declared heading comes from the fixture, so a moved line cannot borrow a heading from
+# where it landed. heading: entries in reorder.txt name single lines that sit under an
+# added heading on purpose.
 new_heading_of = {}
 for f in files:
     cur, row = None, []
@@ -306,16 +340,26 @@ for f in files:
         row.append(cur)
     new_heading_of[f] = row
 used_heading_moves = set()
+seg_heading = {}                        # segment -> new position of its heading, None = none
+for k, (f, start, head) in enumerate(segments):
+    if head is None:
+        if start in at:
+            seg_heading[k] = at[start]
+    elif head == NO_HEADING:
+        seg_heading[k] = None
+    else:
+        hits = [p for p, l in enumerate(new[f]) if l == head]
+        if len(hits) == 1:
+            seg_heading[k] = hits[0]
+        else:
+            fails.append(f"HEADING {f}: declared heading {head!r} for the segment starting "
+                         f"{old[start]!r} occurs {len(hits)} times, not once")
 for i, p in sorted(at.items()):
     k = seg_of[i]
-    f, start = segments[k]
-    h = old_heading_of[i]
-    if h is not None and segments[seg_of[h]][0] == f and h in at:
-        want = at[h]
-    elif start in at:
-        want = new_heading_of[f][at[start]]
-    else:
+    f = segments[k][0]
+    if k not in seg_heading:
         continue
+    want = seg_heading[k]
     got = new_heading_of[f][p]
     if got == want:
         continue
@@ -432,6 +476,30 @@ elif name == "move-last-line-to-later-step":
     k = find(it, "only after the user's OK, logged in the Run log.", "stages/intake.md")
     it.insert(k + 1, line)
     wr("stages/intake.md", it)
+elif name == "move-start-over-into-cancel":
+    # The Start over body moves into the Cancel section, after its "handoff doc and log"
+    # line, leaving `## Start over` empty (Codex's counterexample to the round-2 check).
+    rel = "operations/interruption.md"
+    it = rd(rel)
+    i = find(it, "**Start over.** Start over holds the **Owner lock**", rel)
+    j = find(it, "as a first entry.", rel)
+    block = it[i:j + 1]
+    del it[i:j + 1]
+    k = find(it, "handoff doc and log", rel)
+    it[k + 1:k + 1] = block
+    wr(rel, it)
+elif name == "move-start-over-before-cancel":
+    # The whole Start over section (heading and body) moves between Pausing and Cancel: still
+    # out of old order, but not the inversion reorder.txt names (right after Cancel).
+    rel = "operations/interruption.md"
+    it = rd(rel)
+    i = find(it, "## Start over", rel)
+    j = find(it, "as a first entry.", rel)
+    block = it[i:j + 1] + [""]
+    del it[i:j + 1]
+    k = find(it, "## Cancel", rel)
+    it[k:k] = block
+    wr(rel, it)
 else:
     print(f"unknown mutation {name}")
     sys.exit(2)
@@ -446,7 +514,8 @@ rc=$?
 echo "== mutations (each must FAIL)"
 for m in move-coexistence-guard append-resume-skip restore-old-pin-line \
          swap-lines-in-section drop-heading reword-line \
-         move-block-across-heading move-last-line-to-later-step; do
+         move-block-across-heading move-last-line-to-later-step \
+         move-start-over-into-cancel move-start-over-before-cancel; do
   MDIR="$TMP/mut-$m"
   cp -R "$SKILL_DIR" "$MDIR"
   if ! python3 -I "$TMP/mutate.py" "$m" "$MDIR"; then
