@@ -4,41 +4,41 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
 
 ## Owner lock
 
-One thread owns a run at a time. The lock is the directory
-`<handoffs_dir>/<docKey>/owner.lock/`, written `<lock>` below.
+One thread owns a run at a time, through the directory `<docdir>/owner.lock/` (`<lock>`),
+`<docdir>` = `<handoffs_dir>/<docKey>`. A script decides it (no model): `<lock script>` is
+`<pstack-intake path>` with `skills/pstack-intake/SKILL.md` replaced by
+`scripts/intake-lock.sh`. Its first line is the verdict; exit 3 is another owner or no lock;
+exit 2 and 1 are errors, never a pass.
 
-- **Claim.** `mkdir <lock>`, never with `-p`: it creates the directory, or fails atomically
-  when it already exists. On success, write `<lock>/owner` with two lines, `thread <threadId>`
-  and `generation <n>`, where `<n>` is one more than the highest `owner | claimed gen <n>` in
-  the Run log (1 when there is none). Then log
-  `<date time> | owner | claimed gen <n> | head <sha> | thread <link>`. When `mkdir` fails,
-  read `<lock>/owner`: if it names this thread and the generation it claimed, it already
-  holds the lock. Otherwise another thread owns the run; an absent `owner` file is a claim
-  or release in progress, or a crash between the two, and counts the same. What follows
-  depends on the caller: "continue here" (step 6, item 7) stops and says so; a pending
-  handoff retries first (**Takeover**); step 1, Resume, Start over and **Cancel** then apply
-  **Stale lock**.
+- **Claim.** `<lock script> claim <docdir> <threadId>` creates `<lock>` atomically (`mkdir`,
+  never `-p`) and numbers the generation from the Run log's `owner | claimed gen <n>` lines.
+  On `claimed gen <n>`, log `<date time> | owner | claimed gen <n> | head <sha> | thread <link>`;
+  `held gen <n>` means this thread holds it. Exit 3 prints the owner thread and generation, or
+  `owner unknown` (no `owner` file: a claim or release in progress, or a crash between the
+  two), which counts the same. What follows depends on the caller: "continue
+  here" (step 6, item 7) stops and says so; a pending handoff retries first (**Takeover**);
+  step 1, Resume, Start over and **Cancel** then apply **Stale lock**.
 - **Hold.** Before every write to the run state (any file under `<handoffs_dir>/<docKey>/`,
   Run log lines included), every poteto-mode invocation and every delegate dispatch, every
   PR or ticket write (create, edit, comment, ready, merge, close), and every git write by
   this thread or its poteto-mode run (push, `worktree add` or `remove`, `update-ref` and
-  other ref deletes, `pull` or `merge` on any clone, and commits in the step 7 worktree),
-  read `<lock>/owner`. It must name this thread and the generation this thread claimed. If
-  it does not, write nothing more and dispatch nothing: tell the user which thread owns the
-  run (its link) and stop, a terminal stop with no lock (step 0). This check is the ownership rule; polling and messages are not.
-  The **Step 7 prompt** carries the same check for poteto-mode's commits, pushes and PR
-  writes.
-- **Release.** `rm <lock>/owner`, then `rmdir <lock>`. After a release, no write follows it
-  until the thread claims the lock again ("continue here", step 6, item 7, or Resume). The
+  other ref deletes, `pull` or `merge` on any clone, and commits in the step 7 worktree), run
+  `<lock script> hold <docdir> <threadId> <n>` with the generation this thread claimed. On
+  anything but exit 0, write nothing more and dispatch nothing: tell the user which thread
+  owns the run (its link) and stop, a terminal stop with no lock (step 0). This check is the
+  ownership rule; polling and messages are not. The **Step 7 prompt** carries the same call
+  for poteto-mode's commits, pushes and PR writes.
+- **Release.** `<lock script> release <docdir> <threadId> <n>` (only when **Hold** passes).
+  After a release, no write follows it until the thread claims the lock again ("continue
+  here", step 6, item 7, or Resume). The
   step 6 handoff (item 7) and every terminal stop (step 0, **Cancel** included) release, so
   the next intake of the ticket claims without a **Stale lock** question; **Start over** and
   **Pausing** keep the lock.
 - **Stale lock.** Recovery is confirmed by a person; no thread takes a lock over on its own.
-  Exclusion comes from `mkdir`. When a claim still fails after the caller's retries:
-  1. Read `<lock>/owner` for the owner thread T and its generation. When the file is
-     missing, the owner is unknown.
-  2. When T is known, read it with `t3_thread_read`.
-  3. Check with `task_status` the task of every Run log `dispatch` line that no later
+  When a claim still fails after the caller's retries, it printed the owner thread T and its
+  generation, or `owner unknown`:
+  1. When T is known, read it with `t3_thread_read`.
+  2. Check with `task_status` the task of every Run log `dispatch` line that no later
      completion line covers (`in-thread` ones are T's own run).
 
   When T has an active run, or any of those tasks is not terminal or has
@@ -46,12 +46,11 @@ One thread owns a run at a time. The lock is the directory
   task. Never take over. Otherwise ask ONE question: take over the run from <T's link> gen
   <n> ("unknown owner" when the file is missing)? On anything but yes, stop. Either stop is a
   terminal stop with no lock (step 0). On yes:
-  1. Pick `<dest>` = `<handoffs_dir>/<docKey>/owner.lock.stale-<n>-<UTC timestamp>`
-     (`owner.lock.stale-unknown-<UTC timestamp>` for an unknown owner). When
-     `test -e <dest>` succeeds, pick a new timestamp: never move into an existing directory.
-  2. `mv <lock> <dest>`. When it fails, another thread moved it first: re-read the owner
-     and stop.
-  3. **Claim**, and log
+  1. `<lock script> move-stale <docdir>` moves `<lock>` to
+     `owner.lock.stale-<n or unknown>-<UTC timestamp>` beside it, never into an existing
+     path, and prints `moved to <dest>`. Exit 3: another thread moved it first: re-read the
+     owner (`hold` prints it) and stop.
+  2. **Claim**, and log
      `owner | stale lock moved to <dest> (user) | head <sha> | owner <T's link or unknown> gen <n or unknown>`.
 
   T's next **Hold** check fails and T stops.

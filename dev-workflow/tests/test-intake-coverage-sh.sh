@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Tests for dev-workflow/scripts/intake-coverage.sh: a passing plan, an active
+# AC in two slices, an active AC in none, a deferred and a dropped AC in a slice,
+# a slice with no Verification block, an incomplete Verification block, an AC
+# its slice's AC map does not name, an AC map naming another slice's AC, an
+# unknown AC id, multi-line AC maps, and usage errors.
+#
+# Every case writes its files under a temp dir.
+# Bash 3.2 compatible.
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT="$HERE/../scripts/intake-coverage.sh"
+
+PASS=0
+FAIL=0
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+ok()  { PASS=$((PASS + 1)); echo "ok: $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1" >&2; }
+
+REQ="$TMP/requirements.md"
+PLAN="$TMP/plan.md"
+
+cat > "$REQ" <<'EOF'
+# demo-key: Demo
+
+## Scope
+- AC-9 is mentioned in prose and is not a row.
+
+## Acceptance criteria
+| Id | Text | Disposition | Verification method |
+|---|---|---|---|
+| AC-1 | Given a, when b, then c | active | automated: `make test \| grep ok` |
+| AC-2 | Given d, when e, then f | active | manual by user |
+| AC-3 | Given g, when h, then i | deferred (user) 2026-12-01 | post-merge |
+| AC-4 | Given j, when k, then l | dropped | automated: `true` |
+
+## Decision log
+- none
+EOF
+
+# slice <id> <ac line> <ac map line> — a slice with a full Verification block.
+slice() {
+  printf '## %s: goal\n- AC: %s\n- Files: `a.sh`\n- Tests paths: none\n\n### Verification\n- Tests: t.sh: proves it\n- Live check: run a; pass when ok\n- Perf: n/a: tiny\n- AC map: %s\n\n' "$1" "$2" "$3"
+}
+
+plan() { { echo "# demo-key plan"; echo; cat; echo "## Coverage check"; echo "AC-1, AC-2: pass"; } > "$PLAN"; }
+
+run() { OUT="$(bash "$SCRIPT" "$@" 2>&1)"; RC=$?; }
+
+expect() { # expect <name> <rc> <first-line regex>
+  if [ "$RC" -eq "$2" ] && printf '%s\n' "$OUT" | head -1 | grep -Eq "$3"; then ok "$1"
+  else bad "$1: want rc $2 and /$3/, got rc $RC: $OUT"; fi
+}
+
+has_line() { # has_line <name> <regex>
+  if printf '%s\n' "$OUT" | grep -Eq "$2"; then ok "$1"; else bad "$1: no /$2/ in: $OUT"; fi
+}
+
+{ slice S1 "AC-1" "AC-1: t.sh (automated)"; slice S2 "AC-2" "AC-2: live check (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "passing plan" 0 '^intake-coverage: PASS 0 problems$'
+
+{ slice S1 "AC-1, AC-2" "AC-1: t.sh (automated); AC-2: live check (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "one slice with both AC passes" 0 '^intake-coverage: PASS 0 problems$'
+
+{ printf '## S1: goal\n- AC: AC-1, AC-2\n\n### Verification\n- Tests: t.sh\n- Live check: x; pass when y\n- Perf: n/a: tiny\n- AC map:\n  - AC-1: t.sh (automated)\n  - AC-2: live check (manual by user)\n\n'; } | plan
+run "$REQ" "$PLAN"
+expect "multi-line AC map passes" 0 '^intake-coverage: PASS 0 problems$'
+
+{ slice S1 "AC-1" "AC-1: t.sh (automated)"; slice S2 "AC-1, AC-2" "AC-1: t (automated); AC-2: l (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "AC in two slices fails" 1 '^intake-coverage: FAIL 1 problems$'
+has_line "names the two slices" '^FAIL MULTI_SLICE AC-1 in S1, S2$'
+
+{ slice S1 "AC-1" "AC-1: t.sh (automated)"; } | plan
+run "$REQ" "$PLAN"
+expect "active AC in no slice fails" 1 '^intake-coverage: FAIL 1 problems$'
+has_line "names the unplanned AC" '^FAIL UNPLANNED AC-2$'
+
+{ slice S1 "AC-1, AC-3" "AC-1: t.sh (automated); AC-3: x (post-merge)"; slice S2 "AC-2, AC-4" "AC-2: l (manual by user); AC-4: y (automated)"; } | plan
+run "$REQ" "$PLAN"
+expect "deferred and dropped AC in slices fail" 1 '^intake-coverage: FAIL 2 problems$'
+has_line "names the deferred AC" '^FAIL INACTIVE AC-3 \(deferred\) in S1$'
+has_line "names the dropped AC" '^FAIL INACTIVE AC-4 \(dropped\) in S2$'
+
+{ printf '## S1: goal\n- AC: AC-1\n- Files: `a.sh`\n\n'; slice S2 "AC-2" "AC-2: l (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "slice without Verification fails" 1 '^intake-coverage: FAIL'
+has_line "names the slice without Verification" '^FAIL NO_VERIFICATION S1$'
+has_line "its AC is unmapped too" '^FAIL UNMAPPED AC-1 in S1$'
+
+{ printf '## S1: goal\n- AC: AC-1, AC-2\n\n### Verification\n- Tests: t.sh\n- AC map: AC-1: t.sh (automated); AC-2: t.sh (automated)\n\n'; } | plan
+run "$REQ" "$PLAN"
+expect "incomplete Verification fails" 1 '^intake-coverage: FAIL 2 problems$'
+has_line "names the missing Live check" '^FAIL INCOMPLETE S1 missing Live check$'
+has_line "names the missing Perf" '^FAIL INCOMPLETE S1 missing Perf$'
+
+{ slice S1 "AC-1" "t.sh proves the change (automated)"; slice S2 "AC-2" "AC-2: l (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "AC not named in AC map fails" 1 '^intake-coverage: FAIL 1 problems$'
+has_line "names the unmapped AC" '^FAIL UNMAPPED AC-1 in S1$'
+
+{ slice S1 "AC-1" "AC-1: t (automated); AC-2: l (manual by user)"; slice S2 "AC-2" "AC-2: l (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "AC map naming another slice's AC fails" 1 '^intake-coverage: FAIL 1 problems$'
+has_line "names the AC outside its slice" '^FAIL MAP_OUTSIDE AC-2 in S1$'
+
+{ slice S1 "AC-1, AC-12" "AC-1: t (automated); AC-12: x (automated)"; slice S2 "AC-2" "AC-2: l (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "unknown AC id fails" 1 '^intake-coverage: FAIL 1 problems$'
+has_line "names the unknown AC" '^FAIL UNKNOWN AC-12 in S1$'
+
+{ printf '## S1: goal\n- Files: `a.sh`\n\n### Verification\n- Tests: t\n- Live check: x\n- Perf: n/a\n- AC map: AC-1: t (automated)\n\n'; slice S2 "AC-1, AC-2" "AC-1: t (automated); AC-2: l (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "slice with no AC line fails" 1 '^intake-coverage: FAIL'
+has_line "names the slice with no AC line" '^FAIL NO_AC_LINE S1$'
+
+{ slice S1 "AC-1" "AC-1: t (automated)"; slice S1 "AC-2" "AC-2: l (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "duplicate slice id fails" 1 '^intake-coverage: FAIL'
+has_line "names the duplicate slice" '^FAIL DUPLICATE S1$'
+
+cp "$REQ" "$TMP/req-nodisp.md"
+printf '| AC-5 | Given m, when n, then o | | manual by user |\n' > "$TMP/row"
+awk -v row="$(cat "$TMP/row")" '{ print } /^\| AC-4 /{ print row }' "$REQ" > "$TMP/req-nodisp.md"
+{ slice S1 "AC-1" "AC-1: t (automated)"; slice S2 "AC-2" "AC-2: l (manual by user)"; } | plan
+run "$TMP/req-nodisp.md" "$PLAN"
+expect "AC row without disposition fails" 1 '^intake-coverage: FAIL 1 problems$'
+has_line "names the AC with no disposition" '^FAIL NO_DISPOSITION AC-5$'
+
+run
+expect "usage no args" 2 '^usage: '
+run "$REQ" "$TMP/nope.md"
+expect "usage missing plan" 2 '^usage: '
+printf '# plan\n\nno slices\n' > "$PLAN"
+run "$REQ" "$PLAN"
+expect "usage no slices" 2 '^intake-coverage: no '
+printf '# req\n\n## Acceptance criteria\nnone yet\n' > "$TMP/req-empty.md"
+{ slice S1 "AC-1" "AC-1: t (automated)"; } | plan
+run "$TMP/req-empty.md" "$PLAN"
+expect "usage no AC rows" 2 '^intake-coverage: no AC rows'
+
+echo "== test-intake-coverage-sh: $PASS passed, $FAIL failed =="
+[ "$FAIL" -eq 0 ]

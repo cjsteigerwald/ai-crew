@@ -75,8 +75,8 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
      runs **Resume** (step 0 first) and **Takeover**, which claims the lock and marks this
      thread's `active-coordinators.md` line as forwarding until close-out.
    - **Continue here** (the user comes back to this thread after a release): **Claim** the
-     lock first. When the claim fails, another thread owns the run: tell the user which (its
-     link from `<lock>/owner`) and stop. When it succeeds, re-read the Run log; when another
+     lock first. When the claim fails, another thread owns the run: tell the user which (the
+     owner the claim prints) and stop. When it succeeds, re-read the Run log; when another
      thread logged anything after this thread's link line, tell the user what and ask before
      continuing. Otherwise re-add this thread's `active-coordinators.md` line if it is gone,
      log `step 6 | handoff: continued here (user) | head <sha> |` and go to step 7.

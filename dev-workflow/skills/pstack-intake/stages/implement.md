@@ -54,8 +54,8 @@ run's PR: `gh pr list -R <owner>/<repo> --head <docKey lowercase>/main --base <d
 
 The PR's existence picks the Delivery line, not how many runs came before.
 
-**Step 7 prompt.** Fill every field with absolute paths and paste it as the invocation's
-argument.
+**Step 7 prompt.** Fill every field with absolute paths (`<lock script>`: **Owner lock**,
+operations/ownership.md) and paste it as the invocation's argument.
 
 ```text
 Goal: <goal in plain words>
@@ -100,9 +100,9 @@ Limits: never merge or mark the PR ready; never force-push; never run shipping,
 autopilot-full, autopilot-stack, autonomous-run, worktree-cleanup or orchestrate: if
 routing picks one, stop and ask before running it; each ticket or issue comment or edit
 needs the user's live yes (this overrides "just do it"); never write anything under
-<handoffs_dir>/; before each commit, each push and each PR write, check that
-<handoffs_dir>/<docKey>/owner.lock/owner still names thread <threadId> generation <n>, and
-if it does not, stop and return; if scope or an AC must change, stop and return. Stay
+<handoffs_dir>/; before each commit, each push and each PR write, run
+<lock script> hold <handoffs_dir>/<docKey> <threadId> <n>, and on any exit but 0 stop and
+return; if scope or an AC must change, stop and return. Stay
 inside each slice's Files and Tests paths in plan.md and the paths Amendments allows for
 it. A file outside them, or behaviour the plan does not name, is a deviation: do not make
 it; stop and return it (path or behaviour, slice, why it seems needed). Restoring a path

@@ -7,8 +7,8 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
 Blocked until a review row, a verify row and a conformance row (script PASS, reviewer
 `matches` for every slice) all cover the current PR head
 (`gh pr view <n> -R <owner>/<repo> --json headRefOid`), judged with **covers** (Freshness
-rules, stages/validate.md) after `git -C <worktree> fetch origin`. A row that fails the ancestor check needs a full
-re-review (step 8) and verify (step 9); one that fails only the range check needs the delta.
+rules, stages/validate.md) after `git -C <worktree> fetch origin`. A `NOT_ON_BRANCH` row needs
+a full re-review (step 8) and verify (step 9); a `DELTA` row needs the delta.
 A conformance row always reruns in full (step 8, **Plan conformance**). Also blocked while
 any active AC is `failed` or `not delivered` in the covering verify row: that AC goes back to
 a fix round (step 7), or the owner drops or defers it, a requirements change (**Freshness

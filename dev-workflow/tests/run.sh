@@ -173,6 +173,30 @@ else
   fail "test-plan-conformance-sh.sh reported a failure (see above)"
 fi
 
+echo "== intake-lock.sh behavior =="
+
+if bash "$HERE/test-intake-lock-sh.sh"; then
+  :
+else
+  fail "test-intake-lock-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-covers.sh behavior =="
+
+if bash "$HERE/test-intake-covers-sh.sh"; then
+  :
+else
+  fail "test-intake-covers-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-coverage.sh behavior =="
+
+if bash "$HERE/test-intake-coverage-sh.sh"; then
+  :
+else
+  fail "test-intake-coverage-sh.sh reported a failure (see above)"
+fi
+
 echo "== review-policy skill =="
 
 # Content pin on the skill BODY (everything after the frontmatter's closing
@@ -960,13 +984,13 @@ prb_chk "AC-7" "$prb_row" 'pr-body.md'
 prb_chk "AC-7" "$prb_row" 'Adapted from mattpocock/skills (MIT'
 prb_ac_done "AC-7 README opening-pull-requests row mentions the template and the adaptation credit"
 
-# AC-8: version 0.2.22 in the plugin manifest and the dev-workflow marketplace entry.
+# AC-8: version 0.2.23 in the plugin manifest and the dev-workflow marketplace entry.
 if python3 - "$ROOT/.claude-plugin/plugin.json" "$ROOT/../.claude-plugin/marketplace.json" <<'PY'
 import json, sys
 plugin = json.load(open(sys.argv[1]))
 market = json.load(open(sys.argv[2]))
 entry = [p for p in market["plugins"] if p.get("name") == "dev-workflow"]
-ok = plugin.get("version") == "0.2.22" and len(entry) == 1 and entry[0].get("version") == "0.2.22"
+ok = plugin.get("version") == "0.2.23" and len(entry) == 1 and entry[0].get("version") == "0.2.23"
 if not ok:
     print("plugin.json=%s marketplace=%s" % (plugin.get("version"), [e.get("version") for e in entry]))
 sys.exit(0 if ok else 1)
@@ -974,9 +998,9 @@ PY
 then
   :
 else
-  pfail "AC-8: dev-workflow version is not 0.2.22 in both plugin.json and marketplace.json"
+  pfail "AC-8: dev-workflow version is not 0.2.23 in both plugin.json and marketplace.json"
 fi
-prb_ac_done "AC-8 dev-workflow is 0.2.22 in plugin.json and marketplace.json"
+prb_ac_done "AC-8 dev-workflow is 0.2.23 in plugin.json and marketplace.json"
 
 echo "== setting-up-project-boards agent docs =="
 # Static structure checks only (NFR-4). Local counters, same convention as the PR-body section.

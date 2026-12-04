@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# intake-coverage.sh — the pstack-intake plan Coverage check (stages/plan.md,
+# step 6, item 3): every active AC is planned exactly once and proved.
+#
+# usage: intake-coverage.sh <requirements.md> <plan.md>
+#
+# requirements.md: the `## Acceptance criteria` table (template.md). A row
+# whose first cell is `AC-<n>` is an AC; its disposition is the first later
+# cell, after the Text cell, that starts with active, deferred or dropped.
+# plan.md (the plan skeleton in template.md): each `## S<id>:` heading starts
+# a slice, which ends at the next `## ` heading. Inside a slice:
+#   - AC: <ids>              the AC the slice delivers (`none` for no AC)
+#   ### Verification         the slice's required Verification block, with
+#                            `- Tests:`, `- Live check:`, `- Perf:` and
+#                            `- AC map:` lines
+#   - AC map: AC-1: <check> (<method>); AC-2: ...
+#                            the ids it names; the entry may continue on
+#                            indented lines up to a blank line, a heading or
+#                            the next top-level `- ` line.
+# AC ids are `AC-<n>`, listed one by one (no ranges).
+#
+# Output: `intake-coverage: PASS|FAIL <n> problems`, then one line per problem:
+#   FAIL UNPLANNED <AC>              an active AC in no slice
+#   FAIL MULTI_SLICE <AC> in <S..>   an active AC in more than one slice
+#   FAIL INACTIVE <AC> (<disp>) in <S>  a deferred or dropped AC in a slice
+#   FAIL UNKNOWN <AC> in <S>         a slice names an AC the table lacks
+#   FAIL NO_AC_LINE <S>              a slice with no `- AC:` line
+#   FAIL NO_VERIFICATION <S>         a slice with no `### Verification` block
+#   FAIL INCOMPLETE <S> missing <label>  a Verification block lacks a line
+#   FAIL UNMAPPED <AC> in <S>        a slice's AC its AC map does not name
+#   FAIL MAP_OUTSIDE <AC> in <S>     an AC map naming an AC its slice lacks
+#   FAIL NO_DISPOSITION <AC>         an AC row with no disposition cell
+#   FAIL DUPLICATE <AC or S>         an AC row or slice heading given twice
+#
+# Exit 0 pass, 1 problems, 2 usage (missing file, no AC rows, no slices).
+#
+# Bash 3.2 compatible.
+set -eu
+
+usage() {
+  echo "usage: intake-coverage.sh <requirements.md> <plan.md>" >&2
+  [ $# -gt 0 ] && echo "intake-coverage: $1" >&2
+  exit 2
+}
+
+[ $# -eq 2 ] || usage "expected 2 arguments, got $#"
+REQ="$1"; PLAN="$2"
+[ -f "$REQ" ] && [ -r "$REQ" ] || usage "requirements not readable: $REQ"
+[ -f "$PLAN" ] && [ -r "$PLAN" ] || usage "plan not readable: $PLAN"
+
+rc=0
+awk -v req="$REQ" '
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+# ids <text> <prefix> — adds each AC-<n> in text to the list named by prefix.
+function ids(text, key,    s, id) {
+  s = text
+  while (match(s, /AC-[0-9]+/)) {
+    id = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+    if (s ~ /^[0-9A-Za-z]/) continue
+    if (!((key, id) in seen)) { seen[key, id] = 1; list[key] = list[key] " " id }
+  }
+}
+function problem(s) { probs[++np] = "FAIL " s }
+
+FILENAME == req {
+  if ($0 ~ /^## /) { inac = ($0 ~ /^## Acceptance criteria[ \t]*$/); next }
+  if (!inac || $0 !~ /^[ \t]*\|/) next
+  n = split($0, c, "|")
+  id = trim(c[2])
+  if (id !~ /^AC-[0-9]+$/) next
+  if (id in disp) { problem("DUPLICATE " id); next }
+  acs[++nac] = id
+  disp[id] = ""
+  for (i = 4; i <= n; i++) {
+    v = tolower(trim(c[i]))
+    if (v ~ /^(active|deferred|dropped)([^a-z]|$)/) { match(v, /^[a-z]+/); disp[id] = substr(v, 1, RLENGTH); break }
+  }
+  next
+}
+
+{
+  if ($0 ~ /^## S[0-9]+([: \t]|$)/) {
+    sid = $2; sub(/:.*$/, "", sid)
+    if (sid in sidx) { problem("DUPLICATE " sid); sid = ""; next }
+    sl[++ns] = sid; sidx[sid] = ns; inver = 0; inmap = 0
+    next
+  }
+  if ($0 ~ /^## /) { sid = ""; inver = 0; inmap = 0; next }
+  if (sid == "") next
+  if ($0 ~ /^### /) { inver = ($0 ~ /^### Verification[ \t]*$/); if (inver) hasver[sid] = 1; inmap = 0; next }
+  if (inmap) {
+    if ($0 ~ /^[ \t]*$/ || $0 ~ /^- /) inmap = 0
+    else { ids($0, "map" SUBSEP sid); next }
+  }
+  if (!inver && $0 ~ /^[ \t]*- AC:/) { hasac[sid] = 1; l = $0; sub(/^[ \t]*- AC:/, "", l); ids(l, "ac" SUBSEP sid); next }
+  if (inver && $0 ~ /^[ \t]*- (Tests|Live check|Perf|AC map):/) {
+    lab = $0; sub(/^[ \t]*- /, "", lab); sub(/:.*$/, "", lab); label[sid, lab] = 1
+    if (lab == "AC map") { l = $0; sub(/^[ \t]*- AC map:/, "", l); ids(l, "map" SUBSEP sid); inmap = 1 }
+  }
+}
+
+END {
+  if (nac == 0) { print "intake-coverage: no AC rows in the Acceptance criteria table of " req > "/dev/stderr"; exit 2 }
+  if (ns == 0) { print "intake-coverage: no `## S<id>:` slices in the plan" > "/dev/stderr"; exit 2 }
+  nlab = split("Tests|Live check|Perf|AC map", labs, "|")
+  for (k = 1; k <= ns; k++) {
+    s = sl[k]
+    if (!(s in hasac)) problem("NO_AC_LINE " s)
+    if (!(s in hasver)) problem("NO_VERIFICATION " s)
+    else for (j = 1; j <= nlab; j++) if (!((s, labs[j]) in label)) problem("INCOMPLETE " s " missing " labs[j])
+    m = split(list["ac" SUBSEP s], a, " ")
+    for (j = 1; j <= m; j++) {
+      id = a[j]
+      if (!(id in disp)) { problem("UNKNOWN " id " in " s); continue }
+      if (disp[id] != "active") { if (disp[id] != "") problem("INACTIVE " id " (" disp[id] ") in " s); continue }
+      where[id] = where[id] (where[id] == "" ? "" : ", ") s; cnt[id]++
+      if (!(("map" SUBSEP s, id) in seen)) problem("UNMAPPED " id " in " s)
+    }
+    m = split(list["map" SUBSEP s], a, " ")
+    for (j = 1; j <= m; j++) if (!(("ac" SUBSEP s, a[j]) in seen)) problem("MAP_OUTSIDE " a[j] " in " s)
+  }
+  for (k = 1; k <= nac; k++) {
+    id = acs[k]
+    if (disp[id] == "") { problem("NO_DISPOSITION " id); continue }
+    if (disp[id] != "active") continue
+    if (cnt[id] == 0) problem("UNPLANNED " id)
+    else if (cnt[id] > 1) problem("MULTI_SLICE " id " in " where[id])
+  }
+  print "intake-coverage: " (np ? "FAIL" : "PASS") " " (np + 0) " problems"
+  for (k = 1; k <= np; k++) print probs[k]
+  exit (np ? 1 : 0)
+}
+' "$REQ" "$PLAN" || rc=$?
+exit "$rc"
