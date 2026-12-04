@@ -68,8 +68,11 @@ the child up (`dev-workflow:coordinate-threads` section 6: after the child's PR 
 a no-PR result is relayed), so "deregister" in every pointer to this rule means leave the line.
 At each terminal stop it writes the stop's last Run log line, **Release**s the lock when it
 holds it, unpins itself (`t3_thread_organize`, action `unpin`, no `threadId`), then sends its
-coordinator a result whose first line is `DONE: terminal stop: <reason>`, followed by
+coordinator a result, so only live coordinators stay pinned. At every terminal stop except
+step 12's completion, its first line is `DONE: terminal stop: <reason>`, followed by
 `Plan conformance: n/a (terminal stop)` and the PR URL and state when the run has a PR (none
-before step 7), so only live coordinators stay pinned. Any other thread stays pinned unless the
+before step 7); this form means nothing was delivered. Step 12's completion is a delivery: it
+sends a normal `DONE:` with its `Plan conformance:` and `Conformance args:` lines (close.md,
+step 12, item 10), never the terminal-stop form. Any other thread stays pinned unless the
 user says otherwise. After a fresh-thread handoff (step 6, item 7), the new thread removes the
 old thread's line when it claims the lock (**Takeover**).

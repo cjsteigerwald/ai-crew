@@ -94,4 +94,9 @@ never remove this thread's own checkout.
    and report the same list to the user, with any thread links `t3-delete-thread` could not
    delete.
 10. Unless a kept entry is still running (step 12 reruns for it later), this is a terminal
-   stop (step 0): deregister and release the lock, last.
+   stop (step 0): deregister and release the lock, last. A coordinator's child then reports a
+   delivery, not a stop: a normal `DONE:` with the PR URL and state `MERGED`, and the
+   `Plan conformance:` and `Conformance args:` lines from the step 11 conformance row that
+   covers the merged head, never `DONE: terminal stop:` (step 0, Terminal stops). When item 4
+   removed the step 7 worktree, `Conformance args:` names `<primary clone>` in its place: the
+   script reads commits through it, and a worktree shares its primary clone's objects.

@@ -110,13 +110,16 @@ fields are ignored. Two checks run on every read-back, independently of each oth
 - **Write confirmed?** An edit is confirmed when the read-back body equals the written text. A
   comment is confirmed when the read-back has a comment with the id the create call returned,
   this account as author, and text equal to the posted text, both canonicalized (trimmed, LF
-  line endings, each run of whitespace collapsed to one space); for Jira, compare the
-  plain-text rendering of the read-back comment (from ADF or wiki markup) with the posted
-  text. Matching id and author alone never confirm it: a comment someone edited before the
+  line endings, each run of whitespace collapsed to one space). For Jira, when the create call
+  returned the stored body, compare the read-back body with that stored body. Otherwise render
+  BOTH sides to plain text before canonicalizing: the read-back from ADF or wiki markup, the
+  posted text by stripping its markdown or wiki markers (list bullets and numbers, heading,
+  emphasis, code and link markup, keeping link text), so a formatted comment can confirm.
+  Matching id and author alone never confirm it: a comment someone edited before the
   read-back, or whose content cannot be shown equal, is not confirmed. A transition or close is
   confirmed when the read-back state is the one set; the fields the tracker sets together with
-  that state change (Jira resolution, status category and resolved date; GitHub `closed_at`
-  and `state_reason`) are part of that write, not a difference. An unconfirmed write is logged
+  that state change (Jira resolution, status category and resolved date; GitHub `closed_at`,
+  `closed_by` and `state_reason`) are part of that write, not a difference. An unconfirmed write is logged
   `step <n> | write not confirmed | head <sha> | <write>` and the user is told.
 - **Anything else differs?** Every difference between the read-back and `snapshot.md` that a
   confirmed write does not explain, including an unconfirmed write's own comment or body, is a

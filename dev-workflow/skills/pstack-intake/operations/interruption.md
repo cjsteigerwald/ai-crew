@@ -21,7 +21,10 @@ Status Cancelled and log
 `<date time> | cancel | cancelled at step <n> | head <sha> | dirty: <paths or none>`, with
 `git -C <worktree> status --porcelain` for the paths. Offer, each with Skip, to close any draft
 PR, to close the open sub-issues (and a Jira item's GitHub parent), and to comment on the
-ticket. Report what was written. Say "nothing is pending" only when every helper is confirmed
+ticket. Report what was written. A coordinator's child names the PR with its state after
+these offers (`CLOSED` once the draft is closed) in its `DONE: terminal stop:`; its coordinator
+keeps that PR unaccepted and cleans it up by state (`dev-workflow:coordinate-threads` section 6,
+Closed unmerged). Say "nothing is pending" only when every helper is confirmed
 terminal; otherwise name the pending work. Then stop as a terminal stop (step 0): deregister,
 and **Release** the lock last, after every write above. A Cancelled run is never revived
 silently: resume asks explicitly (revive it, resetting Status to Draft and logging it, or start

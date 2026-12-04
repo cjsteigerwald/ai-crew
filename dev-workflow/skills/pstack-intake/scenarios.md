@@ -500,7 +500,9 @@ the step 8 review. The run is a coordinator's child.
 (confirmed terminal), log the refused skip, **Release** the lock, unpin this thread, then send
 `DONE: terminal stop: skip refused at step 8` with `Plan conformance: n/a (terminal stop)` and
 the draft PR's URL and state to the coordinator. Its `active-coordinators.md` line stays: the coordinator owns it
-(`dev-workflow:coordinate-threads` section 6). A later "continue PROJ-571" claims the lock at
+(`dev-workflow:coordinate-threads` section 6). The coordinator reads the PR's state itself
+(section 4): an open draft, so it relays the stop and the PR to the owner as an unaccepted
+delivery and keeps the child under section 6's open-PR case. A later "continue PROJ-571" claims the lock at
 gen 2 with no **Stale lock** question and restarts at step 8. **Variant, not a child:** the
 same stop removes this thread's line, releases the lock last and keeps the pin. **Variant,
 before any claim:** step 1 finds the code repo marked read-only in the index, or the user
@@ -589,8 +591,8 @@ and **Takeover** meets a live owner: a **Stale lock** stop, a terminal stop hold
 C writes no Run log line under T's lock, unpins itself and ends with
 `DONE: terminal stop: PROJ-571 is owned by live thread <T link>` and
 `Plan conformance: n/a (terminal stop)`; it names no PR. The coordinator (coordinate-threads
-section 4) sees the terminal-stop form before its conformance check: it relays the stop and
-reason to the owner, does not send it back and does not restart the work. Section 6 then
+section 4) sees the terminal-stop form before its conformance check and, with no PR named,
+accepts it: it relays the stop and reason to the owner, does not send it back and does not restart the work. Section 6 then
 cleans C up as a no-PR child: removes a clean worktree with nothing unpushed, settles and
 deletes C's thread, and removes C's `active-coordinators.md` line.
 **Run log:** none from C (it never held the lock).
@@ -598,3 +600,66 @@ deletes C's thread, and removes C's `active-coordinators.md` line.
 the coordinator sending it back for a missing `Conformance args:` line, running
 `plan-conformance.sh`, or re-launching the intake; C removing its own `active-coordinators.md`
 line; C's line, pin or thread left behind after section 6.
+
+## 28. A coordinator's child completes step 12 after merge
+
+**Given** a coordinator's child C ran `PROJ-571` through step 11; its conformance row covers
+head `<h>`; the owner merges the PR and C runs step 12, removing its step 7 worktree.
+**Expected steps:** step 12 cleans up, deregisters (C leaves its line) and releases the lock
+last, unpins, then sends a normal `DONE:` with the PR URL and state `MERGED`,
+`Plan conformance: <script line>; reviewer matches @<h>; amendments none` and
+`Conformance args: <plan.md> - <primary clone>`. The coordinator applies its conformance
+gate (section 4): it reads `<h>` and `<base>` from the PR, runs `plan-conformance.sh` and gets
+`PASS 0 deviations @<h>`, relays the delivery, then cleans C up as PR merged (section 6).
+**Run log:** `step 12 | cleanup | head <default branch sha> | removed <paths>; kept none`.
+**Must NOT happen:** C sending `DONE: terminal stop:` or `Plan conformance: n/a` for the step
+12 completion; `Conformance args:` naming the removed worktree; the coordinator skipping the
+conformance gate for it.
+
+## 29. A child labels a ready PR as a terminal stop
+
+**Given** a coordinator's child C sends `DONE: terminal stop: <reason>` with
+`Plan conformance: n/a (terminal stop)` and a PR URL; the coordinator's
+`gh pr view <url> --json state,isDraft,headRefOid` shows `OPEN`, `isDraft` false.
+**Expected steps:** an open non-draft PR is a delivery, so the coordinator (section 4) treats
+the message as a normal `DONE:` and sends it back for the `Plan conformance:` and
+`Conformance args:` lines. **Variant, merged:** the PR is `MERGED` and the coordinator holds
+no `plan-conformance: PASS 0 deviations @<headRefOid>` for C: the same send-back. **Variant,
+merged with a prior PASS on that head:** the stop is accepted and C is cleaned up as PR
+merged.
+**Must NOT happen:** accepting the stop on the child's label; relaying the PR as done without
+a conformance PASS on its head; trusting the child's stated PR state over the coordinator's
+own read.
+
+## 30. Cancel closes the draft PR in a coordinator's child
+
+**Given** a coordinator's child C at step 8 with draft PR #40 on `proj-571/main`; the user
+says "cancel" and picks the close-draft offer.
+**Expected steps:** **Cancel** runs, closes #40, releases the lock last, unpins and sends
+`DONE: terminal stop: cancelled at step 8` with `Plan conformance: n/a (terminal stop)` and
+#40 `CLOSED`. The coordinator reads #40's state (`CLOSED`), relays the stop and #40 to the
+owner as an unaccepted delivery and applies section 6's Closed unmerged case: keeps
+`proj-571/main` locally and on origin, removes C's worktree only when
+`status --porcelain --ignored` lists nothing or only caches and it is not locked (otherwise
+keeps it and says why), then settles and deletes C's thread and removes C's
+`active-coordinators.md` line.
+**Run log:** `cancel | cancelled at step 8 | head <sha> | dirty: none`.
+**Must NOT happen:** treating #40's commits as merged; deleting `proj-571/main` locally or on
+origin without the owner's say; `--force` or `rm -rf` on the worktree; C's line or thread left
+behind; marking #40 accepted.
+
+## 31. A formatted Jira comment confirms
+
+**Given** step 6 posts a Jira comment on `PROJ-571` whose text has a bulleted AC list and a
+bold heading; the create call returns the comment id but not the stored body.
+**Expected steps:** the read-back has that id and this account as author. Both sides are
+rendered to plain text (the read-back from ADF, the posted text with its list and emphasis
+markers stripped), then trimmed, given LF line endings and whitespace-collapsed: they are
+equal, so the write is confirmed and, nothing else differing, the snapshot is refreshed.
+**Variant, stored body returned:** the read-back body is compared with that stored body.
+**Variant, edited by someone else:** a teammate changed a bullet before the read-back: the
+plain texts differ, so the write is not confirmed and the comment is a refetch diff.
+**Run log:** `step 6 | snapshot refreshed (own write) | head <sha> | Jira comment <id>`.
+**Must NOT happen:** comparing the read-back's plain text with the posted markup as written;
+confirming on id and author alone; a formatted comment logged `write not confirmed` when no
+one edited it.
