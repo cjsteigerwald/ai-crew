@@ -5,7 +5,11 @@
 # and wrong thread or generation, release then re-claim, a claim that fails
 # after its mkdir (no lock left), move-stale (named and unknown owner, an owner
 # other than the expected one refused, an existing destination never
-# overwritten, no lock) and usage.
+# overwritten, no lock, an owner file naming no thread, an own owner file with
+# no valid gen), the mutex (move-stale waits for it and sees a release and
+# re-claim made under it, every verb releases it, a live holder is waited for
+# and never removed, a dead holder's mutex is removed, a crashed break dir is
+# an error) and usage.
 #
 # Every case uses a fresh doc dir under a temp dir.
 # Bash 3.2 compatible.
@@ -192,6 +196,81 @@ printf 'thread thread-d\n' > "$D/owner.lock/owner"
 export INTAKE_LOCK_TS=20261204T120000Z; run move-stale "$D" thread-d unknown; unset INTAKE_LOCK_TS
 expect "move-stale named thread with unknown gen" 0 "^intake-lock: moved to $D/owner.lock.stale-unknown-20261204T120000Z$"
 
+# An owner file that names no thread is `owner unknown`, and move-stale
+# `unknown unknown` moves it.
+new_dir stale-no-thread
+mkdir "$D/owner.lock"
+printf 'generation 4\n' > "$D/owner.lock/owner"
+run claim "$D" thread-a
+expect "claim with an owner file naming no thread is unknown owner" 3 '^intake-lock: owner unknown \(owner file names no thread\)$'
+export INTAKE_LOCK_TS=20261204T130000Z; run move-stale "$D" unknown unknown; unset INTAKE_LOCK_TS
+expect "move-stale unknown moves an owner file naming no thread" 0 "^intake-lock: moved to $D/owner.lock.stale-unknown-20261204T130000Z$"
+[ ! -e "$D/owner.lock" ] && ok "owner file naming no thread was moved" || bad "owner file naming no thread stayed"
+
+# This thread's own owner file with no valid generation is not `held`: it is
+# an owner with gen unknown, which only Stale lock recovers.
+new_dir own-no-gen
+mkdir "$D/owner.lock"
+printf 'thread thread-a\n' > "$D/owner.lock/owner"
+run claim "$D" thread-a
+expect "re-claim of an own owner file with no gen is gen unknown" 3 '^intake-lock: owner thread thread-a gen unknown$'
+printf 'thread thread-a\ngeneration abc\n' > "$D/owner.lock/owner"
+run claim "$D" thread-a
+expect "re-claim of an own owner file with a non-numeric gen is gen unknown" 3 '^intake-lock: owner thread thread-a gen unknown$'
+export INTAKE_LOCK_TS=20261204T140000Z; run move-stale "$D" thread-a unknown; unset INTAKE_LOCK_TS
+expect "move-stale recovers an own lock with gen unknown" 0 "^intake-lock: moved to $D/owner.lock.stale-unknown-20261204T140000Z$"
+
+# --- mutex -------------------------------------------------------------------
+# move-stale's re-read and move run under the mutex: a release and a new claim
+# that hold the mutex first are seen by the re-read, and the new lock stays.
+new_dir mutex-race
+run claim "$D" thread-a
+mkdir "$D/owner.lock.mutex"; echo "$$" > "$D/owner.lock.mutex/pid"
+bash "$SCRIPT" move-stale "$D" thread-a 1 > "$D.ms.out" 2>&1 &
+ms_pid=$!
+sleep 1
+# A release by thread-a and a claim by thread-b, both inside the mutex.
+rm "$D/owner.lock/owner"; rmdir "$D/owner.lock"
+mkdir "$D/owner.lock"; printf 'thread thread-b\ngeneration 2\n' > "$D/owner.lock/owner"
+rm "$D/owner.lock.mutex/pid"; rmdir "$D/owner.lock.mutex"
+wait "$ms_pid"; RC=$?; OUT="$(cat "$D.ms.out")"
+expect "move-stale waits for the mutex and refuses the new owner" 3 '^intake-lock: owner thread thread-b gen 2$'
+[ "$(sed -n 1p "$D/owner.lock/owner" 2>/dev/null)" = "thread thread-b" ] && ok "the new owner's lock stays" || bad "the new owner's lock was moved"
+
+new_dir mutex-clean
+run claim "$D" thread-a; run hold "$D" thread-a 1; run claim "$D" thread-b; run release "$D" thread-a 1
+run claim "$D" thread-a; run move-stale "$D" thread-a 1; run hold "$D" thread-a 1
+[ ! -e "$D/owner.lock.mutex" ] && [ ! -e "$D/owner.lock.mutex.break" ] && ok "every verb releases the mutex" || bad "mutex left: $(ls -A "$D")"
+
+new_dir mutex-busy
+run claim "$D" thread-a
+mkdir "$D/owner.lock.mutex"; echo "$$" > "$D/owner.lock.mutex/pid"
+export INTAKE_LOCK_MUTEX_TRIES=3; run hold "$D" thread-a 1; unset INTAKE_LOCK_MUTEX_TRIES
+expect "a mutex held by a live process is an error after the tries" 1 "^intake-lock: error: cannot take $D/owner.lock.mutex after 3 tries \\(holder pid $$\\)"
+[ "$(cat "$D/owner.lock.mutex/pid")" = "$$" ] && ok "a live holder's mutex is never removed" || bad "live mutex removed"
+rm "$D/owner.lock.mutex/pid"; rmdir "$D/owner.lock.mutex"
+mkdir "$D/owner.lock.mutex"
+export INTAKE_LOCK_MUTEX_TRIES=2; run hold "$D" thread-a 1; unset INTAKE_LOCK_MUTEX_TRIES
+expect "a fresh mutex with no pid is busy" 1 '^intake-lock: error: cannot take '
+rmdir "$D/owner.lock.mutex"
+
+new_dir mutex-dead
+( exit 0 ) & dead=$!; wait "$dead"
+mkdir "$D/owner.lock.mutex"; echo "$dead" > "$D/owner.lock.mutex/pid"
+run claim "$D" thread-a
+expect "a mutex whose holder died is removed" 0 '^intake-lock: claimed gen 1$'
+mkdir "$D/owner.lock.mutex"; touch -t 202001010000 "$D/owner.lock.mutex"
+run hold "$D" thread-a 1
+expect "a mutex with no pid over a minute old is removed" 0 '^intake-lock: held gen 1$'
+[ ! -e "$D/owner.lock.mutex" ] && [ ! -e "$D/owner.lock.mutex.break" ] && ok "breaking leaves no mutex or break dir" || bad "left: $(ls -A "$D")"
+
+new_dir mutex-break-crash
+mkdir "$D/owner.lock.mutex"; echo "$dead" > "$D/owner.lock.mutex/pid"
+mkdir "$D/owner.lock.mutex.break"; touch -t 202001010000 "$D/owner.lock.mutex.break"
+run claim "$D" thread-a
+expect "a break dir left by a crash is an error naming it" 1 "^intake-lock: error: $D/owner.lock.mutex.break is left from a crash"
+[ -d "$D/owner.lock.mutex" ] && [ -d "$D/owner.lock.mutex.break" ] && [ ! -e "$D/owner.lock" ] && ok "a crashed break changes nothing" || bad "crashed break: $(ls -A "$D")"
+
 # --- usage -------------------------------------------------------------------
 new_dir usage
 run
@@ -214,7 +293,7 @@ run move-stale "$D" thread-a x
 expect "usage move-stale bad gen" 2 '^usage: '
 run frob "$D"
 expect "usage unknown command" 2 '^usage: '
-[ ! -e "$D/owner.lock" ] && ok "usage errors create no lock" || bad "usage error created a lock"
+[ ! -e "$D/owner.lock" ] && [ ! -e "$D/owner.lock.mutex" ] && ok "usage errors create no lock or mutex" || bad "usage error left: $(ls -A "$D")"
 
 echo "== test-intake-lock-sh: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

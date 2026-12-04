@@ -287,12 +287,17 @@ completion line covers.
   path; then U runs **Claim** (gen 3), logs the claim and the move, and goes on with Resume.
   T's next **Hold** check fails and T stops. On no, U stops.
 - **Owner changed before the move:** after the question, T released and thread V claimed.
-  `move-stale <docdir> T 2` exits 3 naming V, and the lock stays. U reports V and stops.
+  `move-stale <docdir> T 2` exits 3 naming V, and the lock stays: the lock script's mutex
+  keeps a release and a claim from landing between its re-read and its move. U reports V and
+  stops.
 - **Unknown owner:** U's **Claim** prints `owner unknown`: `<lock>` has no `owner` file (a
-  claim or release in progress, or a crash inside one). U checks the dispatched tasks the same
-  way; none is live, so it asks: take over the run from unknown owner? On yes U runs
-  `move-stale <docdir> unknown unknown`, which moves the lock only while it still has no
-  `owner` file, to `owner.lock.stale-unknown-<UTC timestamp>`.
+  crash inside a claim), or its `owner` file names no thread. U checks the dispatched tasks the
+  same way; none is live, so it asks: take over the run from unknown owner? On yes U runs
+  `move-stale <docdir> unknown unknown`, which moves the lock only while its `owner` file is
+  still missing or names no thread, to `owner.lock.stale-unknown-<UTC timestamp>`.
+- **Own lock with no generation:** `<lock>/owner` names U with no valid generation; U's
+  **Claim** exits 3 with `owner thread U gen unknown`, not `held`. U skips reading itself,
+  checks the dispatched tasks, asks, and on yes runs `move-stale <docdir> U unknown`.
 - **Crashed first claim:** `<lock>` exists with no `owner` file and no `requirements.md` (the
   first thread died inside its claim). The user says "intake PROJ-571"; step 1's **Claim**
   exits 3 with `owner unknown`, so it applies **Stale lock**: no `dispatch` line exists, so no
@@ -302,7 +307,7 @@ completion line covers.
   with step 1. On no it stops.
 **Run log (idle owner, yes):** `owner | claimed gen 3 | head <sha> | thread <U link>`,
 `owner | stale lock moved to <handoffs_dir>/PROJ-571/owner.lock.stale-2-<ts> (user) | head <sha> | owner <T link> gen 2`,
-`resume | takeover from <T link> gen 3 | head <sha> |`.
+`resume | takeover from <T link> gen 3 | head <sha> |` (gen 3 is U's new claim, as in scenario 11).
 **Must NOT happen:** moving the lock without the user's yes, even when T is idle or ended;
 moving it while T has an active run or a dispatched task is live; moving a lock whose owner is
 not the one the user was asked about; moving it into a destination that already exists (it

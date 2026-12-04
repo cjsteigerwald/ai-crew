@@ -36,8 +36,9 @@ worktree, PR and sub-issues, without renaming the directory.
 **Start over.** Start over holds the **Owner lock** from start to finish and never moves
 `owner.lock`. A thread that does not hold it first claims it (**Claim**, then **Stale lock** on
 a failed claim). Then archive the run files: move everything in `<handoffs_dir>/<docKey>/`
-except `owner.lock` into a new `<handoffs_dir>/<docKey>.old-<YYYYMMDD>/` (when that exists, add
-`-2`, `-3`, ... until `test -e` fails). The lock stays, so this thread keeps holding it through
+except `owner.lock` and the lock script's `owner.lock.mutex*` into a new
+`<handoffs_dir>/<docKey>.old-<YYYYMMDD>/` (when that exists, add `-2`, `-3`, ... until
+`test -e` fails). The lock stays, so this thread keeps holding it through
 the reconciliation below and the new step 1. List what the old run left: the run branch,
 locally and on origin (`git -C <primary> ls-remote --heads origin '<docKey lowercase>/main'`),
 its worktree (`git -C <primary> worktree list --porcelain`), the PR

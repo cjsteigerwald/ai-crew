@@ -8,16 +8,23 @@ One thread owns a run at a time, through the directory `<docdir>/owner.lock/` (`
 `<docdir>` = `<handoffs_dir>/<docKey>`. A script decides it (no model): `<lock script>` is
 `<pstack-intake path>` with `skills/pstack-intake/SKILL.md` replaced by
 `scripts/intake-lock.sh`. Its first line is the verdict; exit 3 is another owner or no lock;
-exit 2 and 1 are errors, never a pass.
+exit 2 and 1 are errors, never a pass. Every call runs under the script's mutex
+`<docdir>/owner.lock.mutex/`, so one call's check and change never interleave with another's.
+A call waits about 10 seconds for it, then exits 1. The script removes a mutex whose holder
+died. A `<docdir>/owner.lock.mutex.break/` over a minute old was left by a crash: the call
+exits 1 naming it, and a person removes it once no lock script runs on `<docdir>`. Never
+create, move or remove the mutex otherwise.
 
 - **Claim.** `<lock script> claim <docdir> <threadId>` creates `<lock>` atomically (`mkdir`,
   never `-p`) and numbers the generation from the Run log's `owner | claimed gen <n>` lines.
   On `claimed gen <n>`, log `<date time> | owner | claimed gen <n> | head <sha> | thread <link>`;
-  `held gen <n>` means the `owner` file already names this thread, and `<n>` is the generation
-  in that file, whatever it is: the thread recovers its own lock and uses that `<n>` for
-  **Hold**. A claim that fails after creating `<lock>` removes it again and exits 1. Exit 3
-  prints the owner line, `owner thread <id> gen <n>`, or `owner unknown` (no `owner` file: a
-  claim or release in progress, or a crash inside one), which counts the same. What follows
+  `held gen <n>` means the `owner` file already names this thread and a valid generation, and
+  `<n>` is that generation, whatever it is: the thread recovers its own lock and uses that `<n>`
+  for **Hold**. A claim that fails after creating `<lock>` removes it again and exits 1. Exit 3
+  prints the owner line: `owner thread <id> gen <n>`; `owner thread <id> gen unknown` when the
+  file's generation is missing or not a positive integer, this thread's own file included
+  (only **Stale lock** recovers it); or `owner unknown` when the `owner` file is missing (a
+  crash inside a claim) or names no thread. Each counts the same. What follows
   depends on the caller: "continue here" (step 6, item 7) stops and says so; a pending handoff retries first (**Takeover**);
   step 1, Resume, Start over and **Cancel** then apply **Stale lock**.
 - **Hold.** Before every write to the run state (any file under `<handoffs_dir>/<docKey>/`,
@@ -40,23 +47,25 @@ exit 2 and 1 are errors, never a pass.
   When a claim still fails after the caller's retries, it printed the owner line: thread T
   and its generation, or `owner unknown`. Keep T's id and generation from that line; the move
   below needs them:
-  1. When T is known, read it with `t3_thread_read`.
+  1. When T is known and is not this thread, read it with `t3_thread_read` (T is this thread
+     only when its own `owner` file shows `gen unknown`).
   2. Check with `task_status` the task of every Run log `dispatch` line that no later
      completion line covers (`in-thread` ones are T's own run).
 
   When T has an active run, or any of those tasks is not terminal or has
   `hasPendingChildRuns`, stop: report the owner (its link and generation) and each live
   task. Never take over. Otherwise ask ONE question: take over the run from <T's link> gen
-  <n> ("unknown owner" when the file is missing)? On anything but yes, stop. Either stop is a
+  <n> ("unknown owner" for `owner unknown`)? On anything but yes, stop. Either stop is a
   terminal stop with no lock (step 0). On yes:
   1. `<lock script> move-stale <docdir> <T's id> <n>`, with the thread id and generation the
      question showed (`unknown unknown` for an unknown owner; `<T's id> unknown` when the owner
-     line said `gen unknown`). It re-reads the owner just before the move and moves `<lock>`
-     only while it still names that owner (for `unknown`, only while it still has no `owner`
-     file), to `owner.lock.stale-<n or unknown>-<UTC timestamp>` beside it, never into an
-     existing path, and prints `moved to <dest>`. Exit 3: the owner changed since the question,
-     or another thread moved the lock first; its output names the current owner (or `no
-     lock`). Report that owner and stop, a terminal stop with no lock (step 0).
+     line said `gen unknown`). Under the mutex it re-reads the owner and moves `<lock>` only
+     while it still names that owner (for `unknown`, only while its `owner` file is missing or
+     names no thread), so no release or claim lands between the re-read and the move. It moves
+     it to `owner.lock.stale-<n or unknown>-<UTC timestamp>` beside it, never into an existing
+     path, and prints `moved to <dest>`. Exit 3: the owner changed since the question, or
+     another thread moved the lock first; its output names the current owner (or `no lock`).
+     Report that owner and stop, a terminal stop with no lock (step 0).
   2. **Claim**, and log
      `owner | stale lock moved to <dest> (user) | head <sha> | owner <T's link or unknown> gen <n or unknown>`.
 
@@ -77,9 +86,9 @@ lock** before it writes anything.
   before anything moves. A link line naming another thread: stop and ask.
 - **Otherwise:** **Claim**; on a failed claim apply **Stale lock**.
 
-Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |` when
-another thread held the run before, and remove that thread's line from
-`<handoffs_dir>/active-coordinators.md` (step 0 registered this one); after a pending-handoff
+Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |`, `<n>`
+the generation this thread just claimed, when another thread held the run before, and remove
+that thread's line from `<handoffs_dir>/active-coordinators.md` (step 0 registered this one); after a pending-handoff
 takeover, mark it `forwarding to <this thread's link>` instead, and remove it at close-out. After a pending-handoff
 takeover, run the gap check in `dev-workflow:coordinate-threads` "Resuming" step 5 before any other
 action: the old thread already re-pointed the helpers `handoff.md` lists (step 6),

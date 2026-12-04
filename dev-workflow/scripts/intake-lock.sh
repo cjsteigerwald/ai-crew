@@ -8,7 +8,18 @@
 #
 # <docdir> is <handoffs_dir>/<docKey>; the lock is the directory
 # <docdir>/owner.lock and its file `owner` holds two lines,
-# `thread <threadId>` and `generation <n>`.
+# `thread <threadId>` and `generation <n>` (n a positive integer).
+#
+# Every verb runs under the mutex <docdir>/owner.lock.mutex (a directory made
+# with mkdir, holding the file `pid`), so the check and the change of one call
+# never interleave with another call's: a release and a new claim can never
+# land between move-stale's re-read and its move. A call waits for the mutex
+# up to INTAKE_LOCK_MUTEX_TRIES tries 0.1 s apart (default 100, about 10 s),
+# then exits 1. A mutex left by a holder that died (its `pid` names no running
+# process on this machine, or it has no `pid` and is over a minute old) is
+# removed under <docdir>/owner.lock.mutex.break, which re-checks it first; a
+# break directory over a minute old is left by a crash and exits 1, naming it,
+# for a person to remove once no intake-lock.sh runs on <docdir>.
 #
 # claim       `mkdir <docdir>/owner.lock` (never -p: it fails atomically when
 #             the lock exists). On success writes `owner` with
@@ -18,35 +29,40 @@
 #             `intake-lock: claimed gen <n>`. The caller appends the Run log
 #             line (`owner | claimed gen <n> | head <sha> | thread <link>`):
 #             it has the date, head and link, this script does not.
-#             When the lock exists and names this thread: `intake-lock: held
-#             gen <n>` with the generation in the owner file, whatever it is
-#             (the thread recovers its own lock), exit 0. Otherwise it names
-#             the owner, exit 3. A failure after the mkdir (the Run log cannot
-#             be read, the owner file cannot be written) removes the lock
-#             again and exits 1.
+#             When the lock exists and its owner file names this thread and a
+#             valid generation: `intake-lock: held gen <n>` with that
+#             generation, whatever it is (the thread recovers its own lock),
+#             exit 0. Otherwise it prints the owner line, exit 3; that includes
+#             an owner file naming this thread with a missing or non-numeric
+#             generation (`gen unknown`), which only Stale lock recovers. A
+#             failure after the mkdir (the Run log cannot be read, the owner
+#             file cannot be written) removes the lock again and exits 1.
 # hold        exit 0 when `owner` names <threadId> and <gen>; else names the
 #             owner, exit 3.
 # release     only when hold passes: removes `owner`, then the lock directory.
-# move-stale  takes the owner the user was asked about: the thread and gen of
-#             the owner line, or `unknown unknown` for `owner unknown`. It
-#             re-reads the owner file just before the move and refuses (exit 3,
-#             printing the current owner) unless it still names that thread and
-#             gen, or, for `unknown`, is still absent. Then it moves the lock to
+# move-stale  takes the owner the user was asked about, as the owner line
+#             showed it: `<thread> <gen>`, `<thread> unknown` for
+#             `gen unknown`, or `unknown unknown` for `owner unknown`. Under the
+#             mutex it re-reads the owner file and refuses (exit 3, printing the
+#             current owner) unless it still shows that owner; `unknown`
+#             matches a lock whose owner file is absent or names no thread.
+#             Then it moves the lock to
 #             <docdir>/owner.lock.stale-<gen|unknown>-<UTC timestamp>, adding
 #             -2, -3, ... when that path exists (never into an existing path),
 #             and prints the destination. Exit 3 also when there is no lock or
-#             the move fails (another thread moved it first); both print the
-#             current owner or `no lock` on the next line. The live-owner
-#             checks and the user's yes come before this call. A release and a
-#             new claim landing between the re-read and the move would still be
-#             moved: the window is one stat.
+#             the move fails; both print the current owner or `no lock` on the
+#             next line. The live-owner checks and the user's yes come before
+#             this call.
 #
-# The owner line is `intake-lock: owner thread <id> gen <n>`, or
+# The owner line is `intake-lock: owner thread <id> gen <n|unknown>` (unknown
+# when the generation is missing or not a positive integer), or
 # `intake-lock: owner unknown (no owner file)` for a lock with no `owner` file
-# (a claim or release in progress, or a crash between the two).
+# (a crash between a claim's mkdir and its write), or `intake-lock: owner
+# unknown (owner file names no thread)`.
 #
-# Exit 0 ok, 1 unexpected error (filesystem), 2 usage, 3 another owner or no
-# lock. INTAKE_LOCK_TS overrides the move-stale timestamp (tests only).
+# Exit 0 ok, 1 unexpected error (filesystem, mutex busy or left by a crash),
+# 2 usage, 3 another owner or no lock. INTAKE_LOCK_TS overrides the move-stale
+# timestamp (tests only).
 #
 # Bash 3.2 compatible.
 set -eu
@@ -64,18 +80,78 @@ CMD="$1"; DOCDIR="$2"
 [ -d "$DOCDIR" ] || usage "docdir is not a directory: $DOCDIR"
 LOCK="$DOCDIR/owner.lock"
 OWNER="$LOCK/owner"
+MUTEX="$DOCDIR/owner.lock.mutex"
+BREAK="$DOCDIR/owner.lock.mutex.break"
 
+valid_gen() {
+  case "$1" in ''|*[!0-9]*|0*) return 1 ;; esac
+  return 0
+}
 check_thread() {
   case "$1" in
     ''|*[[:space:]]*) usage "threadId must be one non-empty word: '$1'" ;;
   esac
 }
-check_gen() {
-  case "$1" in
-    ''|*[!0-9]*|0*) usage "gen must be a positive integer: '$1'" ;;
+check_gen() { valid_gen "$1" || usage "gen must be a positive integer: '$1'"; }
+
+# --- mutex -------------------------------------------------------------------
+HAVE_MUTEX=0
+HAVE_BREAK=0
+cleanup() {
+  if [ "$HAVE_BREAK" = 1 ]; then rmdir "$BREAK" 2>/dev/null || true; fi
+  if [ "$HAVE_MUTEX" = 1 ]; then rm -f "$MUTEX/pid"; rmdir "$MUTEX" 2>/dev/null || true; fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# over_a_minute_old <path> — 0 when the path exists and is over a minute old.
+over_a_minute_old() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }
+
+# mutex_abandoned — 0 when the mutex's holder is gone: its pid names no running
+# process, or it has no pid and is over a minute old.
+mutex_abandoned() {
+  p="$(cat "$MUTEX/pid" 2>/dev/null || true)"
+  case "$p" in
+    ''|*[!0-9]*) over_a_minute_old "$MUTEX" ;;
+    *) ! kill -0 "$p" 2>/dev/null ;;
   esac
 }
 
+# break_abandoned_mutex — removes an abandoned mutex, re-checked under BREAK so
+# two waiters never remove a mutex a live call has just taken.
+break_abandoned_mutex() {
+  mutex_abandoned || return 0
+  if ! mkdir "$BREAK" 2>/dev/null; then
+    if over_a_minute_old "$BREAK"; then
+      die "$BREAK is left from a crash: remove it once no intake-lock.sh runs on $DOCDIR"
+    fi
+    return 0
+  fi
+  HAVE_BREAK=1
+  if mutex_abandoned; then
+    rm -f "$MUTEX/pid"
+    rmdir "$MUTEX" 2>/dev/null || die "cannot remove the abandoned $MUTEX"
+  fi
+  rmdir "$BREAK"
+  HAVE_BREAK=0
+}
+
+take_mutex() {
+  tries="${INTAKE_LOCK_MUTEX_TRIES:-100}"
+  valid_gen "$tries" || usage "INTAKE_LOCK_MUTEX_TRIES must be a positive integer: '$tries'"
+  n=0
+  while ! mkdir "$MUTEX" 2>/dev/null; do
+    if [ -e "$MUTEX" ] && [ ! -d "$MUTEX" ]; then die "$MUTEX exists and is not a directory"; fi
+    n=$((n + 1))
+    break_abandoned_mutex
+    [ "$n" -lt "$tries" ] || die "cannot take $MUTEX after $n tries (holder pid $(cat "$MUTEX/pid" 2>/dev/null || echo unknown)): retry, or remove it once no intake-lock.sh runs on $DOCDIR"
+    if [ -d "$MUTEX" ]; then sleep 0.1 2>/dev/null || sleep 1; fi
+  done
+  HAVE_MUTEX=1
+  echo "$$" > "$MUTEX/pid" || die "cannot write $MUTEX/pid"
+}
+
+# --- owner file --------------------------------------------------------------
 # read_owner — sets O_THREAD and O_GEN from the owner file, or both empty.
 read_owner() {
   O_THREAD=""; O_GEN=""
@@ -86,7 +162,8 @@ read_owner() {
 
 print_owner() {
   if [ -n "$O_THREAD" ]; then
-    echo "intake-lock: owner thread $O_THREAD gen ${O_GEN:-unknown}"
+    g="$O_GEN"; valid_gen "$g" || g=unknown
+    echo "intake-lock: owner thread $O_THREAD gen $g"
   elif [ -e "$OWNER" ] || [ -L "$OWNER" ]; then
     echo "intake-lock: owner unknown (owner file names no thread)"
   else
@@ -99,18 +176,18 @@ print_state() {
   if [ -d "$LOCK" ]; then read_owner; print_owner; else echo "intake-lock: no lock"; fi
 }
 
-# owner_is <thread|unknown> <gen|unknown> — 0 when the owner file names that
-# thread and gen (a missing or non-numeric gen reads as unknown), or, for
-# thread unknown, when there is no owner file.
+# owner_is <thread|unknown> <gen|unknown> — 0 when the owner line would show
+# that owner: the owner file names that thread and gen (a missing or
+# non-numeric gen reads as unknown), or, for thread unknown, the owner file is
+# absent or names no thread.
 owner_is() {
   read_owner
   if [ "$1" = unknown ]; then
-    [ ! -e "$OWNER" ] && [ ! -L "$OWNER" ]
+    [ -z "$O_THREAD" ]
     return
   fi
-  og="$O_GEN"
-  case "$og" in ''|*[!0-9]*|0*) og=unknown ;; esac
-  [ -n "$O_THREAD" ] && [ "$O_THREAD" = "$1" ] && [ "$og" = "$2" ]
+  og="$O_GEN"; valid_gen "$og" || og=unknown
+  [ "$O_THREAD" = "$1" ] && [ "$og" = "$2" ]
 }
 
 # holds <thread> <gen> — 0 when the owner file names both.
@@ -139,6 +216,7 @@ case "$CMD" in
   claim)
     [ $# -eq 3 ] || usage "claim takes <docdir> <threadId>"
     THREAD="$3"; check_thread "$THREAD"
+    take_mutex
     if mkdir "$LOCK" 2>/dev/null; then
       TMPF="$LOCK/.owner.$$"
       # abort_claim <msg> — undo the mkdir so a failed claim leaves no lock.
@@ -148,7 +226,7 @@ case "$CMD" in
         die "$1; lock removed"
       }
       GEN="$(next_gen)" || abort_claim "cannot read the Run log for the generation"
-      case "$GEN" in ''|*[!0-9]*|0*) abort_claim "bad generation from the Run log: '$GEN'" ;; esac
+      valid_gen "$GEN" || abort_claim "bad generation from the Run log: '$GEN'"
       printf 'thread %s\ngeneration %s\n' "$THREAD" "$GEN" 2>/dev/null > "$TMPF" || abort_claim "cannot write $TMPF"
       mv "$TMPF" "$OWNER" 2>/dev/null || abort_claim "cannot write $OWNER"
       echo "intake-lock: claimed gen $GEN"
@@ -156,7 +234,7 @@ case "$CMD" in
     fi
     [ -d "$LOCK" ] || die "mkdir $LOCK failed and it does not exist"
     read_owner
-    if [ -n "$O_THREAD" ] && [ "$O_THREAD" = "$THREAD" ]; then
+    if [ -n "$O_THREAD" ] && [ "$O_THREAD" = "$THREAD" ] && valid_gen "$O_GEN"; then
       echo "intake-lock: held gen $O_GEN"
       exit 0
     fi
@@ -166,6 +244,7 @@ case "$CMD" in
   hold|release)
     [ $# -eq 4 ] || usage "$CMD takes <docdir> <threadId> <gen>"
     THREAD="$3"; GEN="$4"; check_thread "$THREAD"; check_gen "$GEN"
+    take_mutex
     if [ ! -d "$LOCK" ]; then
       echo "intake-lock: no lock"
       exit 3
@@ -193,8 +272,16 @@ case "$CMD" in
     elif [ "$EGEN" != unknown ]; then
       check_gen "$EGEN"
     fi
+    take_mutex
     if [ ! -d "$LOCK" ]; then
       echo "intake-lock: no lock"
+      exit 3
+    fi
+    # Never move a lock the user was not asked about. The mutex keeps every
+    # claim and release out until the move is done.
+    if ! owner_is "$ETHREAD" "$EGEN"; then
+      print_state
+      echo "intake-lock: not moved: expected owner $ETHREAD gen $EGEN"
       exit 3
     fi
     tag="$EGEN"
@@ -205,15 +292,8 @@ case "$CMD" in
       dest="$DOCDIR/owner.lock.stale-$tag-$ts-$i"
       i=$((i + 1))
     done
-    # Re-read the owner just before the move: never move a lock the user
-    # was not asked about.
-    if ! owner_is "$ETHREAD" "$EGEN"; then
-      print_state
-      echo "intake-lock: not moved: expected owner $ETHREAD gen $EGEN"
-      exit 3
-    fi
     if ! mv "$LOCK" "$dest" 2>/dev/null; then
-      echo "intake-lock: move failed, another thread moved the lock first"
+      echo "intake-lock: move failed"
       print_state
       exit 3
     fi

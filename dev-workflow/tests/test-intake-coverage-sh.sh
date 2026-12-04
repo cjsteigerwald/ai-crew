@@ -4,8 +4,9 @@
 # a slice with no Verification block, an incomplete Verification block, an AC
 # its slice's AC map does not name, an AC map naming another slice's AC, an
 # unknown AC id, multi-line AC maps, an escaped pipe in the Text cell, the
-# Disposition column read by header position, CRLF files, AC ranges, and usage
-# errors.
+# Disposition column read by header position, CRLF files, AC ranges (spaced
+# hyphens included), AC ids inside proof paths that are not criterion
+# references, and usage errors.
 #
 # Every case writes its files under a temp dir.
 # Bash 3.2 compatible.
@@ -183,6 +184,23 @@ has_line "names the en-dash range" '^FAIL RANGE AC-1–AC-2 in S1$'
 { slice S1 "AC-1-2" "AC-1: t (automated); AC-2: l (manual by user)"; } | plan
 run "$REQ" "$PLAN"
 has_line "names the hyphen range" '^FAIL RANGE AC-1-2 in S1$'
+{ slice S1 "AC-1 - AC-2" "AC-1: t (automated); AC-2: l (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "spaced hyphen range fails" 1 '^intake-coverage: FAIL'
+has_line "names the spaced hyphen range" '^FAIL RANGE AC-1 - AC-2 in S1$'
+{ slice S1 "AC-1, AC-2" "AC-1- AC-2: t (automated)"; } | plan
+run "$REQ" "$PLAN"
+expect "hyphen range with a space after fails" 1 '^intake-coverage: FAIL'
+has_line "names the hyphen range with a space after" '^FAIL RANGE AC-1- AC-2 in S1$'
+
+# AC ids inside a proof command or path are not criterion references.
+printf '## Acceptance criteria\n| Id | Text | Disposition |\n|---|---|---|\n| AC-1 | Given a | active |\n' > "$TMP/req-one.md"
+{ slice S1 "AC-1" "AC-1: ./tests/AC-1-2026.sh (automated)"; } | plan
+run "$TMP/req-one.md" "$PLAN"
+expect "a proof path holding AC-1-2026 passes" 0 '^intake-coverage: PASS 0 problems$'
+{ slice S1 "AC-1" "AC-1: tests/AC-2.sh and AC-1-3.bats (automated)"; } | plan
+run "$TMP/req-one.md" "$PLAN"
+expect "ids inside file names are neither mapped nor ranges" 0 '^intake-coverage: PASS 0 problems$'
 
 run
 expect "usage no args" 2 '^usage: '

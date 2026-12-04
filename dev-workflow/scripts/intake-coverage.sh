@@ -19,8 +19,11 @@
 #                            the ids it names; the entry may continue on
 #                            indented lines up to a blank line, a heading or
 #                            the next top-level `- ` line.
-# AC ids are `AC-<n>`, listed one by one: a range such as `AC-1..AC-10` or
-# `AC-1–AC-3` is a RANGE problem. Files may have CRLF line ends.
+# AC ids are `AC-<n>`, listed one by one. Only criterion references count: an
+# id standing alone, not inside a word or path, so a proof command such as
+# `./tests/AC-1-2026.sh` names no AC. A range of criterion references, such as
+# `AC-1..AC-10`, `AC-1–AC-3`, `AC-1-3` or `AC-1 - AC-2`, is a RANGE problem and
+# names neither end. Files may have CRLF line ends.
 #
 # Output: `intake-coverage: PASS|FAIL <n> problems`, then one line per problem:
 #   FAIL UNPLANNED <AC>              an active AC in no slice
@@ -56,17 +59,33 @@ REQ="$1"; PLAN="$2"
 rc=0
 awk -v req="$REQ" '
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
-# ids <text> <key> <slice> — adds each AC-<n> in text to the list named by
-# key; a range (`AC-1..AC-10`, `AC-1–AC-3`, `AC-1-3`) is a RANGE problem.
-function ids(text, key, sl,    s, id, r) {
-  s = text
+# wordch <c> — 1 when c continues a word or path (`AC-1.sh`, `t/AC-1`).
+function wordch(c) { return c != "" && (c ~ /[A-Za-z0-9_]/ || index("./-", c) > 0) }
+# joined <rest> — 1 when the text after an id continues its word or path.
+function joined(t,    c) {
+  c = substr(t, 1, 1)
+  return c ~ /[A-Za-z0-9_]/ || c == "/" || ((c == "." || c == "-") && substr(t, 2, 1) ~ /[A-Za-z0-9_]/)
+}
+# ids <text> <key> <slice> — adds each criterion reference AC-<n> in text to
+# the list named by key. A criterion reference stands alone: an id inside a
+# word or path (`./tests/AC-1-2026.sh`) is not one. A range of criterion
+# references (`AC-1..AC-10`, `AC-1–AC-3`, `AC-1-3`, `AC-1 - AC-2`) is a RANGE
+# problem and adds neither end.
+function ids(text, key, sl,    s, id, prev, r) {
+  s = text; prev = ""
   while (match(s, /AC-[0-9]+/)) {
+    if (RSTART > 1) prev = substr(s, RSTART - 1, 1)
     id = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
-    if (match(s, /^[ \t]*(\.\.\.?|–|—)[ \t]*(AC-)?[0-9]+/) || match(s, /^-(AC-)?[0-9]+/)) {
+    if (wordch(prev)) { prev = "0"; continue }
+    prev = "0"
+    if (match(s, /^[ \t]*(\.\.\.?|–|—)[ \t]*(AC-)?[0-9]+/) || match(s, /^-(AC-)?[0-9]+/) || match(s, /^[ \t]*-[ \t]*AC-[0-9]+/)) {
       r = id substr(s, 1, RLENGTH)
+      if (joined(substr(s, RLENGTH + 1))) continue
+      s = substr(s, RLENGTH + 1)
       if (!(("range", sl, r) in seen)) { seen["range", sl, r] = 1; problem("RANGE " r " in " sl) }
+      continue
     }
-    if (s ~ /^[0-9A-Za-z]/) continue
+    if (joined(s)) continue
     if (!((key, id) in seen)) { seen[key, id] = 1; list[key] = list[key] " " id }
   }
 }
