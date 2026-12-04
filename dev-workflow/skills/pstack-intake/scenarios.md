@@ -444,18 +444,21 @@ session later hands off to a fresh thread (step 6, item 7).
 **Expected steps:** step 5 asks ONE multi-select question with one option per write: comment
 on #12 with the settled AC, edit #12's body (`--body-file`), comment on other#3. The user picks
 the body edit only. After `gh issue edit 12 -R owner/repo --body-file …`, the thread re-reads
-#12: the body equals the file it wrote and nothing else changed, so it rewrites `snapshot.md`
-and `run-state.md`'s Fetched snapshot from the read-back (**Own ticket writes**). In the fresh
+#12: the body, normalized (trimmed, LF line endings), equals the file it wrote, normalized the
+same way, and nothing else differs (timestamp and hash fields ignored), so it rewrites
+`snapshot.md` and `run-state.md`'s Fetched snapshot from the read-back (**Own ticket writes**). In the fresh
 thread, Resume item 1 refetches #12 and other#3 and finds no diff: no Freshness rules, no
 invalidation, no re-approval. **Variant, third party:** a teammate also posted an unanswered
 question on #12 between the edit and its read-back. The read-back differs by more than the
 write, so the snapshot is not refreshed: it is a refetch diff (Resume item 1), and the
-question reopens its checklist row (checklist.md).
+question reopens its checklist row (checklist.md). **Variant, not landed:** the read-back
+body still equals the snapshot: `write not confirmed`, the user is told and the snapshot stays.
 **Run log:** `step 5 | writeback: body edit #12 (user); skipped: comment #12, comment other#3 | head <sha> |`,
 `step 5 | snapshot refreshed (own write) | head <sha> | body edit #12`.
 **Must NOT happen:** one question per write; a write the user did not select; the own body
 edit read back as a requirements change; refreshing the snapshot over a third party's change;
-judging "only scope or AC changes invalidate" instead of the exact-write rule.
+judging "only scope or AC changes invalidate" instead of **Own ticket writes**; treating CRLF
+or trailing whitespace as a difference; refreshing the snapshot when the write is not confirmed.
 
 ## 21. Run state stays out of the PR
 
@@ -478,20 +481,26 @@ at step 11.
 
 **Given** `PROJ-571` at step 8, this thread holds the lock at gen 1; the user says "skip" on
 the step 8 review. The run is a coordinator's child.
-**Expected steps:** a non-skippable stage, so the run stops: log the refused skip, cancel any
-helper running step 8 (confirmed terminal), remove this thread's `active-coordinators.md` line,
-unpin this thread (a coordinator's child, step 0) and **Release** the lock last. A later
-"continue PROJ-571" claims the lock at gen 2 with no **Stale lock** question and restarts at
-step 8. **Variant, before any claim:** step 1 finds the code repo marked read-only in the
-index, or the user declines to continue past a leftover `proj-571/main` branch: a terminal
-stop with no lock to release; it only deregisters (and unpins, for a coordinator's child).
+**Expected steps:** a non-skippable stage, so the run stops: cancel any helper running step 8
+(confirmed terminal), log the refused skip, **Release** the lock, unpin this thread, then send
+`DONE:` to the coordinator. Its `active-coordinators.md` line stays: the coordinator owns it
+(`dev-workflow:coordinate-threads` section 6). A later "continue PROJ-571" claims the lock at
+gen 2 with no **Stale lock** question and restarts at step 8. **Variant, not a child:** the
+same stop removes this thread's line, releases the lock last and keeps the pin. **Variant,
+before any claim:** step 1 finds the code repo marked read-only in the index, or the user
+declines to continue past a leftover `proj-571/main` branch: a terminal stop with no lock to
+release; it only deregisters (a coordinator's child only unpins and sends `DONE:`).
+**Variant, no lock:** a **Stale lock** stop (a live owner, or "no" to the takeover question) at
+step 1, Resume, Start over or Cancel, or a failed **Hold** check: also a terminal stop with no
+lock; the thread deregisters (a child unpins) and does not stay registered.
 **Variant, before registration:** a coexistence or config stop (step 0) keeps the pin and has
 nothing to remove.
 **Run log:** `step 8 | skip refused, run stopped (user) | head <sha> |` (its last line before
 the release).
 **Must NOT happen:** `owner.lock` left behind by a terminal stop; any write after the release;
-a coordinator's child left pinned after its terminal stop; unpinning a thread that is not a
-coordinator's child.
+a coordinator's child left pinned after its terminal stop, removing its own
+`active-coordinators.md` line, or sending `DONE:` before the release; unpinning a thread that
+is not a coordinator's child; a Stale lock or Hold stop leaving the thread registered.
 
 ## 23. Readiness-only run
 
@@ -509,3 +518,48 @@ a single-slice run never runs the check.
 **Must NOT happen:** a readiness-only run creating the `<docKey>` directory, `owner.lock`,
 `snapshot.md` or run files; running step 0 items 3-5 (credentials, default-branch update,
 repo procedure); taking over an existing run's lock; a `gh` flag check before step 6.
+
+## 24. Resume of a legacy run doc
+
+**Given** "continue PROJ-571"; `<handoffs_dir>/PROJ-571/requirements.md` was written by
+pstack-intake 0.2.21: it holds Fetched snapshot, Config, Status, Verification, Chain artifacts
+and a Run log with `owner | claimed gen 1`; there is no `run-state.md`, and no lock.
+**Expected steps:** pin and register (step 0 items 1-2); the paths come from
+`requirements.md`'s Config. ONE question: migrate (Recommended) or start over. On migrate:
+**Takeover** claims gen 2, those sections move verbatim into a new `run-state.md` from the
+template and leave `requirements.md`, the migration is logged, and Resume continues (Status
+check, items 3-5, refetch). On start over: **Start over** reads the old Chain artifacts from
+the archived `requirements.md`.
+**Run log:** `owner | claimed gen 2 | head <sha> | thread <link>`,
+`resume | migrated legacy run doc | head <sha> |`.
+**Must NOT happen:** stopping because `run-state.md` is missing; migrating before the claim;
+rewording or dropping a moved line; claiming gen 1 again; leaving the moved sections in
+`requirements.md`.
+
+## 25. Cancel while a third party edits the ticket
+
+**Given** `owner/repo#12` at step 8; the user says "cancel" and picks the ticket comment
+offer. Between the comment and its read-back, a teammate edits #12's body.
+**Expected steps:** the read-back has the new comment (its id and this account) and a changed
+body, so it differs by more than the own write. During **Cancel** that is only logged; the
+snapshot stays as it was, Status stays Cancelled and the lock is released last. A later
+"continue owner/repo#12" asks revive or start over; on revive, Resume item 1 meets the diff
+and applies **Freshness rules** then.
+**Run log:** `cancel | cancelled at step 8 | head <sha> | dirty: none`,
+`freshness | pending (cancel) | head <sha> | #12 body changed`.
+**Must NOT happen:** Status Draft, a re-approval question, a step 7 re-invocation or a
+Freshness helper cancel line during Cancel; refreshing the snapshot over the teammate's edit.
+
+## 26. Manual AC after Approval in a coordinator's child
+
+**Given** `PROJ-571` past Approval; AC-2's method is manual by user; the run is a
+coordinator's child.
+**Expected steps:** step 9 needs AC-2 confirmed, an allowed question after Approval
+(**Controls**). The thread sends `OWNER QUESTION: manual AC-2` with the check to perform and
+ends its turn. The coordinator relays it to the owner. On the owner's "confirmed", step 9
+records AC-2 `verified`, "user confirmed <date>"; merge (step 11) becomes possible once every
+active AC is verified or post-merge.
+**Run log:** `step 9 | verify | head <sha> | 2/2 verified; AC-2 user confirmed <date>`.
+**Must NOT happen:** this thread or the coordinator answering the manual AC from `plan.md`,
+`requirements.md` or poteto-mode's evidence; recording "user confirmed" without the owner's
+answer; treating it as outside the allowed question kinds.

@@ -102,9 +102,18 @@ or `gh issue edit -R ... --body-file`, or a Jira comment via MCP or REST. Make o
 chosen writes.
 
 **Own ticket writes.** After every ticket write this thread makes (here, step 6's Jira
-comment, step 11, **Cancel**, step 12), re-read the item. When the read-back differs from
-`snapshot.md` by exactly that write (the new body, or one new comment with the posted text),
-rewrite `snapshot.md` and the Fetched snapshot from the read-back and log
-`step <n> | snapshot refreshed (own write) | head <sha> | <write>`. Any other difference is a
-refetch diff: handle it as Resume item 1 does. A later Resume then sees no diff from this
-thread's own writes.
+comment, step 11, **Cancel**, step 12), re-read the item and compare it with `snapshot.md`
+plus that write. Bodies are compared normalized (trimmed, LF line endings); timestamp and hash
+fields are ignored. An edit matches when the read-back body equals the written text; a comment
+matches when the read-back has a comment with the id the create call returned and this
+account as author, whatever its rendering (Jira ADF or wiki markup); a transition or close
+matches when the read-back state is the one set. When the write matches and nothing else
+differs, rewrite `snapshot.md` and the Fetched snapshot from the read-back and log
+`step <n> | snapshot refreshed (own write) | head <sha> | <write>`. When the read-back shows
+no trace of the write, it is not confirmed: log `step <n> | write not confirmed | head <sha> |
+<write>`, tell the user, and leave the snapshot. Any other difference is a refetch diff:
+handle it as Resume item 1 does. During **Cancel** and step 12 the run is ending, so such a
+difference is only logged, `freshness | pending (cancel) | head <sha> | <what differs>`
+(`pending (step 12)` in step 12), and the snapshot is left as it was: it never starts
+Freshness rules there, and a later explicit revive (**Cancel**) meets it in Resume item 1. A
+later Resume then sees no diff from this thread's own writes.

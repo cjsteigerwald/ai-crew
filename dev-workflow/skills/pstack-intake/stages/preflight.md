@@ -58,11 +58,16 @@ skips them (step 1).
 the **Owner lock**, **Release** it after the stop's last Run log line, on every terminal stop:
 a read-only repo or a declined leftover-branch question (step 1, before any claim), the step 2
 verdict, declined sub-issues or missing `gh` flags (step 6, item 4), a refused skip
-(**Controls**, Non-skippable stages), **Cancel**, and step 12. The coexistence and config
-stops above end before registration and keep the pin (Invariant 1): nothing to remove or
-release. A coordinator's child
-(its brief names a `Coordinator threadId`) also unpins itself (`t3_thread_organize`, action
-`unpin`, no `threadId`) at each terminal stop, so only live coordinators stay pinned; any
-other thread stays pinned unless the user says otherwise. After a fresh-thread handoff (step
-6, item 7), the new thread removes the old thread's line when it claims the lock
+(**Controls**, Non-skippable stages), **Cancel**, and step 12. A **Stale lock** stop (a live
+owner, or any answer but yes) at step 1, Resume, **Start over** or **Cancel**, and a failed
+**Hold** check, are terminal stops too: they hold no lock, so they only deregister. The
+coexistence and config stops above end before registration and keep the pin (Invariant 1):
+nothing to remove or release. A coordinator's child (its brief names a `Coordinator threadId`)
+never removes its `active-coordinators.md` line: its coordinator owns that line until the
+child's PR merges (`dev-workflow:coordinate-threads` section 6), so "deregister" in every
+pointer to this rule means leave the line. At each terminal stop it writes the stop's last Run
+log line, **Release**s the lock when it holds it, unpins itself (`t3_thread_organize`, action
+`unpin`, no `threadId`), then sends `DONE:` to its coordinator, so only live coordinators stay
+pinned. Any other thread stays pinned unless the user says otherwise. After a fresh-thread
+handoff (step 6, item 7), the new thread removes the old thread's line when it claims the lock
 (**Takeover**).

@@ -66,7 +66,7 @@ and ask. Run the repo checks (`run-state.md`'s Repo procedure) once per verify p
 active AC, run the planned checks its slice's Verification block maps to it, by its
 verification method; poteto-mode's evidence is input, not proof. Record the result
 `verified / failed / unverified / not delivered`, evidence (command plus one output line, or
-"user confirmed <date>" for manual), and head SHA in `run-state.md`'s Verification table. A
+"user confirmed <date>" for manual, from the owner's answer only, **Controls**), and head SHA in `run-state.md`'s Verification table. A
 planned check that was not run, or was replaced, is reported as such (with the replacement and
 why) and never silently passed. Post-merge AC are `unverified` with the reason. Never edit an
 AC to make it pass; a mismatch is a requirements change. Record `verify @<sha>`.
@@ -151,8 +151,8 @@ recorded one: a new amendment changes what the script accepts, so the row reruns
   for the affected AC. Past step 7, first cancel poteto-mode's running helpers (`task_cancel`
   each recorded or reported task) and confirm each with `task_status` (terminal, no
   `hasPendingChildRuns`); log `freshness | helpers cancelled: <task ids> | head <sha> |`. Then
-  this thread updates `requirements.md` (step 3 for the affected rows; Status Draft until the
-  user OKs again, a new Approvals line), reruns **Sub-issues** (step 6, item 4) against the
+  this thread updates `requirements.md` (step 3 for the affected rows; a new Approvals line
+  when the user OKs again), with `run-state.md`'s Status Draft until that OK, reruns **Sub-issues** (step 6, item 4) against the
   sub-issues that already exist, the plan pass and Approval, and re-invokes poteto-mode with
   consolidated scope (step 7; **Delivery choice** picks its Delivery line). Commits already on
   the branch are amended or reverted with new commits, never force-pushed.

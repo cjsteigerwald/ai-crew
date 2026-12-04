@@ -8,6 +8,16 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
 `run-state.md` for stage eligibility. Read both first. Use the paths in `run-state.md`'s
 Config; when one differs from what step 0 resolved, stop and ask which holds.
 
+**Legacy run doc.** A run started by pstack-intake 0.2.21 or earlier has no `run-state.md`:
+its Fetched snapshot, Config, Status, Verification, Chain artifacts and Run log sit in
+`requirements.md`. When `run-state.md` is missing and `requirements.md` has a `## Run log` or
+`## Config` section, read its Config for the paths and, after step 0 items 1-2, ask ONE
+question: migrate (Recommended) or start over (**Start over**, operations/interruption.md).
+Migrate runs under the **Owner lock**: take it first (**Takeover**; **Claim** takes the
+generation from the old Run log's `owner | claimed gen <n>` lines), then move those sections
+verbatim into a new `run-state.md` from [template.md](../template.md), remove them from
+`requirements.md`, log `resume | migrated legacy run doc | head <sha> |` and continue below.
+
 Resume runs step 0 items 1-2 first: pin and register this thread. When `run-state.md`'s Status
 is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**) whole before
 anything else: a Cancelled run continues only through its explicit revive-or-start-over

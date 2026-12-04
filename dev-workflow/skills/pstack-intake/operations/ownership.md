@@ -25,7 +25,7 @@ One thread owns a run at a time. The lock is the directory
   other ref deletes, `pull` or `merge` on any clone, and commits in the step 7 worktree),
   read `<lock>/owner`. It must name this thread and the generation this thread claimed. If
   it does not, write nothing more and dispatch nothing: tell the user which thread owns the
-  run (its link) and stop. This check is the ownership rule; polling and messages are not.
+  run (its link) and stop, a terminal stop with no lock (step 0). This check is the ownership rule; polling and messages are not.
   The **Step 7 prompt** carries the same check for poteto-mode's commits, pushes and PR
   writes.
 - **Release.** `rm <lock>/owner`, then `rmdir <lock>`. After a release, no write follows it
@@ -44,7 +44,8 @@ One thread owns a run at a time. The lock is the directory
   When T has an active run, or any of those tasks is not terminal or has
   `hasPendingChildRuns`, stop: report the owner (its link and generation) and each live
   task. Never take over. Otherwise ask ONE question: take over the run from <T's link> gen
-  <n> ("unknown owner" when the file is missing)? On anything but yes, stop. On yes:
+  <n> ("unknown owner" when the file is missing)? On anything but yes, stop. Either stop is a
+  terminal stop with no lock (step 0). On yes:
   1. Pick `<dest>` = `<handoffs_dir>/<docKey>/owner.lock.stale-<n>-<UTC timestamp>`
      (`owner.lock.stale-unknown-<UTC timestamp>` for an unknown owner). When
      `test -e <dest>` succeeds, pick a new timestamp: never move into an existing directory.

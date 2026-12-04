@@ -79,7 +79,7 @@ file, in this file, or in the operation file the second table lists for it.
 | [operations/ownership.md](operations/ownership.md) | **Owner lock** (Claim, Hold, Release, Stale lock), **Takeover** | step 1 claims; Hold before every write; Resume, Cancel, Start over and the handoff claim or release |
 | [operations/handoff.md](operations/handoff.md) | step 6, item 7: `handoff.md`, resume memory, this thread or a fresh thread, Continue here | after Approval, before step 7 |
 | [operations/resume.md](operations/resume.md) | **Resume**: refetch, reconstruct, status block, Suggested next | "continue <docKey>", or step 1 finds `requirements.md` |
-| [operations/interruption.md](operations/interruption.md) | **Pausing**, **Cancel**, **Start over** | the user pauses, cancels or starts over; a Resume whose doc has Status Cancelled, before anything else |
+| [operations/interruption.md](operations/interruption.md) | **Pausing**, **Cancel**, **Start over** | the user pauses, cancels or starts over; a Resume whose `run-state.md` has Status Cancelled, before anything else |
 
 ## Ownership
 
@@ -187,12 +187,15 @@ log lines you produced.
   the recommendation first and labelled, plus Skip. If the harness has no question tool, ask
   one question in prose. A coordinator's child sends each question to its coordinator
   instead (step 0).
-- **After Approval** (step 6, item 6), only three kinds of question reach the user: a
+- **After Approval** (step 6, item 6), only four kinds of question reach the user: a
   **deviation** batch (step 8, **Plan conformance**); a blocker the run cannot pass alone (a
   stop-and-ask this skill names, such as a **Worktree identity** (stages/implement.md)
   mismatch, a second PR, a Prohibited playbook, a Non-skippable stop, or a step a helper
   returned because it raises an approval prompt: name the gate and the exact command, and after
-  a yes say the user must approve that prompt where it appears); and external writes. Steps 5
+  a yes say the user must approve that prompt where it appears); external writes; and a
+  **manual AC** confirmation (step 9). Only the owner answers a manual AC: a coordinator's
+  child sends it as `OWNER QUESTION: manual AC-<n>`, and its coordinator relays it and never
+  answers it from context. Steps 5
   and 11 each ask all of their offers as ONE multi-select question, one option per write, the
   exceptions to the 2-3 options rule; a selected option is that write's live yes. A question
   poteto-mode or a helper raises from step 7 on reaches the user only when it is one of these
@@ -222,7 +225,8 @@ untestable, work exceeds agreed scope, or access is missing.
 ## Resume (summary)
 
 On "continue <docKey>", or when step 1 finds `<handoffs_dir>/<docKey>/requirements.md`: run
-Invariant 1 and step 0, read [operations/resume.md](operations/resume.md) whole. When
+Invariant 1 and step 0 items 1-2, read [operations/resume.md](operations/resume.md) whole
+(a run with no `run-state.md` is a **Legacy run doc** there). When
 `run-state.md`'s Status is Cancelled, read
 [operations/interruption.md](operations/interruption.md) (**Cancel**) whole before anything
 else: a Cancelled run continues only through its explicit revive-or-start-over question. Then

@@ -39,7 +39,8 @@ the reconciliation below and the new step 1. List what the old run left: the run
 locally and on origin (`git -C <primary> ls-remote --heads origin '<docKey lowercase>/main'`),
 its worktree (`git -C <primary> worktree list --porcelain`), the PR
 (`gh pr list -R <owner>/<repo> --head <docKey lowercase>/main`) and the sub-issues (and a Jira
-item's GitHub parent) from the old `run-state.md`'s Chain artifacts. Ask about each, one
+item's GitHub parent) from the old `run-state.md`'s Chain artifacts (a legacy run's
+`requirements.md`, operations/resume.md). Ask about each, one
 question at a time: reuse it (a worktree only after **Worktree identity**, step 7; record it in
 the new `run-state.md`'s Run log once step 1 has written it) or close it (a live yes; a
 worktree only with `git worktree remove`, never `--force`; a remote branch only with

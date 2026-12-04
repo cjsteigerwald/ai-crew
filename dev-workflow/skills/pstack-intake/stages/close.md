@@ -12,8 +12,8 @@ re-review (step 8) and verify (step 9); one that fails only the range check need
 A conformance row always reruns in full (step 8, **Plan conformance**). Also blocked while
 any active AC is `failed` or `not delivered` in the covering verify row: that AC goes back to
 a fix round (step 7), or the owner drops or defers it, a requirements change (**Freshness
-rules**). This is the one gate for marking ready, merging, transitioning Jira and closing an
-issue.
+rules**). This is the one gate for marking ready, transitioning Jira and closing an issue, and
+for merging together with the merge condition below.
 
 Then offer these in ONE multi-select question (**Controls**), each option skippable: mark the
 PR ready; once it is ready and CI is green, merge it (live yes; only when step 3 recorded that
