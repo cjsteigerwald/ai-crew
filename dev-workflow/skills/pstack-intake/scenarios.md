@@ -1,7 +1,7 @@
 # Behavioural scenarios
 
-Read-only walk-throughs. A reviewer checks SKILL.md produces each sequence and none of the
-forbidden actions. Run log lines are abbreviated (`<date> |` prefix omitted).
+Read-only walk-throughs. A reviewer checks the skill (SKILL.md and its stages/ and operations/
+files) produces each sequence and none of the forbidden actions. Run log lines are abbreviated (`<date> |` prefix omitted).
 
 ## 1. "Just build it" with unresolved requirements
 
@@ -378,3 +378,31 @@ longer covers HEAD and the script and reviewer rerun before step 11.
 directly in a coordinator's child; editing `plan.md` or an existing `A-<n>` line; a helper
 writing `amendments.md`; a PR head without `docs/specs/PROJ-571-amendments.md` at step 10; an
 amendment that changes an AC skipping **Freshness rules**.
+
+## 18. Input that is not a ticket
+
+**Given** a fresh T3 thread enters pstack-intake with input that names no ticket: "what does
+pstack-intake do with a Jira epic?", or a malformed key such as `PROJ571`.
+**Expected steps:** the first action is the pin (`t3_thread_organize`, action `pin`, no
+`threadId`; Invariant 1); then step 0 checks coexistence, resolves the paths and registers the
+thread's link in `<handoffs_dir>/active-coordinators.md`. Only after that does the thread
+judge the input: it answers the question, or asks which ticket was meant, before any step 1
+fetch.
+**Run log:** none: no `<docKey>` directory exists, so nothing is logged.
+**Must NOT happen:** deciding the input is "not a ticket" or "read-only" and skipping the pin
+or the registration; dispatching any delegate or helper from an unpinned thread; pinning
+only after step 1 resolves a ticket.
+
+## 18b. Stop before step 0's path checks pass
+
+**Given** a T3 thread that has already loaded `dev-workflow:coordinate-threads` enters
+pstack-intake with "intake PROJ-571".
+**Expected steps:** the first action is the pin (`t3_thread_organize`, action `pin`, no
+`threadId`; Invariant 1). Step 0 then checks coexistence, finds `coordinate-threads` loaded,
+and stops with "start a fresh session". Step 0's path checks (all config values and
+`<pstack-intake path>`) never pass, so the thread is pinned but not registered, and the run
+ends there. A missing or invalid config value, or a missing `<pstack-intake path>` (step 0),
+stops the same way: pinned, not registered, stopped.
+**Run log:** none: no `<docKey>` directory exists, so nothing is logged.
+**Must NOT happen:** skipping the pin because the run is about to stop; resolving the paths
+or writing `active-coordinators.md` after the coexistence stop; any step 1 fetch.

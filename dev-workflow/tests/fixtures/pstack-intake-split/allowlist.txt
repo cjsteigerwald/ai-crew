@@ -1,0 +1,84 @@
+# pstack-intake split allowlist: each old line of the pre-split SKILL.md (b6c8abe)
+# that changed on purpose, then its new text. Each old line must occur exactly once in the
+# old file; its new text takes its place in its segment (sections.txt), and the old text
+# must not survive anywhere in the new files. Read by test-pstack-intake-split.sh.
+
+# Invariant #1 (the one behaviour change): the pin runs first, before step 0's other checks.
+# stages/preflight.md
+old: First, check coexistence: if this session has already loaded `dev-workflow:coordinate-threads`
+new: After the pin (Invariant 1, SKILL.md), check coexistence: if this session has already loaded `dev-workflow:coordinate-threads`
+
+# stages/preflight.md
+old: 1. **Pin** it: `t3_thread_organize` with action `pin` and no `threadId`.
+new: 1. **Pin** it: `t3_thread_organize` with action `pin` and no `threadId`. Invariant 1 (SKILL.md) runs this first, before anything above, for every input.
+
+# Cross-reference wording: the target section now lives in another file.
+# SKILL.md
+old: - **Review.** **Review tiers** here is the policy. Do not load `dev-workflow:review-policy`.
+new: - **Review.** **Review tiers** (stages/validate.md) is the policy. Do not load `dev-workflow:review-policy`.
+
+# SKILL.md
+old:   stop-and-ask this skill names, such as a **Worktree identity** mismatch, a second PR, a
+new:   stop-and-ask this skill names, such as a **Worktree identity** (stages/implement.md) mismatch, a second PR, a
+
+# stages/close.md
+old: rules) after `git -C <worktree> fetch origin`. A row that fails the ancestor check needs a full
+new: rules, stages/validate.md) after `git -C <worktree> fetch origin`. A row that fails the ancestor check needs a full
+
+# stages/implement.md
+old: **Freshness rules**. If it returned a deviation, resolve it as step 8's **Plan conformance**
+new: **Freshness rules** (stages/validate.md). If it returned a deviation, resolve it as step 8's **Plan conformance**
+
+# stages/plan.md
+old:    - **Endpoint:** one draft PR. **Tier:** from **Review tiers**, applied to the planned change.
+new:    - **Endpoint:** one draft PR. **Tier:** from **Review tiers** (stages/validate.md), applied to the planned change.
+
+# stages/plan.md
+old:    Disposition each finding per **Review tiers**; record `plan pass @<plan.md sha256, first 12 hex>`.
+new:    Disposition each finding per **Review tiers** (stages/validate.md); record `plan pass @<plan.md sha256, first 12 hex>`.
+
+# operations/resume.md
+old:    On a diff, apply **Freshness rules** and rewrite the snapshot. If the snapshot file is missing,
+new:    On a diff, apply **Freshness rules** (stages/validate.md) and rewrite the snapshot. If the snapshot file is missing,
+
+# operations/ownership.md (fix round 1, SF-1): "then" pointed at Resume's step 0, which now
+# lives in operations/resume.md.
+old: **Takeover.** Every Resume then takes the **Owner lock** before it writes anything.
+new: **Takeover.** Every Resume, after its step 0 (operations/resume.md), takes the **Owner lock** before it writes anything.
+
+# Moved detail: step 6, item 7's body now lives in operations/handoff.md.
+# stages/plan.md
+old: 7. **Handoff.** After Approval, before step 7:
+new: 7. **Handoff.** After Approval, before step 7: read [operations/handoff.md](../operations/handoff.md) whole and run it.
+
+# Relative links from stages/ to the skill's support files.
+# stages/intake.md
+old: Done when the Fetched snapshot fields in [template.md](template.md) are all known. Then create
+new: Done when the Fetched snapshot fields in [template.md](../template.md) are all known. Then create
+
+# stages/intake.md
+old: Rate every row of [checklist.md](checklist.md) Present / Vague / Missing, each with a one-line
+new: Rate every row of [checklist.md](../checklist.md) Present / Vague / Missing, each with a one-line
+
+# stages/validate.md
+old:      to `amendments.md`, written from the skeleton in [template.md](template.md) on the first
+new:      to `amendments.md`, written from the skeleton in [template.md](../template.md) on the first
+
+# stages/plan.md
+old:    [template.md](template.md). poteto-mode's `multi-phase-plan` playbook is advice for phase
+new:    [template.md](../template.md). poteto-mode's `multi-phase-plan` playbook is advice for phase
+
+
+# Fix round 1, SF-2: "(Resume)" qualifiers pointed at Resume, but **Start over** and
+# **Takeover** now live in their own operation files.
+# stages/intake.md
+old: over** (Resume) already reconciled it.
+new: over** (operations/interruption.md) already reconciled it.
+
+# stages/implement.md
+old: reconciliation (Resume), which then checks it out in place of `-b`. Log
+new: reconciliation (operations/interruption.md), which then checks it out in place of `-b`. Log
+
+# operations/interruption.md
+old: (**Takeover**, Resume). Cancel every recorded poteto-mode helper and delegate, and any task this thread started
+new: (**Takeover**, operations/ownership.md). Cancel every recorded poteto-mode helper and delegate, and any task this thread started
