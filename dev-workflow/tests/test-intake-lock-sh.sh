@@ -2,8 +2,10 @@
 # Tests for dev-workflow/scripts/intake-lock.sh: claim (fresh, after earlier
 # generations, legacy Run log in requirements.md, held by another thread,
 # missing owner file, re-claim by the holder), hold and release by the right
-# and wrong thread or generation, release then re-claim, move-stale (named and
-# unknown owner, an existing destination never overwritten, no lock) and usage.
+# and wrong thread or generation, release then re-claim, a claim that fails
+# after its mkdir (no lock left), move-stale (named and unknown owner, an owner
+# other than the expected one refused, an existing destination never
+# overwritten, no lock) and usage.
 #
 # Every case uses a fresh doc dir under a temp dir.
 # Bash 3.2 compatible.
@@ -87,6 +89,26 @@ mkdir "$D/owner.lock"
 run claim "$D" thread-a
 expect "claim with no owner file is unknown owner" 3 '^intake-lock: owner unknown'
 
+new_dir held-other-gen
+run claim "$D" thread-a
+printf 'thread thread-a\ngeneration 7\n' > "$D/owner.lock/owner"
+run claim "$D" thread-a
+expect "re-claim by the named thread is held at the file's gen" 0 '^intake-lock: held gen 7$'
+
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip: unreadable Run log (running as root)"
+else
+  new_dir unreadable-log
+  run_log "$D/run-state.md" "x | owner | claimed gen 2 | head a |"
+  chmod 000 "$D/run-state.md"
+  run claim "$D" thread-a
+  chmod 644 "$D/run-state.md"
+  expect "claim with an unreadable Run log fails with 1" 1 '^intake-lock: error: '
+  [ ! -e "$D/owner.lock" ] && ok "failed claim leaves no lock" || bad "failed claim left $(ls -A "$D/owner.lock" 2>&1)"
+  run claim "$D" thread-a
+  expect "claim after the Run log is readable again" 0 '^intake-lock: claimed gen 3$'
+fi
+
 # --- hold / release ----------------------------------------------------------
 new_dir hold
 run claim "$D" thread-a
@@ -127,13 +149,22 @@ expect "release refuses a lock holding other files" 1 '^intake-lock: error: '
 # --- move-stale --------------------------------------------------------------
 new_dir stale
 run claim "$D" thread-a
-export INTAKE_LOCK_TS=20261204T100000Z; run move-stale "$D"; unset INTAKE_LOCK_TS
+export INTAKE_LOCK_TS=20261204T100000Z; run move-stale "$D" thread-a 1; unset INTAKE_LOCK_TS
 expect "move-stale names the destination" 0 "^intake-lock: moved to $D/owner.lock.stale-1-20261204T100000Z$"
 [ ! -e "$D/owner.lock" ] && [ -f "$D/owner.lock.stale-1-20261204T100000Z/owner" ] && ok "move-stale moved the lock" || bad "move-stale did not move the lock"
 run claim "$D" thread-b
 expect "claim after move-stale succeeds" 0 '^intake-lock: claimed gen 1$'
 mkdir "$D/owner.lock.stale-1-20261204T100000Z-2"
-export INTAKE_LOCK_TS=20261204T100000Z; run move-stale "$D"; unset INTAKE_LOCK_TS
+run move-stale "$D" thread-a 1
+expect "move-stale refuses an owner other than the expected one" 3 '^intake-lock: owner thread thread-b gen 1$'
+printf '%s\n' "$OUT" | grep -q '^intake-lock: not moved: expected owner thread-a gen 1$' && ok "refusal names the expected owner" || bad "refusal line missing: $OUT"
+[ "$(sed -n 1p "$D/owner.lock/owner")" = "thread thread-b" ] && ok "refused move-stale leaves the lock" || bad "refused move-stale changed the lock"
+run move-stale "$D" thread-b 2
+expect "move-stale refuses the right thread at another gen" 3 '^intake-lock: owner thread thread-b gen 1$'
+run move-stale "$D" unknown unknown
+expect "move-stale unknown refuses a lock with an owner file" 3 '^intake-lock: owner thread thread-b gen 1$'
+[ -f "$D/owner.lock/owner" ] && ok "unknown refusal leaves the lock" || bad "unknown refusal moved the lock"
+export INTAKE_LOCK_TS=20261204T100000Z; run move-stale "$D" thread-b 1; unset INTAKE_LOCK_TS
 expect "move-stale skips existing destinations" 0 "^intake-lock: moved to $D/owner.lock.stale-1-20261204T100000Z-3$"
 if [ -z "$(ls -A "$D/owner.lock.stale-1-20261204T100000Z-2")" ] && [ "$(sed -n 1p "$D/owner.lock.stale-1-20261204T100000Z/owner")" = "thread thread-a" ]; then
   ok "move-stale never overwrites or nests into an existing path"
@@ -141,10 +172,25 @@ else bad "existing stale dirs were changed"; fi
 
 new_dir stale-unknown
 mkdir "$D/owner.lock"
-export INTAKE_LOCK_TS=20261204T110000Z; run move-stale "$D"; unset INTAKE_LOCK_TS
+run move-stale "$D" thread-a 1
+expect "move-stale named owner refuses an owner-less lock" 3 '^intake-lock: owner unknown \(no owner file\)$'
+export INTAKE_LOCK_TS=20261204T110000Z; run move-stale "$D" unknown unknown; unset INTAKE_LOCK_TS
 expect "move-stale unknown owner" 0 "^intake-lock: moved to $D/owner.lock.stale-unknown-20261204T110000Z$"
-run move-stale "$D"
+run move-stale "$D" unknown unknown
 expect "move-stale with no lock (moved first)" 3 '^intake-lock: no lock$'
+
+new_dir stale-unknown-claimed
+mkdir "$D/owner.lock"
+printf 'thread thread-c\ngeneration 2\n' > "$D/owner.lock/owner"
+run move-stale "$D" unknown unknown
+expect "move-stale unknown refuses once an owner file appears" 3 '^intake-lock: owner thread thread-c gen 2$'
+[ -f "$D/owner.lock/owner" ] && ok "lock claimed after the question stays" || bad "claimed lock was moved"
+
+new_dir stale-no-gen
+mkdir "$D/owner.lock"
+printf 'thread thread-d\n' > "$D/owner.lock/owner"
+export INTAKE_LOCK_TS=20261204T120000Z; run move-stale "$D" thread-d unknown; unset INTAKE_LOCK_TS
+expect "move-stale named thread with unknown gen" 0 "^intake-lock: moved to $D/owner.lock.stale-unknown-20261204T120000Z$"
 
 # --- usage -------------------------------------------------------------------
 new_dir usage
@@ -160,6 +206,12 @@ run hold "$D" thread-a x
 expect "usage non-numeric gen" 2 '^usage: '
 run hold "$D" thread-a 0
 expect "usage zero gen" 2 '^usage: '
+run move-stale "$D"
+expect "usage move-stale without owner" 2 '^usage: '
+run move-stale "$D" unknown 3
+expect "usage move-stale unknown thread with a gen" 2 '^usage: '
+run move-stale "$D" thread-a x
+expect "usage move-stale bad gen" 2 '^usage: '
 run frob "$D"
 expect "usage unknown command" 2 '^usage: '
 [ ! -e "$D/owner.lock" ] && ok "usage errors create no lock" || bad "usage error created a lock"

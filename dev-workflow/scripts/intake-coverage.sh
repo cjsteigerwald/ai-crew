@@ -4,9 +4,11 @@
 #
 # usage: intake-coverage.sh <requirements.md> <plan.md>
 #
-# requirements.md: the `## Acceptance criteria` table (template.md). A row
-# whose first cell is `AC-<n>` is an AC; its disposition is the first later
-# cell, after the Text cell, that starts with active, deferred or dropped.
+# requirements.md: the `## Acceptance criteria` table (template.md). Its
+# header row names the columns; the cell under `Disposition` gives each AC's
+# disposition (it starts with active, deferred or dropped). A row whose first
+# cell is `AC-<n>` is an AC. An escaped `\|` inside a cell is text, not a
+# column break.
 # plan.md (the plan skeleton in template.md): each `## S<id>:` heading starts
 # a slice, which ends at the next `## ` heading. Inside a slice:
 #   - AC: <ids>              the AC the slice delivers (`none` for no AC)
@@ -17,7 +19,8 @@
 #                            the ids it names; the entry may continue on
 #                            indented lines up to a blank line, a heading or
 #                            the next top-level `- ` line.
-# AC ids are `AC-<n>`, listed one by one (no ranges).
+# AC ids are `AC-<n>`, listed one by one: a range such as `AC-1..AC-10` or
+# `AC-1–AC-3` is a RANGE problem. Files may have CRLF line ends.
 #
 # Output: `intake-coverage: PASS|FAIL <n> problems`, then one line per problem:
 #   FAIL UNPLANNED <AC>              an active AC in no slice
@@ -31,8 +34,10 @@
 #   FAIL MAP_OUTSIDE <AC> in <S>     an AC map naming an AC its slice lacks
 #   FAIL NO_DISPOSITION <AC>         an AC row with no disposition cell
 #   FAIL DUPLICATE <AC or S>         an AC row or slice heading given twice
+#   FAIL RANGE <text> in <S>         a slice names AC as a range
 #
-# Exit 0 pass, 1 problems, 2 usage (missing file, no AC rows, no slices).
+# Exit 0 pass, 1 problems, 2 usage (missing file, no AC rows, no Disposition
+# column, no slices).
 #
 # Bash 3.2 compatible.
 set -eu
@@ -51,29 +56,39 @@ REQ="$1"; PLAN="$2"
 rc=0
 awk -v req="$REQ" '
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
-# ids <text> <prefix> — adds each AC-<n> in text to the list named by prefix.
-function ids(text, key,    s, id) {
+# ids <text> <key> <slice> — adds each AC-<n> in text to the list named by
+# key; a range (`AC-1..AC-10`, `AC-1–AC-3`, `AC-1-3`) is a RANGE problem.
+function ids(text, key, sl,    s, id, r) {
   s = text
   while (match(s, /AC-[0-9]+/)) {
     id = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+    if (match(s, /^[ \t]*(\.\.\.?|–|—)[ \t]*(AC-)?[0-9]+/) || match(s, /^-(AC-)?[0-9]+/)) {
+      r = id substr(s, 1, RLENGTH)
+      if (!(("range", sl, r) in seen)) { seen["range", sl, r] = 1; problem("RANGE " r " in " sl) }
+    }
     if (s ~ /^[0-9A-Za-z]/) continue
     if (!((key, id) in seen)) { seen[key, id] = 1; list[key] = list[key] " " id }
   }
 }
 function problem(s) { probs[++np] = "FAIL " s }
 
+{ sub(/\r$/, "") }
+
 FILENAME == req {
   if ($0 ~ /^## /) { inac = ($0 ~ /^## Acceptance criteria[ \t]*$/); next }
   if (!inac || $0 !~ /^[ \t]*\|/) next
-  n = split($0, c, "|")
+  # An escaped pipe is cell text: hide it before the split.
+  row = $0; gsub(/\\\|/, "\001", row)
+  n = split(row, c, "|")
+  if (!dcol) for (i = 2; i <= n; i++) if (tolower(trim(c[i])) == "disposition") { dcol = i; break }
   id = trim(c[2])
   if (id !~ /^AC-[0-9]+$/) next
   if (id in disp) { problem("DUPLICATE " id); next }
   acs[++nac] = id
   disp[id] = ""
-  for (i = 4; i <= n; i++) {
-    v = tolower(trim(c[i]))
-    if (v ~ /^(active|deferred|dropped)([^a-z]|$)/) { match(v, /^[a-z]+/); disp[id] = substr(v, 1, RLENGTH); break }
+  if (dcol && dcol <= n) {
+    v = tolower(trim(c[dcol]))
+    if (v ~ /^(active|deferred|dropped)([^a-z]|$)/) { match(v, /^[a-z]+/); disp[id] = substr(v, 1, RLENGTH) }
   }
   next
 }
@@ -90,17 +105,18 @@ FILENAME == req {
   if ($0 ~ /^### /) { inver = ($0 ~ /^### Verification[ \t]*$/); if (inver) hasver[sid] = 1; inmap = 0; next }
   if (inmap) {
     if ($0 ~ /^[ \t]*$/ || $0 ~ /^- /) inmap = 0
-    else { ids($0, "map" SUBSEP sid); next }
+    else { ids($0, "map" SUBSEP sid, sid); next }
   }
-  if (!inver && $0 ~ /^[ \t]*- AC:/) { hasac[sid] = 1; l = $0; sub(/^[ \t]*- AC:/, "", l); ids(l, "ac" SUBSEP sid); next }
+  if (!inver && $0 ~ /^[ \t]*- AC:/) { hasac[sid] = 1; l = $0; sub(/^[ \t]*- AC:/, "", l); ids(l, "ac" SUBSEP sid, sid); next }
   if (inver && $0 ~ /^[ \t]*- (Tests|Live check|Perf|AC map):/) {
     lab = $0; sub(/^[ \t]*- /, "", lab); sub(/:.*$/, "", lab); label[sid, lab] = 1
-    if (lab == "AC map") { l = $0; sub(/^[ \t]*- AC map:/, "", l); ids(l, "map" SUBSEP sid); inmap = 1 }
+    if (lab == "AC map") { l = $0; sub(/^[ \t]*- AC map:/, "", l); ids(l, "map" SUBSEP sid, sid); inmap = 1 }
   }
 }
 
 END {
   if (nac == 0) { print "intake-coverage: no AC rows in the Acceptance criteria table of " req > "/dev/stderr"; exit 2 }
+  if (!dcol) { print "intake-coverage: no Disposition column in the Acceptance criteria table header of " req > "/dev/stderr"; exit 2 }
   if (ns == 0) { print "intake-coverage: no `## S<id>:` slices in the plan" > "/dev/stderr"; exit 2 }
   nlab = split("Tests|Live check|Perf|AC map", labs, "|")
   for (k = 1; k <= ns; k++) {

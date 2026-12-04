@@ -4,7 +4,7 @@
 # usage: intake-lock.sh claim      <docdir> <threadId>
 #        intake-lock.sh hold       <docdir> <threadId> <gen>
 #        intake-lock.sh release    <docdir> <threadId> <gen>
-#        intake-lock.sh move-stale <docdir>
+#        intake-lock.sh move-stale <docdir> <threadId|unknown> <gen|unknown>
 #
 # <docdir> is <handoffs_dir>/<docKey>; the lock is the directory
 # <docdir>/owner.lock and its file `owner` holds two lines,
@@ -19,15 +19,27 @@
 #             line (`owner | claimed gen <n> | head <sha> | thread <link>`):
 #             it has the date, head and link, this script does not.
 #             When the lock exists and names this thread: `intake-lock: held
-#             gen <n>`, exit 0. Otherwise it names the owner, exit 3.
+#             gen <n>` with the generation in the owner file, whatever it is
+#             (the thread recovers its own lock), exit 0. Otherwise it names
+#             the owner, exit 3. A failure after the mkdir (the Run log cannot
+#             be read, the owner file cannot be written) removes the lock
+#             again and exits 1.
 # hold        exit 0 when `owner` names <threadId> and <gen>; else names the
 #             owner, exit 3.
 # release     only when hold passes: removes `owner`, then the lock directory.
-# move-stale  moves the lock to <docdir>/owner.lock.stale-<gen|unknown>-<UTC
-#             timestamp>, adding -2, -3, ... when that path exists (never into
-#             an existing path), and prints the destination. Exit 3 when there
-#             is no lock or the move fails (another thread moved it first).
-#             The live-owner checks and the user's yes come before this call.
+# move-stale  takes the owner the user was asked about: the thread and gen of
+#             the owner line, or `unknown unknown` for `owner unknown`. It
+#             re-reads the owner file just before the move and refuses (exit 3,
+#             printing the current owner) unless it still names that thread and
+#             gen, or, for `unknown`, is still absent. Then it moves the lock to
+#             <docdir>/owner.lock.stale-<gen|unknown>-<UTC timestamp>, adding
+#             -2, -3, ... when that path exists (never into an existing path),
+#             and prints the destination. Exit 3 also when there is no lock or
+#             the move fails (another thread moved it first); both print the
+#             current owner or `no lock` on the next line. The live-owner
+#             checks and the user's yes come before this call. A release and a
+#             new claim landing between the re-read and the move would still be
+#             moved: the window is one stat.
 #
 # The owner line is `intake-lock: owner thread <id> gen <n>`, or
 # `intake-lock: owner unknown (no owner file)` for a lock with no `owner` file
@@ -40,7 +52,7 @@
 set -eu
 
 usage() {
-  echo "usage: intake-lock.sh claim|hold|release <docdir> <threadId> [<gen>] | move-stale <docdir>" >&2
+  echo "usage: intake-lock.sh claim|hold|release <docdir> <threadId> [<gen>] | move-stale <docdir> <threadId|unknown> <gen|unknown>" >&2
   [ $# -gt 0 ] && echo "intake-lock: $1" >&2
   exit 2
 }
@@ -75,9 +87,30 @@ read_owner() {
 print_owner() {
   if [ -n "$O_THREAD" ]; then
     echo "intake-lock: owner thread $O_THREAD gen ${O_GEN:-unknown}"
+  elif [ -e "$OWNER" ] || [ -L "$OWNER" ]; then
+    echo "intake-lock: owner unknown (owner file names no thread)"
   else
     echo "intake-lock: owner unknown (no owner file)"
   fi
+}
+
+# print_state — the owner line, or `no lock`.
+print_state() {
+  if [ -d "$LOCK" ]; then read_owner; print_owner; else echo "intake-lock: no lock"; fi
+}
+
+# owner_is <thread|unknown> <gen|unknown> — 0 when the owner file names that
+# thread and gen (a missing or non-numeric gen reads as unknown), or, for
+# thread unknown, when there is no owner file.
+owner_is() {
+  read_owner
+  if [ "$1" = unknown ]; then
+    [ ! -e "$OWNER" ] && [ ! -L "$OWNER" ]
+    return
+  fi
+  og="$O_GEN"
+  case "$og" in ''|*[!0-9]*|0*) og=unknown ;; esac
+  [ -n "$O_THREAD" ] && [ "$O_THREAD" = "$1" ] && [ "$og" = "$2" ]
 }
 
 # holds <thread> <gen> — 0 when the owner file names both.
@@ -91,6 +124,7 @@ next_gen() {
   log="$DOCDIR/run-state.md"
   [ -f "$log" ] || log="$DOCDIR/requirements.md"
   if [ ! -f "$log" ]; then echo 1; return; fi
+  [ -r "$log" ] || return 1
   awk '
     /^## / { inlog = ($0 ~ /^## Run log[[:space:]]*$/); next }
     inlog && match($0, /\|[[:space:]]*owner[[:space:]]*\|[[:space:]]*claimed gen [0-9]+/) {
@@ -106,10 +140,17 @@ case "$CMD" in
     [ $# -eq 3 ] || usage "claim takes <docdir> <threadId>"
     THREAD="$3"; check_thread "$THREAD"
     if mkdir "$LOCK" 2>/dev/null; then
-      GEN="$(next_gen)"
       TMPF="$LOCK/.owner.$$"
-      printf 'thread %s\ngeneration %s\n' "$THREAD" "$GEN" > "$TMPF" || die "cannot write $TMPF"
-      mv "$TMPF" "$OWNER" || die "cannot write $OWNER"
+      # abort_claim <msg> — undo the mkdir so a failed claim leaves no lock.
+      abort_claim() {
+        rm -f "$TMPF"
+        rmdir "$LOCK" 2>/dev/null || die "$1; cannot remove $LOCK, it stays"
+        die "$1; lock removed"
+      }
+      GEN="$(next_gen)" || abort_claim "cannot read the Run log for the generation"
+      case "$GEN" in ''|*[!0-9]*|0*) abort_claim "bad generation from the Run log: '$GEN'" ;; esac
+      printf 'thread %s\ngeneration %s\n' "$THREAD" "$GEN" 2>/dev/null > "$TMPF" || abort_claim "cannot write $TMPF"
+      mv "$TMPF" "$OWNER" 2>/dev/null || abort_claim "cannot write $OWNER"
       echo "intake-lock: claimed gen $GEN"
       exit 0
     fi
@@ -145,14 +186,18 @@ case "$CMD" in
     exit 0
     ;;
   move-stale)
-    [ $# -eq 2 ] || usage "move-stale takes <docdir>"
+    [ $# -eq 4 ] || usage "move-stale takes <docdir> <threadId|unknown> <gen|unknown>"
+    ETHREAD="$3"; EGEN="$4"; check_thread "$ETHREAD"
+    if [ "$ETHREAD" = unknown ]; then
+      [ "$EGEN" = unknown ] || usage "an unknown owner takes gen unknown: '$EGEN'"
+    elif [ "$EGEN" != unknown ]; then
+      check_gen "$EGEN"
+    fi
     if [ ! -d "$LOCK" ]; then
       echo "intake-lock: no lock"
       exit 3
     fi
-    read_owner
-    tag="${O_GEN:-unknown}"
-    case "$tag" in ''|*[!0-9]*) tag=unknown ;; esac
+    tag="$EGEN"
     ts="${INTAKE_LOCK_TS:-$(date -u +%Y%m%dT%H%M%SZ)}"
     dest="$DOCDIR/owner.lock.stale-$tag-$ts"
     i=2
@@ -160,8 +205,16 @@ case "$CMD" in
       dest="$DOCDIR/owner.lock.stale-$tag-$ts-$i"
       i=$((i + 1))
     done
+    # Re-read the owner just before the move: never move a lock the user
+    # was not asked about.
+    if ! owner_is "$ETHREAD" "$EGEN"; then
+      print_state
+      echo "intake-lock: not moved: expected owner $ETHREAD gen $EGEN"
+      exit 3
+    fi
     if ! mv "$LOCK" "$dest" 2>/dev/null; then
       echo "intake-lock: move failed, another thread moved the lock first"
+      print_state
       exit 3
     fi
     # mv into a directory created after the test above would nest the lock.

@@ -99,8 +99,9 @@ Three more scripts do pstack-intake's bookkeeping, each with its interface and e
 its header (exit 2 is a usage error, never a pass):
 
 - `scripts/intake-lock.sh claim|hold|release <docdir> <threadId> [<gen>]` and
-  `move-stale <docdir>`: the Owner lock (`owner.lock` directory, generation from the Run
-  log); exit 3 names another owner.
+  `move-stale <docdir> <threadId|unknown> <gen|unknown>`: the Owner lock (`owner.lock`
+  directory, generation from the Run log); exit 3 names another owner, and `move-stale`
+  moves only the owner the user was asked about.
 - `scripts/intake-covers.sh <worktree> <docKey> <rowHead> <head>`: the **covers** predicate;
   exit 0 covers, 1 needs the delta, 3 not on branch.
 - `scripts/intake-coverage.sh <requirements.md> <plan.md>`: the step 6 plan Coverage check;

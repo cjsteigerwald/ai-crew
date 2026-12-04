@@ -3,7 +3,9 @@
 # AC in two slices, an active AC in none, a deferred and a dropped AC in a slice,
 # a slice with no Verification block, an incomplete Verification block, an AC
 # its slice's AC map does not name, an AC map naming another slice's AC, an
-# unknown AC id, multi-line AC maps, and usage errors.
+# unknown AC id, multi-line AC maps, an escaped pipe in the Text cell, the
+# Disposition column read by header position, CRLF files, AC ranges, and usage
+# errors.
 #
 # Every case writes its files under a temp dir.
 # Bash 3.2 compatible.
@@ -131,6 +133,56 @@ awk -v row="$(cat "$TMP/row")" '{ print } /^\| AC-4 /{ print row }' "$REQ" > "$T
 run "$TMP/req-nodisp.md" "$PLAN"
 expect "AC row without disposition fails" 1 '^intake-coverage: FAIL 1 problems$'
 has_line "names the AC with no disposition" '^FAIL NO_DISPOSITION AC-5$'
+
+# Escaped pipes in the Text cell are text: they never shift the Disposition.
+awk '{ print } /^\| AC-4 /{ print "| AC-6 | Given active \\| dropped, when p, then q | active | manual by user |" }' "$REQ" > "$TMP/req-pipe.md"
+grep -q 'active \\| dropped' "$TMP/req-pipe.md" || bad "fixture lacks the escaped pipe"
+{ slice S1 "AC-1" "AC-1: t (automated)"; slice S2 "AC-2" "AC-2: l (manual by user)"; } | plan
+run "$TMP/req-pipe.md" "$PLAN"
+expect "escaped pipe in Text: active AC missing from plan fails" 1 '^intake-coverage: FAIL 1 problems$'
+has_line "names the unplanned AC with an escaped pipe" '^FAIL UNPLANNED AC-6$'
+{ slice S1 "AC-1" "AC-1: t (automated)"; slice S2 "AC-2, AC-6" "AC-2: l (manual by user); AC-6: l (manual by user)"; } | plan
+run "$TMP/req-pipe.md" "$PLAN"
+expect "escaped pipe in Text: planned AC passes" 0 '^intake-coverage: PASS 0 problems$'
+
+# The Disposition column is found by its header, wherever it sits.
+printf '## Acceptance criteria
+| Id | Disposition | Text | Verification method |
+|---|---|---|---|
+| AC-1 | active | Given a, when b, then dropped | automated |
+| AC-2 | dropped | Given active, when e, then f | manual by user |
+' > "$TMP/req-cols.md"
+{ slice S1 "AC-1" "AC-1: t (automated)"; } | plan
+run "$TMP/req-cols.md" "$PLAN"
+expect "Disposition read by header position" 0 '^intake-coverage: PASS 0 problems$'
+printf '## Acceptance criteria
+| Id | Text | State |
+|---|---|---|
+| AC-1 | Given a | active |
+' > "$TMP/req-nohdr.md"
+run "$TMP/req-nohdr.md" "$PLAN"
+expect "no Disposition column is a usage error" 2 '^intake-coverage: no Disposition column'
+
+# CRLF files read the same as LF files.
+sed 's/$/\r/' "$REQ" > "$TMP/req-crlf.md"
+{ slice S1 "AC-1" "AC-1: t.sh (automated)"; slice S2 "AC-2" "AC-2: live check (manual by user)"; } | plan
+sed 's/$/\r/' "$PLAN" > "$TMP/plan-crlf.md"
+grep -q "$(printf '\r')" "$TMP/plan-crlf.md" || bad "CRLF fixture has no CR"
+run "$TMP/req-crlf.md" "$TMP/plan-crlf.md"
+expect "CRLF requirements and plan pass" 0 '^intake-coverage: PASS 0 problems$'
+
+# AC ranges are refused, not read as their two ends.
+{ slice S1 "AC-1..AC-2" "AC-1: t (automated); AC-2: l (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+expect "AC range in the AC line fails" 1 '^intake-coverage: FAIL'
+has_line "names the range" '^FAIL RANGE AC-1\.\.AC-2 in S1$'
+{ slice S1 "AC-1, AC-2" "AC-1–AC-2: t (automated)"; } | plan
+run "$REQ" "$PLAN"
+expect "AC range in the AC map fails" 1 '^intake-coverage: FAIL'
+has_line "names the en-dash range" '^FAIL RANGE AC-1–AC-2 in S1$'
+{ slice S1 "AC-1-2" "AC-1: t (automated); AC-2: l (manual by user)"; } | plan
+run "$REQ" "$PLAN"
+has_line "names the hyphen range" '^FAIL RANGE AC-1-2 in S1$'
 
 run
 expect "usage no args" 2 '^usage: '

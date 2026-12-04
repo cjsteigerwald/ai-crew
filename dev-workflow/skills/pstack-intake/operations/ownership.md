@@ -13,10 +13,12 @@ exit 2 and 1 are errors, never a pass.
 - **Claim.** `<lock script> claim <docdir> <threadId>` creates `<lock>` atomically (`mkdir`,
   never `-p`) and numbers the generation from the Run log's `owner | claimed gen <n>` lines.
   On `claimed gen <n>`, log `<date time> | owner | claimed gen <n> | head <sha> | thread <link>`;
-  `held gen <n>` means this thread holds it. Exit 3 prints the owner thread and generation, or
-  `owner unknown` (no `owner` file: a claim or release in progress, or a crash between the
-  two), which counts the same. What follows depends on the caller: "continue
-  here" (step 6, item 7) stops and says so; a pending handoff retries first (**Takeover**);
+  `held gen <n>` means the `owner` file already names this thread, and `<n>` is the generation
+  in that file, whatever it is: the thread recovers its own lock and uses that `<n>` for
+  **Hold**. A claim that fails after creating `<lock>` removes it again and exits 1. Exit 3
+  prints the owner line, `owner thread <id> gen <n>`, or `owner unknown` (no `owner` file: a
+  claim or release in progress, or a crash inside one), which counts the same. What follows
+  depends on the caller: "continue here" (step 6, item 7) stops and says so; a pending handoff retries first (**Takeover**);
   step 1, Resume, Start over and **Cancel** then apply **Stale lock**.
 - **Hold.** Before every write to the run state (any file under `<handoffs_dir>/<docKey>/`,
   Run log lines included), every poteto-mode invocation and every delegate dispatch, every
@@ -35,8 +37,9 @@ exit 2 and 1 are errors, never a pass.
   the next intake of the ticket claims without a **Stale lock** question; **Start over** and
   **Pausing** keep the lock.
 - **Stale lock.** Recovery is confirmed by a person; no thread takes a lock over on its own.
-  When a claim still fails after the caller's retries, it printed the owner thread T and its
-  generation, or `owner unknown`:
+  When a claim still fails after the caller's retries, it printed the owner line: thread T
+  and its generation, or `owner unknown`. Keep T's id and generation from that line; the move
+  below needs them:
   1. When T is known, read it with `t3_thread_read`.
   2. Check with `task_status` the task of every Run log `dispatch` line that no later
      completion line covers (`in-thread` ones are T's own run).
@@ -46,10 +49,14 @@ exit 2 and 1 are errors, never a pass.
   task. Never take over. Otherwise ask ONE question: take over the run from <T's link> gen
   <n> ("unknown owner" when the file is missing)? On anything but yes, stop. Either stop is a
   terminal stop with no lock (step 0). On yes:
-  1. `<lock script> move-stale <docdir>` moves `<lock>` to
-     `owner.lock.stale-<n or unknown>-<UTC timestamp>` beside it, never into an existing
-     path, and prints `moved to <dest>`. Exit 3: another thread moved it first: re-read the
-     owner (`hold` prints it) and stop.
+  1. `<lock script> move-stale <docdir> <T's id> <n>`, with the thread id and generation the
+     question showed (`unknown unknown` for an unknown owner; `<T's id> unknown` when the owner
+     line said `gen unknown`). It re-reads the owner just before the move and moves `<lock>`
+     only while it still names that owner (for `unknown`, only while it still has no `owner`
+     file), to `owner.lock.stale-<n or unknown>-<UTC timestamp>` beside it, never into an
+     existing path, and prints `moved to <dest>`. Exit 3: the owner changed since the question,
+     or another thread moved the lock first; its output names the current owner (or `no
+     lock`). Report that owner and stop, a terminal stop with no lock (step 0).
   2. **Claim**, and log
      `owner | stale lock moved to <dest> (user) | head <sha> | owner <T's link or unknown> gen <n or unknown>`.
 
@@ -59,12 +66,12 @@ exit 2 and 1 are errors, never a pass.
 
 **Takeover.** Every Resume, after step 0 items 1-2 (operations/resume.md), takes the **Owner
 lock** before it writes anything.
-- **Already held:** `<lock>/owner` names this thread and its generation: continue.
+- **Already held:** **Claim** prints `held gen <n>`: continue with that generation.
 - **Pending handoff:** the Run log's last step-6 line is
   `step 6 | handoff: launching fresh thread` (no link yet), or
   `step 6 | handoff: fresh thread <link>` naming this thread. The old thread releases the lock
-  after logging the link, so **Claim** it, retrying a failed `mkdir` up to 10 times about 30
-  seconds apart: T3 has no sleep tool, so between tries call `t3_thread_wait` on the old
+  after logging the link, so **Claim** it, retrying a claim that exits 3 up to 10 times about
+  30 seconds apart: T3 has no sleep tool, so between tries call `t3_thread_wait` on the old
   thread when that tool is listed, otherwise retry between your own steps. Still failing
   after the 10th try: apply **Stale lock**, which stops on a live owner and otherwise asks
   before anything moves. A link line naming another thread: stop and ask.
