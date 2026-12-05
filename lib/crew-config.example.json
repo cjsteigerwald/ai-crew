@@ -18,10 +18,6 @@
       "repo": "~/repos/ai-crew"
     }
   ],
-  "intake_interrogate_seats": [
-    "claudeAgent/claude-fable-5-2 effort=high",
-    "codex/gpt-6-astra reasoningEffort=medium"
-  ],
   "lanes": {
     "scout": "claude-crew:claude-scout",
     "reader": "claude-crew:claude-reader",

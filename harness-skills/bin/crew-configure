@@ -284,6 +284,13 @@ cmd_set_list() {
     exit 2
   fi
 
+  case "$csv" in
+    *$'\n'*)
+      echo "$PROG: '$key' values must not contain a newline" >&2
+      exit 2
+      ;;
+  esac
+
   base="$(load_base)" || exit $?
 
   case "$key" in
@@ -307,8 +314,8 @@ cmd_set_list() {
         echo "$PROG: jq failed to apply the update" >&2
         exit 1
       }
-      if [ "$seats" = "[]" ]; then
-        echo "$PROG: '$key' needs at least one non-blank value" >&2
+      if [ "$(printf '%s' "$seats" | jq 'length')" -lt 2 ]; then
+        echo "$PROG: '$key' needs at least 2 non-blank values (the 2-seat minimum of pstack-intake's interrogate)" >&2
         exit 2
       fi
       doc="$(printf '%s' "$base" | jq --argjson seats "$seats" \

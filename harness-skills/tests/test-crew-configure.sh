@@ -255,6 +255,34 @@ assert_eq "empty list refusal leaves the stored seats unchanged" \
 OUT="$(run_cc set-list intake_interrogate_seats ' , ' 2>&1)"
 rc=$?
 assert_eq "set-list intake_interrogate_seats blank-only list refused exit" "2" "$rc"
+# R2: one seat is below the 2-seat minimum: refused rc=2, naming the key, config unchanged.
+OUT="$(run_cc set-list intake_interrogate_seats 'only effort=high' 2>&1)"
+rc=$?
+assert_eq "set-list intake_interrogate_seats 1 value refused exit" "2" "$rc"
+case "$OUT" in
+  *intake_interrogate_seats*"at least 2"*) pass "1-seat refusal names the key and the 2-seat minimum" ;;
+  *) fail "1-seat refusal message wrong (got: $OUT)" ;;
+esac
+assert_eq "1-seat refusal leaves the stored seats unchanged" \
+  '["a","b"]' "$(jq -c .intake_interrogate_seats "$CFG" 2>/dev/null)"
+OUT="$(run_cc set-list intake_interrogate_seats 'x, ,' 2>&1)"
+rc=$?
+assert_eq "set-list intake_interrogate_seats 1 value among blanks refused exit" "2" "$rc"
+run_cc set-list intake_interrogate_seats 'c effort=high,d effort=low' >/dev/null 2>&1
+rc=$?
+assert_eq "set-list intake_interrogate_seats 2 values exit" "0" "$rc"
+assert_eq "set-list intake_interrogate_seats 2 values stored" \
+  '["c effort=high","d effort=low"]' "$(jq -c .intake_interrogate_seats "$CFG" 2>/dev/null)"
+# R3: a value with an embedded newline is refused (crew_config_list would read it as extra entries).
+OUT="$(run_cc set-list intake_interrogate_seats $'a\nb,c' 2>&1)"
+rc=$?
+assert_eq "set-list intake_interrogate_seats newline value refused exit" "2" "$rc"
+case "$OUT" in
+  *newline*) pass "newline refusal message names the newline" ;;
+  *) fail "newline refusal message wrong (got: $OUT)" ;;
+esac
+assert_eq "newline refusal leaves the stored seats unchanged" \
+  '["c effort=high","d effort=low"]' "$(jq -c .intake_interrogate_seats "$CFG" 2>/dev/null)"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "One or more tests FAILED"
