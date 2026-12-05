@@ -107,20 +107,23 @@ Every dispatch names its lane with a one-line justification.
 
 `merge-gate.py` (PreToolUse on `Bash` and T3's `pull_request_merge`) lets a PR merge run
 only when the owner's latest genuine message in this session authorizes that PR. A plain
-line of it authorizes when the whole trimmed line, case-insensitive, is
+line of it authorizes when the whole line, case-insensitive, unindented, is
 `merge <refs>[ when green][.!]`, where `<refs>` is one or more of `#N` or `owner/name#N`
-separated by spaces, commas or `and`. Prose (`looks good`, `don't merge #74`) does not; a
-message with any code-fence line (starting with ``` or `~~~`) authorizes nothing; a `>`
-line never does; nor does a message another agent sent
-(`[T3 Code: the agent in T3 thread ...`) or a task notification.
+(ASCII digits) separated by spaces, commas or `and`. Prose (`looks good`,
+`don't merge #74`) does not; a message with any code-fence line (starting with ``` or
+`~~~`) authorizes nothing; a `>` or indented line never does; nor does anything T3 wrote
+for someone else (`[T3 Code: ...`: another agent, a scheduled task), a task notification,
+or harness output starting with `<` (`<bash-stdout>` from a `!` command).
 
 Bash may merge in ONE exact form, nothing else:
 `[cd PATH && ]gh pr merge N -R owner/repo [--merge|--squash|--rebase] [--match-head-commit SHA40] [--delete-branch]`
-(single spaces, that flag order, `PATH` from `[A-Za-z0-9_./~-]`, `N` plain digits, no
-quotes, `$`, redirects or other commands). The T3 tool needs an integer `number`, an
-explicit `repository` (`owner/repo`) and no `stack`. Every other Bash command that
-mentions a merge (`gh` and `merge` as words, `graphql`, `automerge`, a `pulls/N/merge`
-path, however quoted or wrapped) is denied even with authorization; to search for text
+(single spaces, that flag order, `PATH` absolute or `~/...` from `[A-Za-z0-9_./~-]`, `N`
+plain digits, no quotes, `$`, redirects or other commands; github.com only, no GHE host).
+The T3 tool needs an integer `number`, an explicit `repository` (`owner/repo`) and no
+`stack`. Every other Bash command that mentions a merge (`gh` and `merge` as words,
+`graphql`, `automerge`, a `pulls/N/merge` path, however quoted, escaped or wrapped, or `gh`
+/`merge` next to an unquoted `{a,b}` / `{a..b}` brace expansion) is denied even with
+authorization; to search for text
 that mentions merges use the Grep tool, not Bash. Expect false positives such as
 `git merge main && gh pr view 5` and read-only `gh api graphql`. With `when green` the
 gate runs `gh pr checks N -R owner/repo --required` (all checks when none are required)

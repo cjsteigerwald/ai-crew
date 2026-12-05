@@ -9,18 +9,22 @@ stripped) must match CANONICAL: single spaces, no other characters, flags in thi
     [cd PATH && ]gh pr merge N -R owner/repo [--merge|--squash|--rebase]
                  [--match-head-commit <40 hex>] [--delete-branch]
 
+PATH is absolute (`/...`) or home-relative (`~/...`).
+
 Every other Bash command that mentions a merge is denied, owner authorization or not. A
-command "mentions a merge" when its decoded text (backslash-newline removed; the quote
-characters ' " ` and backslashes and `$'` dropped; ANSI-C numeric escapes decoded;
-lower-cased) holds the word `gh` and a word starting with `merge`, or `graphql`, `mergepullrequest`,
-`enablepullrequestautomerge`, `pulls/` with `/merge`, or `automerge`. Accepted false
-positives: `git merge main && gh pr view 5`, grep for merge text, `gh api graphql` reads.
-That is the price of a gate that shell syntax cannot fool.
+command "mentions a merge" when its decoded text (backslash-newline removed; ANSI-C
+numeric escapes `\\xHH`, `\\nnn`, `\\uHHHH`, `\\UHHHHHHHH` decoded; the characters
+' " ` \\ and $ dropped; lower-cased) holds the word `gh` and a word starting with `merge`, or
+`graphql`, `mergepullrequest`, `enablepullrequestautomerge`, `pulls/` with `/merge`, or
+`automerge`; or when it names `gh` or `merge` and has an unquoted brace expansion
+(`{a,b}`, `{a..b}`). Accepted false positives: `git merge main && gh pr view 5`, grep for
+merge text, `gh api graphql` reads. That is the price of a gate that shell syntax cannot fool.
 
 Threat model: this stops cooperating agents from merging by mistake or by misreading the
 owner. It is not a sandbox. Out of scope: text assembled at runtime (`p=mer; gh pr
-${p}ge`), scripts on disk, `gh` aliases made earlier, curl, and pushes to the default
-branch.
+${p}ge`, brace expansions that build both `gh` and `merge`), scripts on disk, `gh`
+aliases made earlier, curl, and pushes to the default branch. GitHub Enterprise hosts are
+not supported: `-R` takes owner/repo only and the CI check uses gh's default host.
 
 The T3 tool needs an integer `number`, an explicit `repository` (owner/repo) and no `stack`.
 
@@ -28,9 +32,14 @@ Authorization comes from the owner's LATEST genuine message in the transcript. W
 record is the owner is decided from its fields (`origin.kind`, `turnOrigin`,
 `promptSource`, the meta/sidechain flags, tool-result blocks); text prefixes are an extra
 exclusion only where the fields cannot tell (T3 writes an owner-typed message, a message
-another agent sent and its wake notices with identical fields). A message with any fence
-marker line (starting with ``` or ~~~) authorizes nothing; lines starting with `>` never
-authorize. A plain line authorizes when the whole trimmed line, case-insensitive, is
+another agent sent, a scheduled task's prompt and its wake notices with identical fields).
+A record whose text starts with `<` (harness output such as `<bash-stdout>`) or, unless
+its fields mark it human, with `[T3 Code: ` neither authorizes nor revokes. Known limit:
+an owner message that begins with text copied from a PR-watch notice is read as a notice
+and does not revoke; notices must not revoke, or `when green` would end when CI finishes.
+A message with any fence marker line (starting with ``` or ~~~) authorizes nothing; lines
+starting with `>` or with whitespace never authorize. A plain line authorizes when the
+whole line (trailing blanks ignored), case-insensitive, with ASCII digits, is
 
     merge <refs>[ when green][.!]        <refs> = #N or owner/name#N, separated by
                                           spaces, commas or "and"
@@ -54,8 +63,13 @@ from typing import Optional
 
 GATE = "merge-gate"
 T3_MERGE_TOOL = "mcp__t3-code__pull_request_merge"
-# A user-role record another agent sent into this thread through T3 (not the owner).
-AGENT_MESSAGE_PREFIX = "[T3 Code: the agent in T3 thread"
+# A user-role record T3 itself wrote on someone else's behalf: another agent's message, a
+# scheduled task's prompt, a note that a message came through T3's tools. Never the owner.
+T3_NOTE_PREFIX = "[T3 Code: "
+# A record that starts with a tag is harness output (`<bash-stdout>`, `<bash-input>`,
+# `<command-name>`, `<system-reminder>`, ...). A real `<bash-stdout>` record carries
+# turnOrigin "human", so this is checked before the human-origin fields.
+TAGGED_RECORD_PREFIX = "<"
 # T3's PR-watch notice: `Update on pull request #N (URL), which T3 Code is watching for you`.
 # Matched by shape, not by the bare prefix, so an owner message that merely starts with
 # "Update on pull request #74" is still the owner.
@@ -64,7 +78,9 @@ RE_PR_WATCH_NOTICE = re.compile(
 CHECKS_TIMEOUT_SECONDS = 10
 GREEN_BUCKETS = frozenset(("pass", "skipping"))
 
-_PATH = r"[A-Za-z0-9_./~-]+"
+# Absolute or home-relative only: a relative path, `-` or `~user` could resolve in bash
+# (CDPATH, OLDPWD, another home) to a directory other than the one CI is checked in.
+_PATH = r"(?:/|~/)[A-Za-z0-9_./~-]*"
 _NAME = r"[A-Za-z0-9_.-]+"
 CANONICAL = re.compile(
     rf"(?:cd (?P<path>{_PATH}) && )?gh pr merge (?P<pr>[1-9][0-9]{{0,6}}) "
@@ -73,12 +89,17 @@ CANONICAL = re.compile(
     r"(?: --delete-branch)?")
 RE_REPO = re.compile(rf"{_NAME}/{_NAME}")
 
-RE_ANSI_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{1,2})|\\([0-7]{3})|\\u([0-9a-fA-F]{4})")
+RE_ANSI_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{1,2})|\\([0-7]{3})|\\u([0-9a-fA-F]{1,4})"
+                            r"|\\U([0-9a-fA-F]{1,8})")
+# Backslash escapes and quoted strings, in bash's left-to-right order; what is left is the
+# text bash would brace-expand.
+RE_SHELL_QUOTED = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+RE_BRACE_EXPANSION = re.compile(r"(?<!\$)\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}")
 RE_GH = re.compile(r"\bgh\b")
 RE_MERGE_WORD = re.compile(r"\bmerge")
 MERGE_MARKERS = ("graphql", "mergepullrequest", "enablepullrequestautomerge", "automerge")
 
-RE_AUTH_REF = re.compile(r"(?:([\w.-]+/[\w.-]+))?#(\d+)")
+RE_AUTH_REF = re.compile(rf"(?:({_NAME}/{_NAME}))?#([0-9]+)")
 RE_AUTH_SEP = re.compile(r"\s*,\s*(?:and\s+)?|\s+and\s+|\s+")
 
 # `promptSource` values the harness sets on a message a person typed.
@@ -132,7 +153,7 @@ def _load_sibling(filename):
 
 
 class Siblings:
-    """delegation-gate: record content and harness prefixes. coordinator-gate: the
+    """delegation-gate: record content. coordinator-gate: the
     not-genuine record flags and wake prefixes. lane-model-gate: the backward reader."""
 
     def __init__(self):
@@ -145,7 +166,7 @@ class Siblings:
 
 
 def _ansi_escape(m):
-    digits = m.group(1) or m.group(3) or m.group(2)
+    digits = m.group(1) or m.group(3) or m.group(4) or m.group(2)
     try:
         return chr(int(digits, 8 if m.group(2) else 16))
     except ValueError:
@@ -154,10 +175,18 @@ def _ansi_escape(m):
 
 def decode(text):
     """Text for marker detection, lower-cased: backslash-newline removed, ANSI-C numeric
-    escapes decoded, then quote characters, backslashes and `$'` dropped."""
+    escapes decoded, then quote characters, backslashes and `$` dropped (so `g$""h` and
+    `$'merge'` read as `gh` and `merge`)."""
     text = text.replace("\\\r\n", "").replace("\\\n", "")
-    text = RE_ANSI_ESCAPE.sub(_ansi_escape, text).replace("$'", "")
-    return text.translate({ord(c): None for c in "'\"`\\"}).lower()
+    text = RE_ANSI_ESCAPE.sub(_ansi_escape, text)
+    return text.translate({ord(c): None for c in "'\"`\\$"}).lower()
+
+
+def brace_built(command, decoded):
+    """Unquoted brace expansion (`{a,b}`, `{a..b}`) in a command that names gh or merge:
+    bash could assemble a merge from it that no text check sees."""
+    return bool((RE_GH.search(decoded) or "merge" in decoded)
+                and RE_BRACE_EXPANSION.search(RE_SHELL_QUOTED.sub("x", command)))
 
 
 def mentions_merge(decoded):
@@ -166,8 +195,9 @@ def mentions_merge(decoded):
             or ("pulls/" in decoded and "/merge" in decoded))
 
 
-def worth_scanning(decoded):
-    return "merge" in decoded or "graphql" in decoded
+def worth_scanning(text):
+    decoded = decode(text)
+    return "merge" in decoded or "graphql" in decoded or brace_built(text, decoded)
 
 
 def classify_bash(command, cwd):
@@ -179,7 +209,8 @@ def classify_bash(command, cwd):
         if m.group("path"):
             base = os.path.normpath(os.path.join(base, os.path.expanduser(m.group("path"))))
         return [MergeRef(m.group("repo"), int(m.group("pr")), cwd=base)]
-    if mentions_merge(decode(command)):
+    decoded = decode(command)
+    if mentions_merge(decoded) or brace_built(command, decoded):
         raise Denied(BASH_FORM_MESSAGE)
     return []
 
@@ -219,13 +250,14 @@ def _line_auths(line):
 
 def parse_auths(text):
     """Authorizations on the plain lines of a message. A message with any fence marker line
-    (starting with ``` or ~~~) authorizes nothing; a line starting with `>` never does."""
-    lines = [ln.strip() for ln in text.splitlines()]
-    if any(ln.startswith(("```", "~~~")) for ln in lines):
+    (starting with ``` or ~~~) authorizes nothing; a line starting with `>` or with
+    whitespace (an indented example) never does."""
+    lines = text.splitlines()
+    if any(ln.strip().startswith(("```", "~~~")) for ln in lines):
         return []
     out = []
     for ln in lines:
-        if not ln.startswith(">"):
+        if ln and not ln[0].isspace() and not ln.startswith(">"):
             out.extend(_line_auths(ln))
     return out
 
@@ -254,8 +286,10 @@ def owner_text(rec, sib):
     owner-typed message, a message another agent sent through t3_thread_send, a
     delegated-task report and a PR-watch notice with the same fields (`promptSource` sdk,
     `turnOrigin` sdk, no origin), so there only the text can tell, and the exclusions
-    below are text checks: the agent-message prefix, T3's wake prefixes and the shape of
-    its PR-watch notice, plus the harness tags."""
+    below are text checks: T3's `[T3 Code: ` note prefix, T3's wake prefixes and the shape
+    of its PR-watch notice. A tagged record (`<bash-stdout>`, `<command-name>`, ...) is
+    excluded before the human-origin check, since `!` command output carries turnOrigin
+    "human"."""
     if rec.get("type") != "user" or any(rec.get(f) for f in sib.cg.NOT_GENUINE_FLAGS):
         return None
     origin = rec.get("origin")
@@ -268,11 +302,12 @@ def owner_text(rec, sib):
     text = _record_text(rec, sib.dg)
     if text is None:
         return None
+    head = text.lstrip()
+    if head.startswith(TAGGED_RECORD_PREFIX):
+        return None
     if kind == "human" or turn_origin == "human" or source in HUMAN_PROMPT_SOURCES:
         return text
-    head = text.lstrip()
-    if head.startswith(AGENT_MESSAGE_PREFIX) or any(
-            head.startswith(p) for p in sib.dg.HARNESS_PREFIXES):
+    if head.startswith(T3_NOTE_PREFIX):
         return None
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
     wake = tuple(p for p in sib.cg.T3_WAKE_PREFIXES
@@ -415,7 +450,7 @@ def _scan_text(raw):
 def main():
     raw = sys.stdin.read()
     try:
-        if not worth_scanning(decode(_scan_text(raw))):
+        if not worth_scanning(_scan_text(raw)):
             return 0
         return run(raw)
     except Exception as exc:

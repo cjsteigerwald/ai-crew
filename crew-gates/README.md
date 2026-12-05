@@ -312,23 +312,29 @@ beyond the `&&`, pipes, redirects or newlines):
     [cd PATH && ]gh pr merge N -R OWNER/REPO [--merge|--squash|--rebase] [--match-head-commit SHA40] [--delete-branch]
 
     ^(cd P && )?gh pr merge N -R O/R( --(merge|squash|rebase))?( --match-head-commit [0-9a-f]{40})?( --delete-branch)?$
-    P = [A-Za-z0-9_./~-]+     N = [1-9][0-9]{0,6}     O, R = [A-Za-z0-9_.-]+
+    P = (/|~/)[A-Za-z0-9_./~-]*     N = [1-9][0-9]{0,6}     O, R = [A-Za-z0-9_.-]+
 
 The flags go in the order shown. The repo is always the explicit `-R OWNER/REPO` (two
-segments, no host). `cd PATH &&` only sets the directory `gh pr checks` runs in for
-`when green` (`~` expanded, a relative path taken from the hook cwd), which is what picks
-the `gh` account.
+segments, no host): the hook assumes github.com, and GitHub Enterprise hosts are not
+supported (the CI check runs on `gh`'s default host). `cd PATH &&` only sets the directory
+`gh pr checks` runs in for `when green`, which is what picks the `gh` account. `PATH` is
+absolute or starts with `~/`; a relative path, `-` or `~user` is denied, since bash could
+resolve it (CDPATH, OLDPWD) to a directory other than the one the hook checks.
 
 **T3 merge tool** (`mcp__t3-code__pull_request_merge`): needs an integer `number` and an
 explicit `repository` (`owner/repo`), and `stack` must not be set, else it is denied.
 
 **Everything else is denied, authorized or not.** A Bash command that is not the form
-above is denied when its decoded text (backslash-newline removed; the characters `'` `"`
-`` ` `` and `\`, `$'` dropped; ANSI-C numeric escapes decoded; lower-cased) contains any
-of: the word `gh` and a word starting with `merge` (any distance, across lines), `graphql`, `mergepullrequest`,
-`enablepullrequestautomerge`, `pulls/` together with `/merge`, `automerge`. The deny reason
-points at the Grep tool: search with Grep, not Bash, for text that mentions merges. A
-command whose decoded text has none of `merge`, `graphql`, `automerge` exits at once.
+above is denied when its decoded text (backslash-newline removed; ANSI-C numeric escapes
+`\xHH`, `\nnn`, `\uHHHH`, `\UHHHHHHHH` decoded; the characters `'` `"` `` ` `` `\` and `$`
+dropped, so `g$""h` reads as `gh`; lower-cased) contains any of: the word `gh` and a word
+starting with `merge` (any distance, across lines), `graphql`, `mergepullrequest`,
+`enablepullrequestautomerge`, `pulls/` together with `/merge`, `automerge`. It is also
+denied when it names `gh` or `merge` and has an unquoted brace expansion (`{a,b}` or
+`{a..b}` outside quotes, as in `gh pr mer{g,}e`); a quoted jq object such as
+`--jq '{number,title}'` is fine. The deny reason points at the Grep tool: search with
+Grep, not Bash, for text that mentions merges. A command whose decoded text has none of
+`merge`, `graphql`, `automerge` and no such brace expansion exits at once.
 
 Accepted false positives, the price of a gate that shell syntax cannot fool: any Bash
 command that mentions `gh` and a word starting with `merge` (`git merge main && gh pr view
@@ -337,24 +343,34 @@ read-only ones included.
 
 **Threat model.** It stops cooperating agents from merging by mistake or by misreading the
 owner. It is not a sandbox. Out of scope: text assembled at runtime (`p=mer; gh pr
-${p}ge`), scripts on disk run by name, `gh` aliases made earlier, `curl` and other HTTP
-clients, and pushes to the default branch.
+${p}ge`, brace expansions that build both `gh` and `merge`), scripts on disk run by name,
+`gh` aliases made earlier, `curl` and other HTTP clients, and pushes to the default branch.
 
 **Authorization** comes from the owner's LATEST genuine message in the transcript. Whether
 a record is the owner is decided from its fields (`origin.kind`, `turnOrigin`,
 `promptSource`, the meta/sidechain flags, tool-result blocks); text prefixes are an extra
 exclusion only where the fields cannot tell (T3 writes an owner-typed message, a message
-another agent sent through `t3_thread_send` and its wake notices with identical fields):
-the `[T3 Code: the agent in T3 thread` prefix and the shape of T3's PR-watch notice. A
-line of the message authorizes when the whole trimmed line, case-insensitive, is
+another agent sent through `t3_thread_send`, a scheduled task's prompt and its wake
+notices with identical fields): the `[T3 Code: ` prefix T3 puts on every message it writes
+for someone else, T3's wake prefixes and the shape of T3's PR-watch notice. Such a record
+neither authorizes nor revokes. A record whose text starts with `<` (harness output:
+`<bash-stdout>`, `<bash-input>`, `<command-name>`, `<system-reminder>`) is excluded even
+when its fields say human, since `!` command output carries `turnOrigin: "human"`; so
+command output cannot authorize. Known limit: an owner message that begins with text
+copied from a PR-watch notice is read as a notice and does not revoke. Notices must not
+revoke, or `merge #N when green` would end as soon as a CI-finished notice arrives.
+
+A line of the message authorizes when the whole line, case-insensitive, with trailing
+blanks ignored and no leading whitespace, is
 
     merge <refs>[ when green][.!]
 
-`<refs>` is one or more of `#N` or `owner/name#N`, separated by spaces, commas or `and`
-(`merge #74`, `Merge #74 and #75.`, `merge o/r#74, o/r#75 when green`). Nothing else
-authorizes: `looks good`, `don't merge #74`, `merge #74 please`. If the message contains
-any fence marker line (a line starting with ``` or `~~~`) it authorizes nothing; a line
-starting with `>` never authorizes.
+`<refs>` is one or more of `#N` or `owner/name#N` (`N` in ASCII digits `0-9`), separated
+by spaces, commas or `and` (`merge #74`, `Merge #74 and #75.`, `merge o/r#74, o/r#75 when
+green`). Nothing else authorizes: `looks good`, `don't merge #74`, `merge #74 please`,
+`merge #７４`. If the message contains any fence marker line (a line starting with ``` or
+`~~~`) it authorizes nothing; a line starting with `>` or with whitespace (an indented
+example) never authorizes.
 
 **Decision.** No authorization for the PR number: deny. An authorization naming a repo
 must equal the merge's repo (case-insensitive). With `when green` (and no plain
