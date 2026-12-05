@@ -2,8 +2,9 @@
 
 PreToolUse gates that make an orchestrator delegate to cheaper lanes instead of doing
 everything itself, plus a UserPromptSubmit hook that keeps the routing policy in front
-of the model every turn. All five hooks fail open: a broken gate must never brick a
-session. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
+of the model every turn. Four of the five PreToolUse/UserPromptSubmit hooks fail open (a
+broken gate must never brick a session); `merge-gate.py` fails closed for a call that is
+a PR merge, and open for every other call. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
 never fire inside a subagent or a T3 `delegate_task` child (see § T3 sessions), while
 `lane-model-gate.py` and `routing-table.py` apply to
 the main session's Agent dispatches and prompts. `coordinator-gate.py` also never fires
@@ -17,6 +18,7 @@ inside a subagent, and is inert unless the session loaded `coordinate-threads`.
 | `read-budget-gate.py` | PreToolUse, `Read\|Grep\|Glob\|Bash` | Caps inline bulk reading in the main session (call count + byte total, plus a one-call overdraft) since the last task boundary — a user message, a slash command, or a `Skill` launch — and denies the 3rd read-only call in a row. |
 | `lane-model-gate.py` | PreToolUse, `Agent\|Task` and T3's `delegate_task\|t3_thread_launch\|create_threads` | Denies dispatching the frontier-tier model to any lane except the configured verifier lane, and denies `model: opus` without an `escalate:` reason. On the T3 tools, Fable must be explicit: denies a child that would inherit a frontier-tier parent model without naming it. |
 | `coordinator-gate.py` | PreToolUse, `Edit\|MultiEdit\|Write\|NotebookEdit\|Read\|Grep\|Glob\|Bash` | In a coordinator session, keeps the main session out of repo content: denies reading, searching or changing repos, cloud CLIs and CI logs, so workers do that. |
+| `merge-gate.py` | PreToolUse, `Bash` and T3's `pull_request_merge` | Bash may merge only as `gh pr merge N -R owner/repo [flags]`, and any PR merge (that form or the T3 tool) needs the owner's latest genuine message to authorize that PR (`merge #N`, optionally `when green`); every other Bash command that mentions a merge is denied. |
 | `routing-table.py` | UserPromptSubmit | Injects a compact routing table (lane names, disqualifiers, evidence rules) into context every turn, so the policy doesn't rely on a large doc the model has to remember to read. T3 threads get a T3 variant and `delegate_task` children a leaf notice (see § T3 sessions). |
 
 ### Classification tokens (`delegation-gate.py`)
@@ -297,6 +299,105 @@ Invalid values fall back to defaults here, while `pstack-intake`, `coordinate-th
 message lifts the gate until the next genuine user message. Quoting it mid-sentence does
 not count, and neither do task notifications or T3 wake-ups.
 
+### PR merges (`merge-gate.py`)
+
+A PR merge happens only when the owner authorizes it in the thread, so agents can merge
+by themselves once CI is green, and never otherwise. There is no shell parser: Bash may
+merge in ONE exact form, and every other Bash command that mentions a merge is denied.
+
+**The one Bash form.** The whole command, with leading and trailing blanks stripped, must
+fully match this, with single spaces and no other characters (no quotes, `$`, `;`, `&`
+beyond the `&&`, pipes, redirects or newlines):
+
+    [cd PATH && ]gh pr merge N -R OWNER/REPO [--merge|--squash|--rebase] [--match-head-commit SHA40] [--delete-branch]
+
+    ^(cd P && )?gh pr merge N -R O/R( --(merge|squash|rebase))?( --match-head-commit [0-9a-f]{40})?( --delete-branch)?$
+    P = (/|~/)[A-Za-z0-9_./~-]*     N = [1-9][0-9]{0,6}     O, R = [A-Za-z0-9_.-]+
+
+The flags go in the order shown. The repo is always the explicit `-R OWNER/REPO` (two
+segments, no host): the hook assumes github.com, and GitHub Enterprise hosts are not
+supported (the CI check runs on `gh`'s default host). `cd PATH &&` only sets the directory
+`gh pr checks` runs in for `when green`, which is what picks the `gh` account. `PATH` is
+absolute or starts with `~/`; a relative path, `-` or `~user` is denied, since bash could
+resolve it (CDPATH, OLDPWD) to a directory other than the one the hook checks.
+
+**T3 merge tool** (`mcp__t3-code__pull_request_merge`): needs an integer `number` and an
+explicit `repository` (`owner/repo`), and `stack` must not be set, else it is denied.
+
+**Everything else is denied, authorized or not.** A Bash command that is not the form
+above is denied when its decoded text (backslash-newline removed; numeric escapes `\xHH`,
+`\0nnn`, `\nnn`, `\uHHHH`, `\UHHHHHHHH` and URL `%HH` decoded; the characters `'` `"`
+`` ` `` `\` and `$` dropped, so `g$""h` reads as `gh`; lower-cased) contains any of: the word `gh` and a word
+starting with `merge` (any distance, across lines), `graphql`, `mergepullrequest`,
+`enablepullrequestautomerge`, `pulls/` together with `/merge`, `automerge`. It is also
+denied when it names `gh` or `merge` and has an unquoted brace expansion (`{a,b}` or
+`{a..b}` outside quotes, as in `gh pr mer{g,}e`); a quoted jq object such as
+`--jq '{number,title}'` is fine. The deny reason points at the Grep tool: search with
+Grep, not Bash, for text that mentions merges. A command whose decoded text has none of
+`merge`, `graphql`, `automerge` and no such brace expansion exits at once.
+
+Read-only state checks pass: before the scan the gate drops gh's merge-related JSON fields
+(`mergeable`, `mergedAt`, `mergedBy`, `mergeCommit`, `mergeStateStatus`,
+`autoMergeRequest`) from a `--json` field list and drops a `--state merged` / `-s merged`
+filter, so `gh pr view N --json state,mergeCommit,headRefOid` and
+`gh pr list --state merged` run. Any other field or word starting with `merge` still counts.
+
+Accepted false positives, the price of a gate that shell syntax cannot fool: any other Bash
+command that mentions `gh` and a word starting with `merge` (`git merge main && gh pr view
+5`, `grep 'gh pr merge' f`, `gh pr list --search merge`, `gh pr create --title '... merge
+...'`), and any `gh api graphql` call, read-only ones included. T3's `pull_request_read`
+reads PR state without Bash.
+
+**Threat model.** It stops cooperating agents from merging by mistake or by misreading the
+owner. It is not a sandbox. Out of scope: text assembled at runtime (`p=mer; gh pr
+${p}ge`, brace expansions that build both `gh` and `merge`), scripts on disk run by name,
+`gh` aliases made earlier, `curl` and other HTTP clients, and pushes to the default branch.
+
+**Authorization** comes from the owner's LATEST genuine message in the transcript. Whether
+a record is the owner is decided from its fields (`origin.kind`, `turnOrigin`,
+`promptSource`, the meta/sidechain flags, tool-result blocks); text prefixes are an extra
+exclusion only where the fields cannot tell (T3 writes an owner-typed message, a message
+another agent sent through `t3_thread_send`, a scheduled task's prompt and its wake
+notices with identical fields): the `[T3 Code: ` prefix T3 puts on every message it writes
+for someone else, the automated harness tags (`<system-reminder>`, `<local-command`,
+`<task-notification>`), T3's wake prefixes and the shape of T3's PR-watch notice. Such a
+record neither authorizes nor revokes. Any other record whose text starts with `<` (`!`
+command output `<bash-stdout>` / `<bash-input>`, `<pasted_content>`, a slash command's
+`<command-message>` with arguments) authorizes nothing but still revokes, whatever its
+fields say (`!` command output carries `turnOrigin: "human"`). So command output cannot
+authorize, and an owner who pastes a log and writes "stop" does revoke; to authorize,
+send `merge #N` in a message that does not start with a tag. Known limit: an owner message that begins with text
+copied from a PR-watch notice is read as a notice and does not revoke. Notices must not
+revoke, or `merge #N when green` would end as soon as a CI-finished notice arrives.
+
+A line of the message authorizes when the whole line, case-insensitive, with trailing
+blanks ignored and no leading whitespace, is
+
+    merge <refs>[ when green][.!]
+
+`<refs>` is one or more of `#N` or `owner/name#N` (`N` in ASCII digits `0-9`), separated
+by spaces, commas or `and` (`merge #74`, `Merge #74 and #75.`, `merge o/r#74, o/r#75 when
+green`). Nothing else authorizes: `looks good`, `don't merge #74`, `merge #74 please`,
+`merge #７４`. If the message contains any fence marker line (a line starting with ``` or
+`~~~`) it authorizes nothing; a line starting with `>` or with whitespace (an indented
+example) never authorizes.
+
+**Decision.** No authorization for the PR number: deny. An authorization naming a repo
+must equal the merge's repo (case-insensitive). With `when green` (and no plain
+authorization for the same PR) the gate runs `gh pr checks N -R OWNER/REPO --required
+--json name,bucket` (all checks when none are required) in the merge directory: at least
+one check, every bucket `pass` or `skipping`; a `gh` error or a 10 s timeout denies. A
+plain `merge #N` allows without looking at CI.
+
+**Failure policy.** Fails **closed** for a merge-related call (any error denies with
+`merge-gate internal error`, and so does an unparseable payload that mentions merge or
+graphql), and open for everything else. There is no off switch.
+
+**settings.json ask rules are a separate decision.** The gate does not remove the
+`Bash(gh pr merge:*)` and `Bash(gh api *pulls/*/merge*)` ask rules. While they exist,
+every Bash merge still prompts the owner, because Claude Code evaluates ask rules
+regardless of a hook's result. Removing them is an owner decision, taken separately.
+
 ### Model tier (`lane-model-gate.py`)
 
 No lane may run on the frontier-tier model alias except the configured verifier lane
@@ -364,6 +465,9 @@ a T3 table: writers, panels, reviewers and swarm workers go through `delegate_ta
 model-sheet models; `claude-scout` / `claude-reader` Agent lanes handle quick read-only
 lookups and digests. Terminal sessions (no `T3CODE_THREAD_ID`) get today's lane table.
 
+`merge-gate.py` has no subagent or `delegate_task` child exemption: a child has no owner
+message of its own, so it cannot merge until the owner's message is in its own transcript.
+
 ## Crew config
 
 `routing-table.py` and `lane-model-gate.py` read lane names from
@@ -398,7 +502,8 @@ Defaults:
 
 ## Off switches
 
-Each gate can be disabled independently, per session:
+Each gate except `merge-gate.py` (no off switch) can be disabled independently, per
+session:
 
 - `CLAUDE_DELEGATION_GATE=off`
 - `CLAUDE_READ_BUDGET=off`

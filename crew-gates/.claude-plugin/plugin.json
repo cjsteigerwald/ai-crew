@@ -1,5 +1,5 @@
 {
   "name": "crew-gates",
-  "version": "0.1.7",
-  "description": "PreToolUse gates that make an orchestrator delegate to cheaper lanes: delegation-gate, read-budget-gate, lane-model-gate, coordinator-gate, plus a per-prompt routing table."
+  "version": "0.1.8",
+  "description": "PreToolUse gates that make an orchestrator delegate to cheaper lanes: delegation-gate, read-budget-gate, lane-model-gate, coordinator-gate, merge-gate, plus a per-prompt routing table."
 }

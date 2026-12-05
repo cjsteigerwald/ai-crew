@@ -103,6 +103,43 @@ Claude provider (they can resolve to Fable unnamed). Fails open, off switch
 
 Every dispatch names its lane with a one-line justification.
 
+## PR merges need the owner's authorization
+
+`merge-gate.py` (PreToolUse on `Bash` and T3's `pull_request_merge`) lets a PR merge run
+only when the owner's latest genuine message in this session authorizes that PR. A plain
+line of it authorizes when the whole line, case-insensitive, unindented, is
+`merge <refs>[ when green][.!]`, where `<refs>` is one or more of `#N` or `owner/name#N`
+(ASCII digits) separated by spaces, commas or `and`. Prose (`looks good`,
+`don't merge #74`) does not; a message with any code-fence line (starting with ``` or
+`~~~`) authorizes nothing; a `>` or indented line never does; nor does anything T3 wrote
+for someone else (`[T3 Code: ...`: another agent, a scheduled task) or a task
+notification. A message starting with a tag (`<bash-stdout>` from a `!` command,
+`<pasted_content>`, a slash command with arguments) authorizes nothing but revokes.
+
+Bash may merge in ONE exact form, nothing else:
+`[cd PATH && ]gh pr merge N -R owner/repo [--merge|--squash|--rebase] [--match-head-commit SHA40] [--delete-branch]`
+(single spaces, that flag order, `PATH` absolute or `~/...` from `[A-Za-z0-9_./~-]`, `N`
+plain digits, no quotes, `$`, redirects or other commands; github.com only, no GHE host).
+The T3 tool needs an integer `number`, an explicit `repository` (`owner/repo`) and no
+`stack`. Every other Bash command that mentions a merge (`gh` and `merge` as words,
+`graphql`, `automerge`, a `pulls/N/merge` path, however quoted, escaped or wrapped, or `gh`
+/`merge` next to an unquoted `{a,b}` / `{a..b}` brace expansion) is denied even with
+authorization; to search for text
+that mentions merges use the Grep tool, not Bash. Read-only `gh pr view N --json
+state,mergeCommit,...` (gh's merge-named fields) and `gh pr list --state merged` pass.
+Expect false positives such as `git merge main && gh pr view 5`, `--search merge` and
+read-only `gh api graphql`; T3's `pull_request_read` reads PR state without Bash. With `when green` the
+gate runs `gh pr checks N -R owner/repo --required` (all checks when none are required)
+in the `cd` directory, else the hook cwd: at least one check, all `pass` or `skipping`,
+else wait and retry.
+
+Threat model: it stops cooperating agents merging by mistake, not a sandbox. Runtime-built
+text (`p=mer; gh pr ${p}ge`), scripts on disk, earlier `gh` aliases, `curl` and pushes to
+the default branch are out of scope. Fails closed for merge-related calls, open for the
+rest; no off switch. Removing the settings.json ask rules `Bash(gh pr merge:*)` and
+`Bash(gh api *pulls/*/merge*)` is a separate owner decision: while they exist every Bash
+merge still prompts, because Claude Code evaluates ask rules regardless of a hook's result.
+
 ## Review tier — check in order, first match wins
 
 Tier review effort to blast radius:
