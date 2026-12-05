@@ -1539,7 +1539,7 @@ pir_not "AC-3" validate.md "$PIR_VAL" 'when its row is missing or does not cover
 # Reversal pins (round 3 F2): each rule below once passed the suite when reversed.
 pir_has "AC-6" validate.md "$PIR_VAL" "When the key is absent from the config file, \`interrogate\` runs on the sheet's \`interrogate reviewers\` line, as before."
 pir_has "AC-6" preflight.md "$PIR_PRE" "\`jq 'has(\"intake_interrogate_seats\")'\` false, or no config file, means unset (the sheet's \`interrogate reviewers\` line applies)."
-pir_has "AC-2" template.md "$PIR_TPL" 'brief none) ## Verification'
+pir_has "AC-2" template.md "$PIR_TPL" 'Tier: <Exempt | Routine | Full> (<matching rule>; diff <tier>, brief <tier> / brief none) ## Verification'
 pir_has "AC-2" validate.md "$PIR_VAL" "\`plan.md\`'s \`Tier:\` line is written at step 6 only; editing it later changes its sha256 (trigger (a))."
 pir_has "AC-3" validate.md "$PIR_VAL" "(a mechanical change keeps its \`exempt (mechanical: <reason>) @<head>\` review row, moved to the new head)"
 # Coverage exit 1 stops item 2 (R8's action half).
