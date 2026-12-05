@@ -112,8 +112,9 @@ line of it authorizes when the whole line, case-insensitive, unindented, is
 (ASCII digits) separated by spaces, commas or `and`. Prose (`looks good`,
 `don't merge #74`) does not; a message with any code-fence line (starting with ``` or
 `~~~`) authorizes nothing; a `>` or indented line never does; nor does anything T3 wrote
-for someone else (`[T3 Code: ...`: another agent, a scheduled task), a task notification,
-or harness output starting with `<` (`<bash-stdout>` from a `!` command).
+for someone else (`[T3 Code: ...`: another agent, a scheduled task) or a task
+notification. A message starting with a tag (`<bash-stdout>` from a `!` command,
+`<pasted_content>`, a slash command with arguments) authorizes nothing but revokes.
 
 Bash may merge in ONE exact form, nothing else:
 `[cd PATH && ]gh pr merge N -R owner/repo [--merge|--squash|--rebase] [--match-head-commit SHA40] [--delete-branch]`
@@ -124,8 +125,10 @@ The T3 tool needs an integer `number`, an explicit `repository` (`owner/repo`) a
 `graphql`, `automerge`, a `pulls/N/merge` path, however quoted, escaped or wrapped, or `gh`
 /`merge` next to an unquoted `{a,b}` / `{a..b}` brace expansion) is denied even with
 authorization; to search for text
-that mentions merges use the Grep tool, not Bash. Expect false positives such as
-`git merge main && gh pr view 5` and read-only `gh api graphql`. With `when green` the
+that mentions merges use the Grep tool, not Bash. Read-only `gh pr view N --json
+state,mergeCommit,...` (gh's merge-named fields) and `gh pr list --state merged` pass.
+Expect false positives such as `git merge main && gh pr view 5`, `--search merge` and
+read-only `gh api graphql`; T3's `pull_request_read` reads PR state without Bash. With `when green` the
 gate runs `gh pr checks N -R owner/repo --required` (all checks when none are required)
 in the `cd` directory, else the hook cwd: at least one check, all `pass` or `skipping`,
 else wait and retry.

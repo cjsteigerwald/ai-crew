@@ -325,9 +325,9 @@ resolve it (CDPATH, OLDPWD) to a directory other than the one the hook checks.
 explicit `repository` (`owner/repo`), and `stack` must not be set, else it is denied.
 
 **Everything else is denied, authorized or not.** A Bash command that is not the form
-above is denied when its decoded text (backslash-newline removed; ANSI-C numeric escapes
-`\xHH`, `\nnn`, `\uHHHH`, `\UHHHHHHHH` decoded; the characters `'` `"` `` ` `` `\` and `$`
-dropped, so `g$""h` reads as `gh`; lower-cased) contains any of: the word `gh` and a word
+above is denied when its decoded text (backslash-newline removed; numeric escapes `\xHH`,
+`\0nnn`, `\nnn`, `\uHHHH`, `\UHHHHHHHH` and URL `%HH` decoded; the characters `'` `"`
+`` ` `` `\` and `$` dropped, so `g$""h` reads as `gh`; lower-cased) contains any of: the word `gh` and a word
 starting with `merge` (any distance, across lines), `graphql`, `mergepullrequest`,
 `enablepullrequestautomerge`, `pulls/` together with `/merge`, `automerge`. It is also
 denied when it names `gh` or `merge` and has an unquoted brace expansion (`{a,b}` or
@@ -336,10 +336,17 @@ denied when it names `gh` or `merge` and has an unquoted brace expansion (`{a,b}
 Grep, not Bash, for text that mentions merges. A command whose decoded text has none of
 `merge`, `graphql`, `automerge` and no such brace expansion exits at once.
 
-Accepted false positives, the price of a gate that shell syntax cannot fool: any Bash
+Read-only state checks pass: before the scan the gate drops gh's merge-related JSON fields
+(`mergeable`, `mergedAt`, `mergedBy`, `mergeCommit`, `mergeStateStatus`,
+`autoMergeRequest`) from a `--json` field list and drops a `--state merged` / `-s merged`
+filter, so `gh pr view N --json state,mergeCommit,headRefOid` and
+`gh pr list --state merged` run. Any other field or word starting with `merge` still counts.
+
+Accepted false positives, the price of a gate that shell syntax cannot fool: any other Bash
 command that mentions `gh` and a word starting with `merge` (`git merge main && gh pr view
-5`, `grep 'gh pr merge' f`, `gh pr list --search merge`), and any `gh api graphql` call,
-read-only ones included.
+5`, `grep 'gh pr merge' f`, `gh pr list --search merge`, `gh pr create --title '... merge
+...'`), and any `gh api graphql` call, read-only ones included. T3's `pull_request_read`
+reads PR state without Bash.
 
 **Threat model.** It stops cooperating agents from merging by mistake or by misreading the
 owner. It is not a sandbox. Out of scope: text assembled at runtime (`p=mer; gh pr
@@ -352,11 +359,14 @@ a record is the owner is decided from its fields (`origin.kind`, `turnOrigin`,
 exclusion only where the fields cannot tell (T3 writes an owner-typed message, a message
 another agent sent through `t3_thread_send`, a scheduled task's prompt and its wake
 notices with identical fields): the `[T3 Code: ` prefix T3 puts on every message it writes
-for someone else, T3's wake prefixes and the shape of T3's PR-watch notice. Such a record
-neither authorizes nor revokes. A record whose text starts with `<` (harness output:
-`<bash-stdout>`, `<bash-input>`, `<command-name>`, `<system-reminder>`) is excluded even
-when its fields say human, since `!` command output carries `turnOrigin: "human"`; so
-command output cannot authorize. Known limit: an owner message that begins with text
+for someone else, the automated harness tags (`<system-reminder>`, `<local-command`,
+`<task-notification>`), T3's wake prefixes and the shape of T3's PR-watch notice. Such a
+record neither authorizes nor revokes. Any other record whose text starts with `<` (`!`
+command output `<bash-stdout>` / `<bash-input>`, `<pasted_content>`, a slash command's
+`<command-message>` with arguments) authorizes nothing but still revokes, whatever its
+fields say (`!` command output carries `turnOrigin: "human"`). So command output cannot
+authorize, and an owner who pastes a log and writes "stop" does revoke; to authorize,
+send `merge #N` in a message that does not start with a tag. Known limit: an owner message that begins with text
 copied from a PR-watch notice is read as a notice and does not revoke. Notices must not
 revoke, or `merge #N when green` would end as soon as a CI-finished notice arrives.
 

@@ -12,9 +12,11 @@ stripped) must match CANONICAL: single spaces, no other characters, flags in thi
 PATH is absolute (`/...`) or home-relative (`~/...`).
 
 Every other Bash command that mentions a merge is denied, owner authorization or not. A
-command "mentions a merge" when its decoded text (backslash-newline removed; ANSI-C
-numeric escapes `\\xHH`, `\\nnn`, `\\uHHHH`, `\\UHHHHHHHH` decoded; the characters
-' " ` \\ and $ dropped; lower-cased) holds the word `gh` and a word starting with `merge`, or
+command "mentions a merge" when its decoded text (backslash-newline removed; numeric
+escapes `\\xHH`, `\\0nnn`, `\\nnn`, `\\uHHHH`, `\\UHHHHHHHH`, `%HH` decoded; the characters
+' " ` \\ and $ dropped; lower-cased; gh's read-only fields mergeable, mergedAt, mergedBy,
+mergeCommit, mergeStateStatus, autoMergeRequest dropped from `--json` lists, and
+`--state merged` / `-s merged` dropped) holds the word `gh` and a word starting with `merge`, or
 `graphql`, `mergepullrequest`, `enablepullrequestautomerge`, `pulls/` with `/merge`, or
 `automerge`; or when it names `gh` or `merge` and has an unquoted brace expansion
 (`{a,b}`, `{a..b}`). Accepted false positives: `git merge main && gh pr view 5`, grep for
@@ -33,8 +35,11 @@ record is the owner is decided from its fields (`origin.kind`, `turnOrigin`,
 `promptSource`, the meta/sidechain flags, tool-result blocks); text prefixes are an extra
 exclusion only where the fields cannot tell (T3 writes an owner-typed message, a message
 another agent sent, a scheduled task's prompt and its wake notices with identical fields).
-A record whose text starts with `<` (harness output such as `<bash-stdout>`) or, unless
-its fields mark it human, with `[T3 Code: ` neither authorizes nor revokes. Known limit:
+Unless its fields mark it human, a record whose text starts with `[T3 Code: ` or an
+automated harness tag (`<system-reminder>`, `<local-command`, `<task-notification>`)
+neither authorizes nor revokes. Any other record whose text starts with `<` (`!` command
+output, pasted content, a slash command with arguments) authorizes nothing but revokes,
+whatever its fields say. Known limit:
 an owner message that begins with text copied from a PR-watch notice is read as a notice
 and does not revoke; notices must not revoke, or `when green` would end when CI finishes.
 A message with any fence marker line (starting with ``` or ~~~) authorizes nothing; lines
@@ -66,9 +71,11 @@ T3_MERGE_TOOL = "mcp__t3-code__pull_request_merge"
 # A user-role record T3 itself wrote on someone else's behalf: another agent's message, a
 # scheduled task's prompt, a note that a message came through T3's tools. Never the owner.
 T3_NOTE_PREFIX = "[T3 Code: "
-# A record that starts with a tag is harness output (`<bash-stdout>`, `<bash-input>`,
-# `<command-name>`, `<system-reminder>`, ...). A real `<bash-stdout>` record carries
-# turnOrigin "human", so this is checked before the human-origin fields.
+# An owner-side record that starts with a tag (`<bash-stdout>` from a `!` command,
+# `<pasted_content>`, `<command-message>` of a slash command) authorizes nothing but still
+# revokes. A real `<bash-stdout>` record carries turnOrigin "human", so this applies
+# whatever the fields say. Automated tags (delegation-gate's HARNESS_PREFIXES) on a
+# non-human record are skipped entirely.
 TAGGED_RECORD_PREFIX = "<"
 # T3's PR-watch notice: `Update on pull request #N (URL), which T3 Code is watching for you`.
 # Matched by shape, not by the bare prefix, so an owner message that merely starts with
@@ -89,8 +96,17 @@ CANONICAL = re.compile(
     r"(?: --delete-branch)?")
 RE_REPO = re.compile(rf"{_NAME}/{_NAME}")
 
-RE_ANSI_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{1,2})|\\([0-7]{3})|\\u([0-9a-fA-F]{1,4})"
-                            r"|\\U([0-9a-fA-F]{1,8})")
+# ANSI-C / printf %b numeric escapes and URL percent-escapes, decoded to their character.
+RE_NUMERIC_ESCAPE = re.compile(
+    r"\\x(?P<x>[0-9a-fA-F]{1,2})|\\0(?P<o0>[0-7]{1,3})|\\(?P<o>[0-7]{3})"
+    r"|\\u(?P<u>[0-9a-fA-F]{1,4})|\\U(?P<U>[0-9a-fA-F]{1,8})|%(?P<pct>[0-9a-fA-F]{2})")
+ESCAPE_BASES = (("x", 16), ("o0", 8), ("o", 8), ("u", 16), ("U", 16), ("pct", 16))
+# Read-only gh output that names merges: these JSON fields and the merged-state filter are
+# dropped before the merge scan, so `gh pr view N --json state,mergeCommit` passes.
+READ_ONLY_FIELDS = frozenset(("mergeable", "mergedat", "mergedby", "mergecommit",
+                              "mergestatestatus", "automergerequest"))
+RE_JSON_FIELDS = re.compile(r"(?<!\S)--json[ =]([a-z0-9_,]+)(?!\S)")
+RE_MERGED_STATE = re.compile(r"(?<!\S)(?:--state|-s)[ =]merged(?!\S)")
 # Backslash escapes and quoted strings, in bash's left-to-right order; what is left is the
 # text bash would brace-expand.
 RE_SHELL_QUOTED = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
@@ -165,21 +181,33 @@ class Siblings:
 # --- Classification ---------------------------------------------------------------------
 
 
-def _ansi_escape(m):
-    digits = m.group(1) or m.group(3) or m.group(4) or m.group(2)
-    try:
-        return chr(int(digits, 8 if m.group(2) else 16))
-    except ValueError:
-        return m.group(0)
+def _numeric_escape(m):
+    for name, base in ESCAPE_BASES:
+        if m.group(name):
+            try:
+                return chr(int(m.group(name), base))
+            except ValueError:
+                return m.group(0)
+    return m.group(0)
 
 
 def decode(text):
-    """Text for marker detection, lower-cased: backslash-newline removed, ANSI-C numeric
-    escapes decoded, then quote characters, backslashes and `$` dropped (so `g$""h` and
-    `$'merge'` read as `gh` and `merge`)."""
+    """Text for marker detection, lower-cased: backslash-newline removed, numeric escapes
+    (`\\xHH`, `\\0nnn`, `\\nnn`, `\\uHHHH`, `\\UHHHHHHHH`, `%HH`) decoded, then quote
+    characters, backslashes and `$` dropped (so `g$""h` and `$'merge'` read as `gh` and
+    `merge`)."""
     text = text.replace("\\\r\n", "").replace("\\\n", "")
-    text = RE_ANSI_ESCAPE.sub(_ansi_escape, text)
+    text = RE_NUMERIC_ESCAPE.sub(_numeric_escape, text)
     return text.translate({ord(c): None for c in "'\"`\\$"}).lower()
+
+
+def drop_read_only(decoded):
+    """Decoded text without gh's read-only merge fields in `--json` lists and without a
+    `--state merged` / `-s merged` filter."""
+    def fields(m):
+        kept = [f for f in m.group(1).split(",") if f not in READ_ONLY_FIELDS]
+        return "--json " + ",".join(kept)
+    return RE_MERGED_STATE.sub(" ", RE_JSON_FIELDS.sub(fields, decoded))
 
 
 def brace_built(command, decoded):
@@ -209,7 +237,7 @@ def classify_bash(command, cwd):
         if m.group("path"):
             base = os.path.normpath(os.path.join(base, os.path.expanduser(m.group("path"))))
         return [MergeRef(m.group("repo"), int(m.group("pr")), cwd=base)]
-    decoded = decode(command)
+    decoded = drop_read_only(decode(command))
     if mentions_merge(decoded) or brace_built(command, decoded):
         raise Denied(BASH_FORM_MESSAGE)
     return []
@@ -286,10 +314,11 @@ def owner_text(rec, sib):
     owner-typed message, a message another agent sent through t3_thread_send, a
     delegated-task report and a PR-watch notice with the same fields (`promptSource` sdk,
     `turnOrigin` sdk, no origin), so there only the text can tell, and the exclusions
-    below are text checks: T3's `[T3 Code: ` note prefix, T3's wake prefixes and the shape
-    of its PR-watch notice. A tagged record (`<bash-stdout>`, `<command-name>`, ...) is
-    excluded before the human-origin check, since `!` command output carries turnOrigin
-    "human"."""
+    below are text checks: T3's `[T3 Code: ` note prefix, the automated harness tags, T3's
+    wake prefixes and the shape of its PR-watch notice. Any other tagged record
+    (`<bash-stdout>`, `<pasted_content>`, `<command-message>`, ...) returns "" whatever
+    its fields: it authorizes nothing but revokes. `!` command output carries turnOrigin
+    "human", so this check cannot sit behind the human-origin fields."""
     if rec.get("type") != "user" or any(rec.get(f) for f in sib.cg.NOT_GENUINE_FLAGS):
         return None
     origin = rec.get("origin")
@@ -303,17 +332,16 @@ def owner_text(rec, sib):
     if text is None:
         return None
     head = text.lstrip()
+    if not (kind == "human" or turn_origin == "human" or source in HUMAN_PROMPT_SOURCES):
+        if head.startswith(T3_NOTE_PREFIX) or head.startswith(tuple(sib.dg.HARNESS_PREFIXES)):
+            return None
+        first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        wake = tuple(p for p in sib.cg.T3_WAKE_PREFIXES
+                     if not p.startswith("Update on pull request #"))
+        if first.startswith(wake) or RE_PR_WATCH_NOTICE.match(first):
+            return None
     if head.startswith(TAGGED_RECORD_PREFIX):
-        return None
-    if kind == "human" or turn_origin == "human" or source in HUMAN_PROMPT_SOURCES:
-        return text
-    if head.startswith(T3_NOTE_PREFIX):
-        return None
-    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-    wake = tuple(p for p in sib.cg.T3_WAKE_PREFIXES
-                 if not p.startswith("Update on pull request #"))
-    if first.startswith(wake) or RE_PR_WATCH_NOTICE.match(first):
-        return None
+        return ""        # the owner's side, but tagged: authorizes nothing, still revokes
     return text
 
 
