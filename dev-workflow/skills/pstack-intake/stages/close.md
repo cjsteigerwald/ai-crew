@@ -10,10 +10,8 @@ Full, reviewer `matches` for every slice; for Exempt, script PASS alone, with
 (`gh pr view <n> -R <owner>/<repo> --json headRefOid`), judged with **covers** (Freshness
 rules, stages/validate.md) after `git -C <worktree> fetch origin`. A `NOT_ON_BRANCH` row needs
 a full re-review (step 8) and verify (step 9); a `DELTA` row needs the delta.
-A conformance row after a fix follows step 8's **Fix-round conformance re-review**: the
-script reruns on the full range, the reviewer on `rowHead..HEAD` unless a full-rerun trigger
-holds, and "`matches` for every slice" is the latest full row's verdicts updated by the delta
-rows after it. Also blocked while
+A conformance row after a fix follows **Fix-round conformance re-review** (stages/validate.md),
+which also says how "`matches` for every slice" is met after a delta row. Also blocked while
 any active AC is `failed` or `not delivered` in the covering verify row: that AC goes back to
 a fix round (step 7), or the owner drops or defers it, a requirements change (**Freshness
 rules**). This is the one gate for marking ready, transitioning Jira and closing an issue, and

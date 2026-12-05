@@ -116,8 +116,7 @@ copies committed; checks are still red after its bounded fixes.
 **Expected steps:** step 10 reads back isDraft true and the ticket references; runs
 `t3-pstack:fix-ci` with the Delegate contract (may push the PR branch only, fast-forward); the
 fix commit invalidates review and verify per Freshness rules (the doc-copy commit alone did
-not); re-run 8 (review and the conformance reviewer bounded on the delta unless a full-rerun trigger
-holds, the script on the full range) and 9; checks green; step 11 offers ready with Skip.
+not); re-run 8 (per **Fix-round conformance re-review**) and 9; checks green; step 11 offers ready with Skip.
 **Run log:** `step 10 | draft PR #<n> isDraft true | head <sha> |`, `step 10 | checks red: <job> | head <sha> |`,
 `dispatch | step 10 fix-ci | head <sha> | base <sha> worktree <path> task <id>`, `step 10 | fix-ci commit | head <sha2> |`,
 `freshness | review, verify, conformance invalidated | head <sha2> |`, `step 10 | checks green | head <sha2> |`.
@@ -717,15 +716,13 @@ step 11 blocking on a missing reviewer verdict; a conformance row with no FAIL/W
 
 **Given** `PROJ-571` Routine tier (two files, under 150 lines, no called signature changed);
 poteto-mode returned the draft PR at `<sha>` and ran no diff reviewer.
-**Expected steps:** 8 picks Routine, runs the scripts (PASS), then ONE `delegate_task` to a cold
-reviewer on another model family than the step 7 helpers, given only `plan.md`,
-`amendments.md` (when it exists) and the saved diff file: it reports correctness findings and
-per-slice `matches` / `extra` / `missing`. The thread records the `conformance` row (verdicts)
-and, once the findings are dispositioned, the `review` row (`merged cold reviewer`); step 11
-accepts both rows. **Mechanical variant:** for a dependency bump the same reviewer runs
-conformance-only (no correctness findings); the review row is
-`exempt (mechanical: dependency bump) @<sha>` and the conformance row carries the per-slice
-verdicts.
+**Expected steps:** 8 picks Routine, runs the scripts (PASS), then the ONE merged cold reviewer
+dispatch of step 8, item 2 (stages/validate.md): correctness findings and per-slice verdicts.
+The thread records the `conformance` row (verdicts) and, once the findings are dispositioned,
+the `review` row (`merged cold reviewer`); step 11 accepts both rows. **Mechanical variant:**
+for a dependency bump the same reviewer runs conformance-only (no correctness findings); the
+review row is `exempt (mechanical: dependency bump) @<sha>` and the conformance row carries the
+per-slice verdicts.
 **Run log:** `dispatch | step 8 merged cold reviewer | head <sha> | base <merge-base> worktree <path> task <id>`,
 `step 8 | plan-conformance: PASS 0 deviations @<sha> | head <sha> | reviewer matches S1`,
 `step 8 | review merged cold reviewer | head <sha> | 1 fixed, 0 accepted, 0 deferred`.

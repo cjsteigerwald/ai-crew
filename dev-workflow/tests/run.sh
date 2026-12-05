@@ -1397,7 +1397,8 @@ pir_has "AC-1" template.md "$PIR_TPL" 'reviewer n/a (Exempt)'
 
 # AC-2: Routine runs ONE merged cold reviewer; Step 7 runs no diff reviewer for Routine or Exempt.
 pir_has "AC-2" validate.md "$PIR_VAL" 'the ONE merged cold reviewer'
-pir_has "AC-2" validate.md "$PIR_VAL" 'another model family than the step 7 helpers; only plan.md, amendments.md and the diff'
+pir_has "AC-2" validate.md "$PIR_VAL" 'on a target from another model family than the step 7 helpers'
+pir_has "AC-2" validate.md "$PIR_VAL" 'Its brief carries ONLY `plan.md`, `amendments.md` (when it exists) and the output of'
 pir_has "AC-2" validate.md "$PIR_VAL" 'correctness findings plus per-slice `matches` / `extra` / `missing`'
 pir_has "AC-2" validate.md "$PIR_VAL" 'runs the merged reviewer conformance-only and records the review row `exempt (mechanical: <reason>) @<head>`'
 pir_not "AC-2" validate.md "$PIR_VAL" '`interrogate` runs on every feature / bug-fix / refactoring diff'
@@ -1417,11 +1418,11 @@ pir_has "AC-3" validate.md "$PIR_VAL" 'or `intake-covers.sh` lists a `merge` lin
 pir_has "AC-3" validate.md "$PIR_VAL" '(g) the prior conformance row has no reviewer verdicts'
 pir_has "AC-3" validate.md "$PIR_VAL" 'A `WARN REVERTED <path>` whose path was a `FAIL OUT_OF_PLAN <path>` in the prior row'"'"'s set is a resolution, not a new line'
 pir_has "AC-3" validate.md "$PIR_VAL" "diff <rowHead>..<head> -- . ':(exclude)docs/specs/<docKey>-requirements.md' ':(exclude)docs/specs/<docKey>-plan.md' ':(exclude)docs/specs/<docKey>-amendments.md'"
-pir_has "AC-3" validate.md "$PIR_VAL" "the prior row's per-slice verdicts and open"
+pir_has "AC-3" validate.md "$PIR_VAL" "the prior row's per-slice verdicts, the open \`extra\` / \`missing\` text, the open correctness findings"
 pir_has "AC-3" validate.md "$PIR_VAL" 'its FAIL/WARN line set (the lines after its first, sorted, or `none`)'
-pir_has "AC-3" validate.md "$PIR_VAL" 'always rerun on the full `<base>..<head>`'
+pir_has "AC-3" validate.md "$PIR_VAL" '`plan-conformance.sh` always reruns on the full `<base>..<head>`'
 pir_has "AC-3" validate.md "$PIR_VAL" 'Base = the current merge-base'
-pir_has "AC-3" close.md "$PIR_CLO" 'full-rerun trigger'
+pir_has "AC-3" close.md "$PIR_CLO" 'follows **Fix-round conformance re-review** (stages/validate.md)'
 pir_not "AC-3" close.md "$PIR_CLO" 'A conformance row always reruns in full'
 pir_not "AC-3" validate.md "$PIR_VAL" 'a delta alone'
 pir_not "AC-3" validate.md "$PIR_VAL" 'conformance in full'
@@ -1441,11 +1442,74 @@ pir_has "AC-6" validate.md "$PIR_VAL" '`crew_config_list intake_interrogate_seat
 pir_has "AC-6" validate.md "$PIR_VAL" 'one adversary per entry of the crew-config array key `intake_interrogate_seats` and no others'
 pir_has "AC-6" validate.md "$PIR_VAL" "the sheet's \`interrogate reviewers\` line, as before"
 pir_has "AC-6" validate.md "$PIR_VAL" 'never substitute a model of the same family'
-pir_has "AC-6" plan.md "$PIR_PLN" 'crew-config array key `intake_interrogate_seats`'
+pir_has "AC-6" plan.md "$PIR_PLN" 'with the seats from **Interrogate seats** (stages/validate.md): the crew-config array key `intake_interrogate_seats`'
 pir_has "AC-6" plan.md "$PIR_PLN" "the sheet's \`interrogate reviewers\` line"
-pir_has "AC-6" implement.md "$PIR_IMP" 'crew-config array key intake_interrogate_seats, one per entry and no others'
-pir_has "AC-6" preflight.md "$PIR_PRE" 'fewer than 2 non-blank entries'
+pir_has "AC-6" implement.md "$PIR_IMP" 'the seat list resolved per **Interrogate seats** (stages/validate.md), written out one seat per line, no others'
+pir_has "AC-6" preflight.md "$PIR_PRE" 'fewer than 2 entries'
 pir_has "AC-6" preflight.md "$PIR_PRE" 'never fall back to the sheet'
+# Review round 1 (R1-R10). Each assert below is a whole phrase, so a reversed rule fails it.
+# pir_sec <heading regex> <file> — a '## ' section of a skill file, joined like the rest.
+pir_sec() { bdocs_join "$(bdocs_sec "$2" "$1")"; }
+# R6: the Review tiers table rows, whole (the Exempt, Routine and Full cells cannot be swapped).
+pir_has "AC-1" validate.md "$PIR_VAL" '| Exempt | docs or comments only, no behavioural or factual load | none | none: the scripts only; the row records `reviewer n/a (Exempt)` |'
+pir_has "AC-2" validate.md "$PIR_VAL" '| Routine | everything else | none: the ONE merged cold reviewer of step 8, item 2 | the same merged reviewer |'
+pir_has "AC-4" validate.md "$PIR_VAL" '| Full | infra-as-code, CI/CD, auth or credentials, hooks or settings, agent / skill / command definitions; more than 3 files; more than 150 changed lines; a signature other files call | `t3-pstack:interrogate` + `t3-pstack:thermos`; add `t3-pstack:blast-radius` when a called signature changed | the separate cold conformance reviewer |'
+pir_has "AC-1" validate.md "$PIR_VAL" '- **Exempt:** none. The two scripts are the whole conformance check; no model reviewer runs.'
+pir_has "AC-2" validate.md "$PIR_VAL" '- **Routine:** the ONE merged cold reviewer, which replaces both the diff reviewer and the conformance reviewer.'
+pir_has "AC-2" validate.md "$PIR_VAL" 'Exempt: none. Routine: none besides the merged reviewer of item 2. Full: for each reviewer the tier requires, take poteto-mode'"'"'s review row.'
+pir_not "AC-2" validate.md "$PIR_VAL" 'Routine: `interrogate`'
+pir_not "AC-1" validate.md "$PIR_VAL" '- **Exempt:** the ONE merged cold reviewer'
+# R6: close.md's step 11 gate clause, whole.
+pir_has "AC-1" close.md "$PIR_CLO" 'a conformance row (script PASS; for Routine and Full, reviewer `matches` for every slice; for Exempt, script PASS alone, with `reviewer n/a (Exempt)`) all cover the current PR head'
+pir_not "AC-1" close.md "$PIR_CLO" 'for Exempt, reviewer `matches`'
+pir_not "AC-2" close.md "$PIR_CLO" 'for Full, reviewer `matches` for every slice; for Routine'
+# R6: fix-round scope wording, plus the reversed wordings.
+pir_has "AC-3" validate.md "$PIR_VAL" 'reruns on `rowHead..<head>` only, `rowHead` being the head of the latest `conformance` row'
+pir_not "AC-3" validate.md "$PIR_VAL" 'reviewer reruns on the whole range'
+pir_not "AC-3" validate.md "$PIR_VAL" 'reruns on the full `<base>..<head>` only'
+pir_not "AC-3" validate.md "$PIR_VAL" 'script reruns on `rowHead..<head>`'
+pir_has "AC-3" validate.md "$PIR_VAL" 'The triggers below govern the conformance reviewer, and so the Routine merged reviewer'"'"'s single run.'
+# R6: scenario bodies 32-34, not only their headings.
+PIR_S32="$(pir_sec '32[.] ' "$PIR_DIR/scenarios.md")"
+PIR_S33="$(pir_sec '33[.] ' "$PIR_DIR/scenarios.md")"
+PIR_S34="$(pir_sec '34[.] ' "$PIR_DIR/scenarios.md")"
+pir_has "AC-5" "scenarios.md 32" "$PIR_S32" 'runs `plan-conformance.sh` (PASS) and `intake-coverage.sh` (exit 0), and dispatches no model reviewer'
+pir_has "AC-5" "scenarios.md 32" "$PIR_S32" 'the `review` row `exempt (docs only) @<sha>`'
+pir_has "AC-5" "scenarios.md 32" "$PIR_S32" 'no `dispatch` line for a model reviewer'
+pir_has "AC-5" "scenarios.md 32" "$PIR_S32" '**Must NOT happen:** a cold reviewer, `interrogate` or `thermos` dispatch for the Exempt diff; step 11 blocking on a missing reviewer verdict'
+pir_has "AC-5" "scenarios.md 33" "$PIR_S33" 'then the ONE merged cold reviewer dispatch of step 8, item 2'
+pir_has "AC-5" "scenarios.md 33" "$PIR_S33" 'the review row is `exempt (mechanical: dependency bump) @<sha>`'
+pir_has "AC-5" "scenarios.md 33" "$PIR_S33" '**Must NOT happen:** a second model dispatch (`interrogate` or a separate conformance reviewer) for Routine'
+pir_has "AC-5" "scenarios.md 34" "$PIR_S34" 'so the reviewer reads only `A..B` with the prior verdicts and open findings'
+pir_has "AC-5" "scenarios.md 34" "$PIR_S34" 'trigger (b) (amendments.md sha256 differs from the prior row) holds, so the reviewer reads the full `<merge-base>..<head>`'
+pir_has "AC-5" "scenarios.md 34" "$PIR_S34" 'trigger (f)), so the reviewer reads the full range again'
+pir_has "AC-5" "scenarios.md 34" "$PIR_S34" '**Must NOT happen:** the script running on the delta only; a delta read after a trigger holds'
+# R1: a tier named in the brief is a floor, in the step 8 pick, the plan pass pick and the coordinator mapping.
+pir_has "AC-2" validate.md "$PIR_VAL" "taking the higher of that tier and any tier named in this run's brief (the brief's tier is a floor)"
+pir_has "AC-2" validate.md "$PIR_VAL" "is a floor: use the higher of the diff-derived tier and the brief's tier, Exempt < Routine < Full"
+pir_not "AC-2" validate.md "$PIR_VAL" 'the diff-derived tier wins'
+pir_has "AC-2" plan.md "$PIR_PLN" 'a tier named in the brief is a floor, so take the higher of the two'
+pir_has "AC-1" coordinate-threads/SKILL.md "$PIR_COO" "the child's \`exempt (<reason>) @<head>\` review row (its close-out gate needs it)"
+# R3: preflight counts entries the way crew_config_list reads them.
+pir_has "AC-6" preflight.md "$PIR_PRE" 'any entry that is blank or contains a newline'
+# R5: the delta brief carries the open correctness findings; the Routine delta run records both rows.
+pir_has "AC-3" validate.md "$PIR_VAL" "the open correctness findings (the Routine merged reviewer's, from the latest \`review\` row"
+pir_has "AC-2" validate.md "$PIR_VAL" "delta run also reports correctness findings on the delta, and the thread records BOTH a \`review\` row and a \`conformance\` row at the new head"
+# R7: doc-copy-only commits do not start a fix-round re-review.
+pir_has "AC-3" validate.md "$PIR_VAL" 'After any commit except doc-copy-only commits (see **Freshness rules**, **covers**)'
+pir_not "AC-3" validate.md "$PIR_VAL" 'After any commit that follows'
+# R8: intake-coverage.sh exit 1, and no full-range wording for a script that reads no diff.
+pir_has "AC-1" validate.md "$PIR_VAL" 'Exit 1 (`intake-coverage: FAIL <n> problems`) means plan.md and requirements.md no longer cover each active AC'
+pir_not "AC-3" validate.md "$PIR_VAL" '`intake-coverage.sh` always rerun on the full'
+# R9: the tier pick comes after the fetch.
+pir_has "AC-2" validate.md "$PIR_VAL" 'Then pick the tier from **Review tiers** on the actual diff `<base>..<head>`'
+pir_not "AC-2" validate.md "$PIR_VAL" 'Pick the tier first'
+# R10: one section owns each rule; the other files point to it. F9: diff reviewers' rule stated once.
+pir_has "AC-3" validate.md "$PIR_VAL" 'The one place for this rule; other files point here.'
+pir_has "AC-3" validate.md "$PIR_VAL" "The Full tier's diff reviewers (\`interrogate\`, \`thermos\`) do not follow them"
+pir_not "AC-3" close.md "$PIR_CLO" 'rowHead..HEAD'
+pir_not "AC-6" plan.md "$PIR_PLN" '`crew_config_list intake_interrogate_seats`'
+pir_not "AC-6" implement.md "$PIR_IMP" 'crew-config array key'
 echo "ok: pstack-intake review tier asserts ran (#76)"
 
 echo "== Result =="

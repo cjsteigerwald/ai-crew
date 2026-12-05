@@ -29,7 +29,7 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
      each active AC in one slice and its AC map, inactive AC in none, Verification blocks
      complete) until it exits 0, before items 5 and 6; exit 2 is a usage error. Whether each
      mapped check proves its AC stays your judgment.
-   - **Endpoint:** one draft PR. **Tier:** from **Review tiers** (stages/validate.md), applied to the planned change.
+   - **Endpoint:** one draft PR. **Tier:** from **Review tiers** (stages/validate.md), applied to the planned change; a tier named in the brief is a floor, so take the higher of the two.
 4. **Sub-issues.** Run this before items 5 and 6, so the ids are in `plan.md` before its hash
    is recorded. **Large** means the plan has two or more slices. A multi-session item
    (flagged in step 3) is always large: plan at least one slice per phase. A large item gets
@@ -59,9 +59,8 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
      the sub-issues that already exist (add or edit them under the same one-yes rule, offer
      each close with Skip), then rerun item 5.
 5. Full tier: run `t3-pstack:interrogate` on the plan doc (Delegate contract, report only),
-   with its adversaries on the entries of crew-config array key `intake_interrogate_seats`
-   (`crew_config_list intake_interrogate_seats`; **Interrogate seats**, stages/validate.md), or,
-   when that key is absent from the config file, on the sheet's `interrogate reviewers` line.
+   with the seats from **Interrogate seats** (stages/validate.md): the crew-config array key
+   `intake_interrogate_seats`, or, when that key is absent, the sheet's `interrogate reviewers` line.
    Disposition each finding per **Review tiers** (stages/validate.md); record `plan pass @<plan.md sha256, first 12 hex>`.
 6. **Approval:** user OK on `plan.md`, shown with every slice's Verification block, appended
    to `requirements.md`'s Approvals with the plan.md sha256 and logged, before step 7.

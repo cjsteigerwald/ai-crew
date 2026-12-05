@@ -30,9 +30,11 @@ what it holds; never fall back to the default. Step 1 records all five values in
 Then check the optional crew-config key `intake_interrogate_seats` (the seats `interrogate`
 uses, **Interrogate seats** in stages/validate.md). `crew_config_list` prints nothing for both
 an absent key and `[]`, so read the config file itself (`crew_config_path`) with `jq`:
-`jq 'has("intake_interrogate_seats")'` false, or no config file, means unset (the sheet's `interrogate reviewers` line applies). Present, but not an array
-or with fewer than 2 non-blank entries (`[]` and a 1-entry array included, the arena's
-two-runner minimum), stop and say the key and what it holds; never fall back to the sheet.
+`jq 'has("intake_interrogate_seats")'` false, or no config file, means unset (the sheet's
+`interrogate reviewers` line applies). Present, but not an array, or with fewer than 2 entries
+(`[]` and a 1-entry array included, the arena's two-runner minimum), or with any entry that is
+blank or contains a newline (`crew_config_list` prints one line per entry, so such an entry is
+miscounted), stop and say the key and what it holds; never fall back to the sheet.
 
 Then, in this thread:
 
