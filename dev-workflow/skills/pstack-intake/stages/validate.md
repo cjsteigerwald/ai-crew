@@ -77,8 +77,9 @@ revert changes the diff they would review.
 Then the tier's diff reviewers. Exempt: none. Routine: none besides the merged reviewer of
 item 2. Full: for each reviewer the tier requires, take poteto-mode's review row. Run that
 reviewer yourself on the PR diff (Delegate contract, report only, pre-dispatch record) when its
-row is missing or does not cover the PR head (**covers**, Freshness rules); `interrogate`
-takes its seats from **Interrogate seats** (below). Disposition every finding: fixed, accepted
+row is missing; when its row does not cover the PR head (**covers**, Freshness rules), rerun it
+per **Fix-round conformance re-review** (below). `interrogate` takes its seats from
+**Interrogate seats** (below). Disposition every finding: fixed, accepted
 with a reason, or deferred to a ticket (a live yes). Fixes go back through poteto-mode (step 7,
 fix round); then rerun per **Fix-round conformance re-review**. Record each review row with
 base and head.
@@ -191,8 +192,9 @@ a `review` row and a `conformance` row at the new head (a mechanical change keep
 `delta from <rowHead>`, with the script's current FAIL/WARN line set.
 
 The triggers below govern the conformance reviewer, and so the Routine merged reviewer's single
-run. The Full tier's diff reviewers (`interrogate`, `thermos`) do not follow them: each reruns on
-the delta from its own `review` row's head to HEAD, not from the `conformance` row's head. It
+run. The Full tier's diff reviewers (`interrogate`, `thermos`) do not follow them: each reruns,
+when its row no longer covers HEAD, on the delta from its own `review` row's head to HEAD, not
+from the `conformance` row's head. It
 reads the whole PR diff `<base>..HEAD` instead when `covers` returns `NOT_ON_BRANCH` for its
 row, or when it has no `review` row yet (the tier rose to Full after a fix).
 

@@ -1532,7 +1532,16 @@ pir_has "AC-3" template.md "$PIR_TPL" 'open extra / missing text and (Routine) o
 pir_has "AC-3" validate.md "$PIR_VAL" "The close-out gate's \"reviewer \`matches\` for every slice\" is met by the latest full row's verdicts, updated by the delta rows after it."
 pir_not "AC-3" validate.md "$PIR_VAL" 'a delta row never satisfies'
 # Full diff reviewers: delta from their own review row; whole PR diff when not on branch or no row (X-N4).
-pir_has "AC-3" validate.md "$PIR_VAL" "each reruns on the delta from its own \`review\` row's head to HEAD, not from the \`conformance\` row's head. It reads the whole PR diff \`<base>..HEAD\` instead when \`covers\` returns \`NOT_ON_BRANCH\` for its row, or when it has no \`review\` row yet (the tier rose to Full after a fix)."
+pir_has "AC-3" validate.md "$PIR_VAL" "each reruns, when its row no longer covers HEAD, on the delta from its own \`review\` row's head to HEAD, not from the \`conformance\` row's head. It reads the whole PR diff \`<base>..HEAD\` instead when \`covers\` returns \`NOT_ON_BRANCH\` for its row, or when it has no \`review\` row yet (the tier rose to Full after a fix)."
+# Step 8 defers a stale row to the one owning section (round 3 F1): missing row = PR diff, stale row = rerun there.
+pir_has "AC-3" validate.md "$PIR_VAL" 'Run that reviewer yourself on the PR diff (Delegate contract, report only, pre-dispatch record) when its row is missing; when its row does not cover the PR head (**covers**, Freshness rules), rerun it per **Fix-round conformance re-review** (below).'
+pir_not "AC-3" validate.md "$PIR_VAL" 'when its row is missing or does not cover the PR head'
+# Reversal pins (round 3 F2): each rule below once passed the suite when reversed.
+pir_has "AC-6" validate.md "$PIR_VAL" "When the key is absent from the config file, \`interrogate\` runs on the sheet's \`interrogate reviewers\` line, as before."
+pir_has "AC-6" preflight.md "$PIR_PRE" "\`jq 'has(\"intake_interrogate_seats\")'\` false, or no config file, means unset (the sheet's \`interrogate reviewers\` line applies)."
+pir_has "AC-2" template.md "$PIR_TPL" 'brief none) ## Verification'
+pir_has "AC-2" validate.md "$PIR_VAL" "\`plan.md\`'s \`Tier:\` line is written at step 6 only; editing it later changes its sha256 (trigger (a))."
+pir_has "AC-3" validate.md "$PIR_VAL" "(a mechanical change keeps its \`exempt (mechanical: <reason>) @<head>\` review row, moved to the new head)"
 # Coverage exit 1 stops item 2 (R8's action half).
 pir_has "AC-1" validate.md "$PIR_VAL" 'stop item 2 and fix them as a requirements change (**Freshness rules**), then rerun; exit 2 is a usage error to fix, never a pass.'
 # Tier floor: stated once in Review tiers, recorded in run-state.md, sent by the coordinator (Q-N3, B-F2, X-N8).
