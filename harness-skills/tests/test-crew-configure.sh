@@ -283,6 +283,13 @@ case "$OUT" in
 esac
 assert_eq "newline refusal leaves the stored seats unchanged" \
   '["c effort=high","d effort=low"]' "$(jq -c .intake_interrogate_seats "$CFG" 2>/dev/null)"
+# The newline refusal applies to every array key (A-2), e.g. org_allowlist.
+before="$(jq -c .org_allowlist "$CFG" 2>/dev/null)"
+run_cc set-list org_allowlist $'o1\no2' >/dev/null 2>&1
+rc=$?
+assert_eq "set-list org_allowlist newline value refused exit" "2" "$rc"
+assert_eq "org_allowlist newline refusal leaves the stored value unchanged" \
+  "$before" "$(jq -c .org_allowlist "$CFG" 2>/dev/null)"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "One or more tests FAILED"

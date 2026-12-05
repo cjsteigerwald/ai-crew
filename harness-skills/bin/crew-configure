@@ -17,8 +17,9 @@
 # intake_interrogate_seats entries are model-sheet-format seats, e.g.
 # 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6-astra reasoningEffort=medium':
 # a comma always splits, whitespace around each value is trimmed, spaces
-# inside a value are kept, blank values are dropped, and a list with no
-# non-blank value is refused.
+# inside a value are kept, blank values are dropped, and a list with fewer
+# than 2 non-blank values is refused. For every array key, set-list refuses
+# a value containing a newline.
 #
 # Safety:
 #   - An absent config file starts from {} — never from `jq ... /dev/null`,

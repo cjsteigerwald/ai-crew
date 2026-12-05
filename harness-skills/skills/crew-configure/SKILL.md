@@ -88,7 +88,7 @@ this plugin.
 
 `org_allowlist`, `marketplaces` and `intake_interrogate_seats` are arrays and can only be written with
 `set-list` — `crew-configure` refuses `set org_allowlist=...` and tells you
-so. See `lib/crew-config.example.json` for the full defaults as one
+so. `set-list` also refuses any value containing a newline, for every array key. See `lib/crew-config.example.json` for the full defaults as one
 document.
 
 ## Never store secrets here

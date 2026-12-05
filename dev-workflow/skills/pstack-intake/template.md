@@ -89,7 +89,7 @@ Read <date> @<origin/<default> sha> (step 0, item 5; each Resume rewrites it)
 
 ## Status
 <Draft | Ready | Partial | Delivered | Cancelled>: <last completed step; skipped steps and what each lost>
-Tier: <Exempt | Routine | Full> (<matching rule>)
+Tier: <Exempt | Routine | Full> (<matching rule>; diff <tier>, brief <tier> / brief none)
 
 ## Verification
 | AC | Result | Evidence | Head |
@@ -109,7 +109,7 @@ Repo checks: `<lint/test/build commands>` -> <pass/fail> @<sha>
 | plan pass | - | plan.md sha256 <first 12 hex> | interrogate, findings dispositioned / n.a. (Exempt or Routine) | <date> |
 | handoff | - | - | <handoffs_dir>/<docKey>/handoff.md; memory <path> / skipped (no memory directory); runner: this thread / fresh <thread link> (step 6, item 7) | <date> |
 | poteto-mode run | <base sha> | <head sha> | playbook <chosen> (hint <plan's suggestion>), PR #<n>, worktree <path>, branch <docKey lowercase>/main, ledger: Run log `dispatch` lines of <date time> | <date> |
-| conformance | <merge-base sha> | <sha> | `plan-conformance: PASS\|FAIL <n> deviations @<sha>`; FAIL/WARN lines <the script's lines after its first, sorted> / none; coverage PASS; reviewer <target>: <S<id> matches / extra / missing, one per slice, open extra / missing text, inline or in a file under <handoffs_dir>/<docKey>/> / reviewer n/a (Exempt); amendments <A-ids> / none, sha256 <first 12 hex> / none; delta from <rowHead> (a fix-round delta row only) | <date> |
+| conformance | <merge-base sha> | <sha> | `plan-conformance: PASS\|FAIL <n> deviations @<sha>`; FAIL/WARN lines <the script's lines after its first, sorted> / none; coverage PASS; reviewer <target>: <S<id> matches / extra / missing, one per slice, open extra / missing text and (Routine) open correctness findings text, inline or in a file under <handoffs_dir>/<docKey>/> / reviewer n/a (Exempt); amendments <A-ids> / none, sha256 <first 12 hex> / none; delta from <rowHead> (a fix-round delta row only) | <date> |
 | review | <sha> | <sha> | <reviewers>: <n> fixed, <n> accepted, <n> deferred (Routine: reviewer `merged cold reviewer`) | <date> |
 | review | - | <sha> | exempt (<reason>) @<head>; a mechanical Routine change: exempt (mechanical: <reason>) @<head> | <date> |
 | review | - | - | BLOCKED: independent review (<missing reviewers>) | <date> |
@@ -128,7 +128,7 @@ Verification block; a slice without one fails the coverage check.
 ```markdown
 # <docKey> plan
 
-Tier: <Exempt | Routine | Full> (<matching rule>). Endpoint: one draft PR.
+Tier: <Exempt | Routine | Full> (<matching rule>; diff <tier>, brief <tier> / brief none). Endpoint: one draft PR.
 Design: <sketch path / none>. Phases: <phase list path / single phase>.
 
 ## S<id>: <goal in plain words>
