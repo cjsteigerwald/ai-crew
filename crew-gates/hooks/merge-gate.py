@@ -237,8 +237,9 @@ def classify_bash(command, cwd):
         if m.group("path"):
             base = os.path.normpath(os.path.join(base, os.path.expanduser(m.group("path"))))
         return [MergeRef(m.group("repo"), int(m.group("pr")), cwd=base)]
-    decoded = drop_read_only(decode(command))
-    if mentions_merge(decoded) or brace_built(command, decoded):
+    decoded = decode(command)
+    # The brace check sees the full text, so a read-only field cannot hide `merge` from it.
+    if mentions_merge(drop_read_only(decoded)) or brace_built(command, decoded):
         raise Denied(BASH_FORM_MESSAGE)
     return []
 

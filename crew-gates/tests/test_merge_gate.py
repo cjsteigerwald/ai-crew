@@ -502,7 +502,9 @@ class MergeGateTest(unittest.TestCase):
                  "{gh,} pr merge 5 -R o/r", "{g..g}h pr merge 5 -R o/r",
                  '{"gh",} pr merge 5 -R o/r', "\\\"x; {g..g}h pr merge 5 -R o/r; \\\"",
                  "gh api -X PUT repos/o/r/pulls/5/%6derge",
-                 "printf %b 'gh pr \\0155erge 5 -R o/r' | sh")
+                 "printf %b 'gh pr \\0155erge 5 -R o/r' | sh",
+                 "{g..g}h pr mer{g,}e 5 -R o/r -s merged",
+                 "{g..g}h pr mer{g,}e 5 -R o/r --json mergeable")
         for recs in ([], [owner("merge #5")]):
             for cmd in cases:
                 with self.subTest(cmd=cmd, authorized=bool(recs)):
