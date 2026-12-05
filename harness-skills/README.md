@@ -73,6 +73,7 @@ The crew's shared config file is read and written via `lib/crew-config.sh` and t
 | `t3_worktrees_dir` | string | `~/.t3/worktrees` |
 | `org_allowlist` | array of string | `[]` |
 | `marketplaces` | array of `{name, repo}` | `[{"name":"cjs-plugins","repo":"~/repos/ai-crew"}]` |
+| `intake_interrogate_seats` | array of string | unset (key absent: `pstack-intake` uses the t3-pstack sheet's `interrogate reviewers` line). Each entry is a model-sheet seat, `<providerInstanceId>/<modelId> <optionId>=<value>...`; set 2 or more with `set-list`. |
 | `lanes.scout` | string | `claude-crew:claude-scout` |
 | `lanes.reader` | string | `claude-crew:claude-reader` |
 | `lanes.implementer_haiku` | string | `claude-crew:claude-implementer-haiku` |

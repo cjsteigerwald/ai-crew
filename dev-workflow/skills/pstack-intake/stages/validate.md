@@ -4,17 +4,33 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
 
 ## 8. Review by tier
 
-**Plan conformance** runs first, before the tier reviewers, because a revert changes the diff
-they would review. After `git -C <worktree> fetch origin`, take `<head>` = the PR head and
-`<base>` = `git -C <worktree> merge-base origin/<default> <head>`. `<amendments>` is
-`<handoffs_dir>/<docKey>/amendments.md` when it exists, otherwise `-`.
-1. **Script** (no model): run
+After `git -C <worktree> fetch origin`, take `<head>` = the PR head and `<base>` =
+`git -C <worktree> merge-base origin/<default> <head>`. `<amendments>` is
+`<handoffs_dir>/<docKey>/amendments.md` when it exists, otherwise `-`. Then pick the tier per
+**Review tiers** (brief floor included) on the actual diff `<base>..<head>`: it decides what
+runs at item 2 below. **Plan conformance** (items 1-4) runs before the diff reviewers, because a
+revert changes the diff they would review.
+1. **Scripts** (no model, every tier): run
    `<conformance script> <handoffs_dir>/<docKey>/plan.md <amendments> <worktree> <base> <head>`,
    where `<conformance script>` is `<pstack-intake path>` with `skills/pstack-intake/SKILL.md`
    replaced by `scripts/plan-conformance.sh`. Its first line is the verdict
    (`plan-conformance: PASS|FAIL <n> deviations @<sha>`); exit 2 is a usage error to fix, never
-   a pass.
-2. **Cold reviewer:** one `delegate_task`, report only, pre-dispatch record, medium effort,
+   a pass. Also run `<coverage script> <handoffs_dir>/<docKey>/requirements.md <handoffs_dir>/<docKey>/plan.md`
+   (`<pstack-intake path>` with `skills/pstack-intake/SKILL.md` replaced by
+   `scripts/intake-coverage.sh`; a cheap consistency check that reads no diff). It must exit 0.
+   Exit 1 (`intake-coverage: FAIL <n> problems`) means plan.md and requirements.md no longer
+   cover each active AC: stop item 2 and fix them as a requirements change (**Freshness rules**),
+   then rerun; exit 2 is a usage error to fix, never a pass.
+2. **Cold reviewer**, by tier (the **Review tiers** table):
+   - **Exempt:** none. The two scripts are the whole conformance check; no model reviewer runs.
+   - **Routine:** the ONE merged cold reviewer, which replaces both the diff reviewer and the
+     conformance reviewer. It reports correctness findings plus per-slice
+     `matches` / `extra` / `missing`, from the same inputs. A mechanical change (rename, dependency bump) runs
+     it conformance-only: per-slice verdicts, no correctness findings, and the review row
+     `exempt (mechanical: <reason>) @<head>`.
+   - **Full:** the separate cold conformance reviewer, then the diff reviewers below.
+
+   One `delegate_task`, report only, pre-dispatch record, medium effort,
    on a target from another model family than the step 7 helpers. With no such target, the
    row is `BLOCKED: independent review`. It gets the Delegate contract with its
    `Requirements:` and `Active AC:` lines removed (this overrides "verbatim" for this delegate
@@ -26,8 +42,16 @@ they would review. After `git -C <worktree> fetch origin`, take `<head>` = the P
    requirements doc, the sketch or the chat, so it cannot argue drift into scope. It answers
    per slice: `matches`, `extra: <hunk, why it is not in the plan>` or `missing: <plan item
    not in the diff>`.
-3. Record a `conformance` Chain artifacts row: base, head, the script's first line, the
-   reviewer's verdict, and the amendments.md sha256 (first 12 hex) or `none`.
+3. Record a `conformance` Chain artifacts row: the current merge-base as Base, head, the
+   script's first line, its FAIL/WARN line set (the lines after its first, sorted, or `none`),
+   `coverage PASS`, the reviewer's verdict for each slice (inline, or in a file it names under
+   `<handoffs_dir>/<docKey>/`, with the text of every open `extra` / `missing` and, for
+   Routine, of every open correctness finding: one not yet accepted or deferred) or
+   `reviewer n/a (Exempt)`, and the amendments.md sha256 (first 12 hex) or `none`. The line
+   set lets a later row tell a new line from a known one; the verdicts and open findings are
+   what a delta reviewer after a resume or handoff carries forward, even before any `review`
+   row exists. For Routine, the merged reviewer's correctness findings are dispositioned like
+   any review findings (below) and recorded as the `review` row, reviewer `merged cold reviewer`.
 4. **Resolve.** Every FAIL line and every `extra` is a deviation; each is reverted or amended,
    never left. Ask ONE question per batch of deviations (**Controls**): revert (Recommended
    when the slice's AC are met without it) or amend. A coordinator's child sends
@@ -46,18 +70,19 @@ they would review. After `git -C <worktree> fetch origin`, take `<head>` = the P
      accepted with a reason. `REVERTED` marks an out-of-plan path a later commit undid; the
      script judges `OUT_OF_PLAN` on the endpoint diff, so a revert clears it. Record it as
      resolved by revert, with the commit it names.
-   Then rerun the script, and the reviewer on the full `<base>..<head>` diff (a delta alone
-   cannot show that every slice is built). The tier reviewers start
-   once the script prints PASS and the reviewer reports no `extra` or `missing`.
 
-Pick the tier from **Review tiers** on the actual diff
-(`git -C <worktree> merge-base origin/<default> HEAD` to the PR head). For each reviewer the
-tier requires, take poteto-mode's review row. Run that reviewer yourself on the PR diff
-(Delegate contract, report only, pre-dispatch record) when its row is missing or does not
-cover the PR head (**covers**, Freshness rules). Disposition every finding: fixed, accepted
+   Then rerun per **Fix-round conformance re-review** (below). The diff reviewers start once
+   the script prints PASS and the reviewer (none for Exempt) reports no `extra` or `missing`.
+
+Then the tier's diff reviewers. Exempt: none. Routine: none besides the merged reviewer of
+item 2. Full: for each reviewer the tier requires, take poteto-mode's review row. Run that
+reviewer yourself on the PR diff (Delegate contract, report only, pre-dispatch record) when its
+row is missing; when its row does not cover the PR head (**covers**, Freshness rules), rerun it
+per **Fix-round conformance re-review** (below). `interrogate` takes its seats from
+**Interrogate seats** (below). Disposition every finding: fixed, accepted
 with a reason, or deferred to a ticket (a live yes). Fixes go back through poteto-mode (step 7,
-fix round); then a bounded re-review of the fix delta only. Record each review row with base
-and head.
+fix round); then rerun per **Fix-round conformance re-review**. Record each review row with
+base and head.
 
 ## 9. Verify AC
 
@@ -100,25 +125,96 @@ Fix each gap in this thread (no extra yes, **Controls**), and record `isDraft`:
 CI is bounded: wait for checks. On red run `t3-pstack:fix-ci` (Delegate contract: fix CI
 only; it may push the PR branch only, fast-forward; each commit ends with the trailer
 `Slice: S<id>` of the slice whose files it fixes, or `Slice: docs`), then apply **Freshness rules**: re-run 8
-(review bounded on the delta, conformance in full) and 9. Stop when checks are green or a human blocker is named. Do not
+(per **Fix-round conformance re-review**) and 9. Stop when checks are green or a human blocker is named. Do not
 use the `babysit` playbook's drive mode.
 
 ## Review tiers
 
-First match wins, applied to the diff (or the planned change in step 6).
+First match wins, applied to the diff (or the planned change in step 6). A tier named in the
+run's brief (a coordinator's brief names one, `dev-workflow:coordinate-threads` section 5) is a
+floor: use the higher of the diff-derived tier and the brief's tier, Exempt < Routine < Full.
+Record both in `run-state.md`'s `Tier:` line, as `diff <tier>, brief <tier>` (or `brief none`),
+at each pick (step 6 and step 8). The brief's tier is the higher of the one this thread's brief
+names and the `brief` tier already in that line, so a resume, or a fresh thread after the step 6
+handoff, keeps the floor. `plan.md`'s `Tier:` line is written at step 6 only; editing it later
+changes its sha256 (trigger (a)).
 
-| Tier | Matches | Diff reviewers |
-|---|---|---|
-| Exempt | docs or comments only, no behavioural or factual load | none |
-| Full | infra-as-code, CI/CD, auth or credentials, hooks or settings, agent / skill / command definitions; more than 3 files; more than 150 changed lines; a signature other files call | `t3-pstack:interrogate` + `t3-pstack:thermos`; add `t3-pstack:blast-radius` when a called signature changed |
-| Routine | everything else | `t3-pstack:interrogate` |
+| Tier | Matches | Diff reviewers | Conformance reviewer (step 8, item 2) |
+|---|---|---|---|
+| Exempt | docs or comments only, no behavioural or factual load | none | none: the scripts only; the row records `reviewer n/a (Exempt)` |
+| Full | infra-as-code, CI/CD, auth or credentials, hooks or settings, agent / skill / command definitions; more than 3 files; more than 150 changed lines; a signature other files call | `t3-pstack:interrogate` + `t3-pstack:thermos`; add `t3-pstack:blast-radius` when a called signature changed | the separate cold conformance reviewer |
+| Routine | everything else | none: the ONE merged cold reviewer of step 8, item 2 | the same merged reviewer |
 
-pstack's minimum applies on top: `interrogate` runs on every feature / bug-fix / refactoring diff
-except a mechanical change (rename, dependency bump), which is recorded as such. Full tier also
-needs the plan pass from step 6. `interrogate` only reports; the disposition loop is intake's.
-Exempt tier, or a mechanical change in the Routine tier, records the review row `exempt (<reason>) @<head>`, which
-satisfies the close-out gate. No independent reviewer able to run is a different row:
-`BLOCKED: independent review`, which keeps steps 10-11 closed.
+pstack's minimum applies on top: every feature / bug-fix / refactoring diff gets at least one
+cold model review. For Routine that is the ONE merged cold reviewer of step 8, item 2, which
+also says what a mechanical change runs and records. Full tier also needs the plan pass from
+step 6. `interrogate` only reports; the disposition loop is intake's. Exempt tier records the review row `exempt (<reason>) @<head>` and a script-only
+conformance row; both satisfy the close-out gate. The step 7 prompt runs no diff reviewer for
+Exempt or Routine, since step 8 owns it. No independent reviewer able to run is a different
+row: `BLOCKED: independent review`, which keeps steps 10-11 closed.
+
+**Interrogate seats.** `t3-pstack:interrogate` runs at step 6 (the Full plan pass) and at step 8
+(the Full diff review, and the step 7 prompt's Review line). It starts one adversary per entry
+of the crew-config array key `intake_interrogate_seats` and no others, in place of the sheet's
+`interrogate reviewers` line. Read the entries with `crew_config_list intake_interrogate_seats`
+(step 0 sources the library); each entry is in model-sheet format,
+`<providerInstanceId>/<modelId> <optionId>=<value>...`. When the key is absent from the config
+file, `interrogate` runs on the sheet's `interrogate reviewers` line, as before. Step 0 stops
+when the key is set but invalid. A configured seat that `delegate_task` rejects stops the run
+and is reported; never substitute a model of the same family and never drop the seat. This skill
+edits no t3-pstack file and never the model sheet: the seat list lives only in crew config.
+
+## Fix-round conformance re-review
+
+The one place for this rule; other files point here.
+
+It applies in every tier after any commit that follows a `conformance` row (a fix round, a CI
+fix, a rebase, a merge of the default branch), and after an amendment. An amendment's commit is
+the `docs/specs/<docKey>-amendments.md` copy, a doc-copy-only commit, but `amendments.md` no
+longer matches the row's sha256, so it still reruns, and trigger (b) holds. Any other
+doc-copy-only commit (**covers**, **Freshness rules**) starts no rerun. On each rerun,
+`plan-conformance.sh` always reruns on the full `<base>..<head>`, with `<base>` the current
+merge-base, and `intake-coverage.sh` reruns too (it reads no diff). The conformance reviewer
+(the Routine merged reviewer or the Full cold reviewer; none for Exempt) reruns on
+`rowHead..<head>` only, `rowHead` being the head of the latest `conformance` row. Its brief
+carries ONLY `plan.md`, `amendments.md` (when it exists), the prior row's per-slice verdicts, the
+open `extra` / `missing` text, the open correctness findings (Routine only; the Full
+conformance reviewer reports none), all three read from the latest `conformance` row (inline or
+the file it names, step 8 item 3), and the output of
+`git -C <worktree> diff <rowHead>..<head> -- . ':(exclude)docs/specs/<docKey>-requirements.md' ':(exclude)docs/specs/<docKey>-plan.md' ':(exclude)docs/specs/<docKey>-amendments.md'`
+saved to a file outside the worktree and `<handoffs_dir>` (the same cold rules as step 8,
+item 2). It reports each touched slice as `matches`, `extra` or `missing`, and whether each
+prior `missing` is now built; an untouched slice keeps its prior verdict. The Routine merged
+reviewer's delta run also reports correctness findings on the delta, and the thread records BOTH
+a `review` row and a `conformance` row at the new head (a mechanical change keeps its
+`exempt (mechanical: <reason>) @<head>` review row, moved to the new head). The new
+`conformance` row records Base = the current merge-base (as a full row does) and
+`delta from <rowHead>`, with the script's current FAIL/WARN line set.
+
+The triggers below govern the conformance reviewer, and so the Routine merged reviewer's single
+run. The Full tier's diff reviewers (`interrogate`, `thermos`) do not follow them: each reruns,
+when its row no longer covers HEAD, on the delta from its own `review` row's head to HEAD, not
+from the `conformance` row's head. It
+reads the whole PR diff `<base>..HEAD` instead when `covers` returns `NOT_ON_BRANCH` for its
+row, or when it has no `review` row yet (the tier rose to Full after a fix).
+
+**Full-rerun triggers.** The reviewer reads the full `<base>..<head>` instead when ANY of these
+holds:
+- (a) plan.md sha256 differs from the plan-pass / Approval record.
+- (b) amendments.md sha256, or its presence, differs from the prior conformance row.
+- (c) a requirements change under **Freshness rules**.
+- (d) `intake-covers.sh` returns `NOT_ON_BRANCH` for the prior row's head.
+- (e) the full-range script's FAIL/WARN line set has a line the prior row's set lacks. A
+  `WARN REVERTED <path>` whose path was a `FAIL OUT_OF_PLAN <path>` in the prior row's set is a
+  resolution, not a new line; an unchanged, already-dispositioned WARN is not new.
+- (f) `git -C <worktree> merge-base origin/<default> HEAD` differs from the prior conformance
+  row's Base, or `intake-covers.sh` lists a `merge` line: `rowHead..HEAD` would carry the
+  default branch's own changes.
+- (g) the prior conformance row has no reviewer verdicts (an Exempt row: the tier rose after a
+  fix).
+
+The close-out gate's "reviewer `matches` for every slice" is met by the latest full row's
+verdicts, updated by the delta rows after it.
 
 ## Freshness rules
 
@@ -137,10 +233,9 @@ sha256 (or its absence) to match the recorded one: a new amendment changes what 
 accepts, so the row reruns.
 
 - Any other commit after a review, verify or conformance row (fix, CI fix, rebase, squash)
-  invalidates it, whether or not the row head is an ancestor. Review reruns bounded on the
-  delta `rowHead..HEAD`; verify reruns on HEAD; conformance reruns the script and the cold
-  reviewer on the full `<base>..HEAD` range. Resume at the earliest invalidated stage and log a
-  `freshness` line.
+  invalidates it, whether or not the row head is an ancestor. Verify reruns on HEAD; review and
+  conformance rerun per **Fix-round conformance re-review**. Resume at the earliest invalidated
+  stage and log a `freshness` line.
 - Report the script's verdict: "N commits behind HEAD", or "not on branch" (never a count),
   which needs a fresh full review, not a delta.
 - Apply this check on resume and after every tree change in the current run.
