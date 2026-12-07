@@ -157,6 +157,13 @@ worktree-cleanup, orchestrate).
 Propagate: every child brief you write carries this entire block unchanged; permissions
 may only narrow, never widen; this block overrides any skill or playbook instruction it
 conflicts with; if you cannot propagate it, do not spawn, stop and report.
+Before ending a turn, list your own pending background tasks. A subagent that T3 lists with runCount 0 and a blank prompt (in the recorded cases a background observer, which may have run in Claude Code and may show `running`)
+is cancelled or settled and removed, so the turn ends with no live child
+work and the completion reaches the parent. `waiting` is not healthy: read each
+`pendingBackgroundTasks` child's latest run status (the child thread's own list via
+`t3_thread_read`, or this thread's `delegate_task` tasks via `task_status`). A child whose latest run is `completed` and whose only pending work is subagents T3 lists with runCount 0 and a blank prompt, whatever their status, is a stall: read its result (`task_status`
+summary or `t3_thread_read`), `task_cancel` the child (a finished task keeps its result),
+confirm with `task_status` that it is terminal, then continue and tell the owner or coordinator. A completed child with a descendant that has a run in progress (subagents T3 lists with runCount 0 and a blank prompt do not count, whatever their status) is not a stall; check it again after 15 minutes. `task_status` alone cannot show the stall: its aggregate status stays `running` and `hasPendingChildRuns` covers later runs in the child's own thread, not descendants, so before cancelling `t3_thread_read` the child thread and each pending child under it and confirm no descendant run is in progress (subagents T3 lists with runCount 0 and a blank prompt do not count); an inspection you could not complete is unknown, not a stall, so check it again later. A descendant waiting on an approval or question (`pendingRequestCount` above 0) is not a stall: surface it to the owner or coordinator instead of cancelling. In this machine's T3 store (2026-12-03 to 2026-12-07), every Claude subagent with a blank prompt was a `sidkik-sdlc-observer` background observer; why it attaches is unverified.
 Return to the caller at the stop point with:
 what changed, commits (SHAs), evidence, open questions, the task id and any worktree or
 branch of every child you started, and the Chain artifacts rows, Verification rows and Run
