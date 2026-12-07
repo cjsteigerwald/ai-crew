@@ -1623,6 +1623,53 @@ for f in "$SW_COO" "$SW_INT/SKILL.md" "$SW_INT/stages/implement.md"; do
 done
 echo "ok: stalled-child wake asserts ran (#79)"
 
+echo "== stalled child exempt from the remaining blocking checks (#82) =="
+# Every rule that treats a non-terminal task or `hasPendingChildRuns` as blocking points at the
+# Helper wait stall test (stages/implement.md). Each rule sentence is pinned whole, with its
+# still-blocking conditions, on the whitespace-joined file; the bare old blocking phrases must be gone.
+SX_CLO="$PIR_CLO"
+SX_VAL="$PIR_VAL"
+SX_INT="$(pir_load "$PIR_DIR/operations/interruption.md")"
+SX_OWN="$(pir_load "$PIR_DIR/operations/ownership.md")"
+SX_SCN="$PIR_SCN"
+sx_has() { # <AC> <file label> <joined content> <phrase>
+  printf '%s\n' "$3" | grep -qF -- "$4" || fail "#82 $1: $2 missing '$4'"
+}
+sx_not() { # <AC> <file label> <joined content> <phrase>
+  if printf '%s\n' "$3" | grep -qF -- "$4"; then fail "#82 $1: $2 must not say '$4'"; fi
+}
+# AC-1: close.md step 12 Running rule.
+sx_has "AC-1" close.md "$SX_CLO" '**Running:** its task'"'"'s `task_status` is not terminal, or shows `hasPendingChildRuns`, unless the task is a stall per **Helper wait** (stages/implement.md): read it, `task_cancel` it, and confirm with `task_status` that it is terminal; the entry is then judged on the rules below.'
+sx_has "AC-1" close.md "$SX_CLO" 'A descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete keeps it Running.'
+sx_not "AC-1" close.md "$SX_CLO" 'is not terminal, or shows `hasPendingChildRuns`.'
+# AC-2 and AC-3: the helper-cancel confirm in Freshness and in Cancel.
+SX_CONFIRM='confirm each with `task_status` (terminal; a task that still reads not terminal or shows `hasPendingChildRuns` is checked per **Helper wait** (stages/implement.md): a stall does not block once cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks)'
+sx_has "AC-2" validate.md "$SX_VAL" "$SX_CONFIRM"
+sx_not "AC-2" validate.md "$SX_VAL" '(terminal, no `hasPendingChildRuns`)'
+sx_has "AC-3" interruption.md "$SX_INT" "$SX_CONFIRM"
+sx_not "AC-3" interruption.md "$SX_INT" '(terminal, no `hasPendingChildRuns`)'
+# AC-4: Stale lock reads each child thread, treats a stall as not live, settles it on yes.
+sx_has "AC-4" ownership.md "$SX_OWN" '2. Read with `t3_thread_read` the child thread of every Run log `dispatch` line that no later completion line covers (task id `node:delegated-task:<x>` is thread `thread:delegated-task:<x>`; `in-thread` ones are T'"'"'s own run); `task_status` reads only tasks the calling thread started, so it is not used here.'
+sx_not "AC-4" ownership.md "$SX_OWN" 'Check with `task_status`'
+sx_has "AC-4" ownership.md "$SX_OWN" 'When T has an active run, or any of those child threads has a run in progress, a descendant run in progress, `pendingRequestCount` above 0, or an inspection U could not complete, stop: report the owner (its link and generation) and each live task. Never take over.'
+sx_not "AC-4" ownership.md "$SX_OWN" 'is not terminal or has `hasPendingChildRuns`, stop'
+sx_has "AC-4" ownership.md "$SX_OWN" 'A stall per **Helper wait** (stages/implement.md) is not live, whatever its status reads (not terminal or `hasPendingChildRuns`); U never `task_cancel`s T'"'"'s tasks.'
+sx_has "AC-4" ownership.md "$SX_OWN" 'Otherwise ask ONE question, listing each stall by its thread link:'
+sx_has "AC-4" ownership.md "$SX_OWN" 'On yes: 1. Settle each stalled child thread with `t3_thread_organize` (action `settle`, that `threadId`), before `move-stale`.'
+sx_has "AC-4" ownership.md "$SX_OWN" '2. `<lock script> move-stale <docdir> <T'"'"'s id> <n>`'
+# AC-5: scenarios.md lines 85, 178 (confirm), 283-285 (scenario 13).
+SX_SCCONF='(terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks)'
+sx_has "AC-5" scenarios.md "$SX_SCN" 'confirm with `task_status` '"$SX_SCCONF"'; status block lists each helper'
+sx_has "AC-5" scenarios.md "$SX_SCN" 'confirm each with `task_status` '"$SX_SCCONF"'; log it; reopen AC-1'"'"'s rows'
+sx_not "AC-5" scenarios.md "$SX_SCN" '(terminal, no `hasPendingChildRuns`)'
+sx_has "AC-5" "scenarios.md 13" "$SX_SCN" 'reads T with `t3_thread_read`, and reads with `t3_thread_read` the child thread of each Run log `dispatch` line that no completion line covers'
+sx_not "AC-5" "scenarios.md 13" "$SX_SCN" 'checks with `task_status` the task of each Run log'
+sx_has "AC-5" "scenarios.md 13" "$SX_SCN" '- **Live owner:** T has an active run, or a dispatched task'"'"'s child thread has a run in progress, a descendant run in progress, `pendingRequestCount` above 0, or an inspection U could not complete. U stops and reports T'"'"'s link, gen 2 and each live task. Nothing moves.'
+sx_has "AC-5" "scenarios.md 13" "$SX_SCN" '- **Stalled task:** a dispatched task that is a stall per **Helper wait** (stages/implement.md) is not live, whether it reads not terminal or `hasPendingChildRuns`; U lists it in the question and settles it on yes, and never `task_cancel`s it.'
+sx_has "AC-5" "scenarios.md 13" "$SX_SCN" '- **Idle owner:** T is idle and no dispatched task is live. U asks ONE question, listing each stall by its thread link: take over the run from T gen 2? On yes, U settles each stalled child thread with `t3_thread_organize`, then runs `move-stale <docdir> T 2`,'
+sx_not "AC-5" "scenarios.md 13" "$SX_SCN" 'T is idle and every task is terminal'
+echo "ok: stall-exemption asserts ran (#82)"
+
 echo "== Result =="
 if [ "$FAIL" -ne 0 ]; then
   echo "FAILED"
