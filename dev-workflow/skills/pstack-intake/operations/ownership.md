@@ -55,15 +55,22 @@ otherwise.
   below needs them:
   1. When T is known and is not this thread, read it with `t3_thread_read` (T is this thread
      only when its own `owner` file shows `gen unknown`).
-  2. Check with `task_status` the task of every Run log `dispatch` line that no later
-     completion line covers (`in-thread` ones are T's own run).
+  2. Read with `t3_thread_read` the child thread of every Run log `dispatch` line that no later
+     completion line covers (task id `node:delegated-task:<x>` is thread
+     `thread:delegated-task:<x>`; `in-thread` ones are T's own run); `task_status` reads only
+     tasks the calling thread started, so it is not used here.
 
-  When T has an active run, or any of those tasks is not terminal or has
-  `hasPendingChildRuns`, stop: report the owner (its link and generation) and each live
-  task. Never take over. Otherwise ask ONE question: take over the run from <T's link> gen
-  <n> ("unknown owner" for `owner unknown`)? On anything but yes, stop. Either stop is a
-  terminal stop with no lock (step 0). On yes:
-  1. `<lock script> move-stale <docdir> <T's id> <n>`, with the thread id and generation the
+  When T has an active run, or any of those child threads has a run in progress, a descendant
+  run in progress, `pendingRequestCount` above 0, or an inspection U could not complete, stop:
+  report the owner (its link and generation) and each live task. Never take over. A stall per
+  **Helper wait** (stages/implement.md) is not live, whatever its status reads (not terminal or
+  `hasPendingChildRuns`); U never `task_cancel`s T's tasks. Otherwise ask ONE question, listing
+  each stall by its thread link: take over the run from <T's link> gen <n> ("unknown owner" for
+  `owner unknown`)? On anything but yes, stop. Either stop is a terminal stop with no lock
+  (step 0). On yes:
+  1. Settle each stalled child thread with `t3_thread_organize` (action `settle`, that
+     `threadId`), before `move-stale`.
+  2. `<lock script> move-stale <docdir> <T's id> <n>`, with the thread id and generation the
      question showed (`unknown unknown` for an unknown owner; `<T's id> unknown` when the owner
      line said `gen unknown`). Under the mutex it re-reads the owner and moves `<lock>` only
      while it still names that owner (for `unknown`, only while its `owner` file is missing or
@@ -72,7 +79,7 @@ otherwise.
      path, and prints `moved to <dest>`. Exit 3: the owner changed since the question, or
      another thread moved the lock first; its output names the current owner (or `no lock`).
      Report that owner and stop, a terminal stop with no lock (step 0).
-  2. **Claim**, and log
+  3. **Claim**, and log
      `owner | stale lock moved to <dest> (user) | head <sha> | owner <T's link or unknown> gen <n or unknown>`.
 
   T's next **Hold** check fails and T stops.

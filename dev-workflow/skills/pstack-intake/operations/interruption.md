@@ -16,7 +16,10 @@ trailer `Slice: S<id>` of the slice in progress. After it returns, append
 On "cancel": stop. A thread that does not hold the **Owner lock** claims it first
 (**Takeover**, operations/ownership.md). Cancel every recorded poteto-mode helper and delegate,
 and any task this thread started that the Run log does not list yet, with `task_cancel`, and
-confirm each with `task_status` (terminal, no `hasPendingChildRuns`). Set `run-state.md`'s
+confirm each with `task_status` (terminal; a task that still reads not terminal or shows
+`hasPendingChildRuns` is checked per **Helper wait** (stages/implement.md): a stall does not
+block once cancelled and confirmed terminal, while a descendant run in progress,
+`pendingRequestCount` above 0, or an inspection you could not complete still blocks). Set `run-state.md`'s
 Status Cancelled and log
 `<date time> | cancel | cancelled at step <n> | head <sha> | dirty: <paths or none>`, with
 `git -C <worktree> status --porcelain` for the paths. Offer, each with Skip, to close any draft

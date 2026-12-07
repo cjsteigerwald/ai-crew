@@ -243,8 +243,11 @@ accepts, so the row reruns.
 - A requirements change (refetch diff, user edit, AC mismatch, poteto-mode stopping for scope)
   reopens the affected checklist rows and invalidates the plan, tickets, and every later row
   for the affected AC. Past step 7, first cancel poteto-mode's running helpers (`task_cancel`
-  each recorded or reported task) and confirm each with `task_status` (terminal, no
-  `hasPendingChildRuns`); log `freshness | helpers cancelled: <task ids> | head <sha> |`. Then
+  each recorded or reported task) and confirm each with `task_status` (terminal; a task that
+  still reads not terminal or shows `hasPendingChildRuns` is checked per **Helper wait**
+  (stages/implement.md): a stall does not block once cancelled and confirmed terminal, while a
+  descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not
+  complete still blocks); log `freshness | helpers cancelled: <task ids> | head <sha> |`. Then
   this thread updates `requirements.md` (step 3 for the affected rows; a new Approvals line
   when the user OKs again), with `run-state.md`'s Status Draft until that OK, reruns **Sub-issues** (step 6, item 4) against the
   sub-issues that already exist, the plan pass and Approval, and re-invokes poteto-mode with
