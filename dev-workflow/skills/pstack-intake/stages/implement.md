@@ -93,8 +93,10 @@ every active AC not verified, with its result, skipped steps. Commit copies of t
 as docs/specs/<docKey>-requirements.md, docs/specs/<docKey>-plan.md and, when Amendments is
 not none, docs/specs/<docKey>-amendments.md<, unless: the repo rule that says otherwise>;
 no other file from <handoffs_dir>/.
-Review: tier <tier>. Run <reviewers> on the actual diff and report each verdict with the
-head SHA it covered.
+Review: tier <tier>. Exempt or Routine: run no diff reviewer (step 8 owns it). Full: run
+<reviewers> on the actual diff, starting `t3-pstack:interrogate`'s adversaries on <the seat list
+resolved per **Interrogate seats** (stages/validate.md), written out one seat per line, no
+others>, and report each verdict with the head SHA it covered.
 CI: get checks green with bounded fixes (2 attempts per failure). No babysit drive mode.
 Limits: never merge or mark the PR ready; never force-push; never run shipping,
 autopilot-full, autopilot-stack, autonomous-run, worktree-cleanup or orchestrate: if

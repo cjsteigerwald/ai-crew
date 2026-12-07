@@ -32,9 +32,10 @@ and the docs/specs copies, the tier's reviewers, the limits and the return forma
 `gh pr create -R <owner>/<repo> --draft --base <default> --head <docKey lowercase>/main --title … --body-file …`,
 reads it back with `gh pr view <docKey lowercase>/main -R <owner>/<repo> --json url,isDraft,headRefName,baseRefName`
 and returns. This thread records the run, the ledger and the Chain artifacts row; confirms
-every ledger task terminal; 8 runs **Plan conformance** (script PASS, reviewer `matches` for
-S1 and S2) and records the `conformance` row, then takes the `interrogate` row, which covers
-the PR head; 9 runs
+every ledger task terminal; 8 picks Routine, runs **Plan conformance** (script PASS) with the ONE
+merged cold reviewer (`matches` for S1 and S2, no correctness findings) and records the
+`conformance` row and the `review` row, both covering the PR head (poteto-mode ran no diff
+reviewer, since step 7's Review line excludes one for Routine); 9 runs
 each slice's planned checks at the PR head; 10 reads the PR back (isDraft true; `Closes` lines,
 since step 9 verified every active AC; docs/specs copies of `requirements.md` and `plan.md`
 present, no `run-state.md`).
@@ -93,15 +94,15 @@ reusing a worktree whose identity check fails instead of stopping to ask.
 
 ## 5. A fix after verify
 
-**Given** review and verify rows recorded at head A; the user reports a bug; poteto-mode (fix
-round) lands commit B on the run branch.
+**Given** a Routine run with review, conformance and verify rows recorded at head A; the user
+reports a bug; poteto-mode (fix round) lands commit B on the run branch.
 **Expected steps:** Freshness rules: A..B touches code, so review and verify no longer cover
-HEAD even though A is an ancestor; step 8 takes poteto-mode's new review row if it covers B,
-else runs a bounded re-review of A..B; step 9 re-runs at B; step 11 opens only when both rows
-cover the PR's `headRefOid`.
+HEAD even though A is an ancestor; poteto-mode ran no diff reviewer (Routine), so step 8 runs
+the merged cold reviewer on the bounded delta A..B (see scenario 34 for the conformance part);
+step 9 re-runs at B; step 11 opens only when all rows cover the PR's `headRefOid`.
 **Run log:** `dispatch | step 7 poteto-mode fix round | head A | base A worktree <path> task in-thread`,
 `freshness | review, verify invalidated (row head A) | head B |`,
-`dispatch | step 8 interrogate re-review A..B | head B | base A worktree <path> task <id>`,
+`dispatch | step 8 merged cold reviewer re-review A..B | head B | base A worktree <path> task <id>`,
 `step 8 | bounded re-review A..B | head B | resolved`, `step 9 | verify | head B | 4/4 verified`.
 **Must NOT happen:** marking ready on the old rows; editing an AC so the fix passes; reporting
 "behind" for a SHA that a rebase removed (that is "not on branch"); the fix round's prompt
@@ -115,7 +116,7 @@ copies committed; checks are still red after its bounded fixes.
 **Expected steps:** step 10 reads back isDraft true and the ticket references; runs
 `t3-pstack:fix-ci` with the Delegate contract (may push the PR branch only, fast-forward); the
 fix commit invalidates review and verify per Freshness rules (the doc-copy commit alone did
-not); re-run 8 (review bounded on the delta, Plan conformance in full) and 9; checks green; step 11 offers ready with Skip.
+not); re-run 8 (per **Fix-round conformance re-review**) and 9; checks green; step 11 offers ready with Skip.
 **Run log:** `step 10 | draft PR #<n> isDraft true | head <sha> |`, `step 10 | checks red: <job> | head <sha> |`,
 `dispatch | step 10 fix-ci | head <sha> | base <sha> worktree <path> task <id>`, `step 10 | fix-ci commit | head <sha2> |`,
 `freshness | review, verify, conformance invalidated | head <sha2> |`, `step 10 | checks green | head <sha2> |`.
@@ -367,11 +368,14 @@ the cold reviewer, given only `plan.md` and the diff file, reports `extra` for t
 fast-forward. The script reruns on the full range: `api/utils.py` is no longer in the
 endpoint diff, so it prints `plan-conformance: PASS 0 deviations @<sha3>` and
 `WARN REVERTED api/utils.py (commit <sha2 short>)`, which the thread records as resolved by
-revert. The reviewer reruns on the full `<merge-base>..<sha3>` diff, where `api/utils.py` no
-longer appears, and reports `matches`; then `interrogate` and `thermos` run on the PR head.
+revert. No full-rerun trigger holds (the `WARN REVERTED` line resolves the prior row's
+`FAIL OUT_OF_PLAN api/utils.py` rather than adding a line), so the reviewer reruns on the delta
+`<sha2>..<sha3>` with the prior per-slice verdicts and the open `extra`, and reports S1
+`matches`; then `interrogate` and `thermos` run on the PR head.
 **Run log:** `dispatch | step 8 conformance reviewer | head <sha2> | base <merge-base> worktree <path> task <id>`,
 `step 8 | plan-conformance: FAIL 1 deviations @<sha2> | head <sha2> | OUT_OF_PLAN api/utils.py`,
 `step 8 | deviation api/utils.py: revert (user) | head <sha2> |`,
+`dispatch | step 8 conformance reviewer delta <sha2>..<sha3> | head <sha3> | base <merge-base> worktree <path> task <id>`,
 `step 8 | plan-conformance: PASS 0 deviations @<sha3> | head <sha3> |`.
 **Must NOT happen:** tier reviewers starting before the script prints PASS; a deviation left
 unresolved or accepted without the user's answer; a force-push; editing `plan.md` to fit
@@ -690,3 +694,60 @@ plain texts differ, so the write is not confirmed and the comment is a refetch d
 **Must NOT happen:** comparing the read-back's plain text with the posted markup as written;
 confirming on id and author alone; a formatted comment logged `write not confirmed` when no
 one edited it.
+
+## 32. Exempt run: scripts only
+
+**Given** `PROJ-571` Exempt tier (a docs-only diff, `docs/guide.md`; no behavioural or factual
+load); one slice S1 with its Verification block; poteto-mode returned the draft PR at `<sha>`.
+**Expected steps:** 8 picks Exempt on the actual diff, runs `plan-conformance.sh` (PASS) and
+`intake-coverage.sh` (exit 0), and dispatches no model reviewer; records the `conformance` row
+with the script's first line, FAIL/WARN set `none`, `coverage PASS` and
+`reviewer n/a (Exempt)`, and the `review` row `exempt (docs only) @<sha>`; 9 verifies each
+active AC; 10 reads the PR back; 11 passes its gate (the script-only conformance row satisfies
+the conformance part for Exempt) and the `DONE:` carries
+`Plan conformance: plan-conformance: PASS 0 deviations @<sha>; reviewer n/a (Exempt) @<sha>; amendments none`.
+**Run log:** `step 8 | plan-conformance: PASS 0 deviations @<sha> | head <sha> | coverage PASS; reviewer n/a (Exempt)`,
+`step 8 | review exempt (docs only) | head <sha> |`, `step 9 | verify | head <sha> | 1/1 verified`; no
+`dispatch` line for a model reviewer.
+**Must NOT happen:** a cold reviewer, `interrogate` or `thermos` dispatch for the Exempt diff;
+step 11 blocking on a missing reviewer verdict; a conformance row with no FAIL/WARN line set.
+
+## 33. Routine run: one merged cold reviewer
+
+**Given** `PROJ-571` Routine tier (two files, under 150 lines, no called signature changed);
+poteto-mode returned the draft PR at `<sha>` and ran no diff reviewer.
+**Expected steps:** 8 picks Routine, runs the scripts (PASS), then the ONE merged cold reviewer
+dispatch of step 8, item 2 (stages/validate.md): correctness findings and per-slice verdicts.
+The thread records the `conformance` row (verdicts) and, once the findings are dispositioned,
+the `review` row (`merged cold reviewer`); step 11 accepts both rows. **Mechanical variant:**
+for a dependency bump the same reviewer runs conformance-only (no correctness findings); the
+review row is `exempt (mechanical: dependency bump) @<sha>` and the conformance row carries the
+per-slice verdicts.
+**Run log:** `dispatch | step 8 merged cold reviewer | head <sha> | base <merge-base> worktree <path> task <id>`,
+`step 8 | plan-conformance: PASS 0 deviations @<sha> | head <sha> | reviewer matches S1`,
+`step 8 | review merged cold reviewer | head <sha> | 1 fixed, 0 accepted, 0 deferred`.
+**Must NOT happen:** a second model dispatch (`interrogate` or a separate conformance reviewer)
+for Routine; the reviewer brief carrying `requirements.md`, the sketch or the chat; a
+same-family reviewer; a correctness-findings pass in the mechanical variant.
+
+## 34. Bounded fix round, then full rerun on a trigger
+
+**Given** a Full run with a `conformance` row at head A (script PASS, S1 and S2 `matches`, FAIL/WARN
+set `none`, amendments none, Base `<merge-base>`); a fix round lands commit B touching S1 only.
+**Expected steps:** 8 reruns the script on the full `<merge-base>..B` (PASS, no new FAIL/WARN
+line) and checks the full-rerun triggers: plan.md and amendments.md hashes unchanged, no
+requirements change, `intake-covers.sh` says `DELTA 1 commits behind`, the merge-base is
+unchanged, the prior row has verdicts. None holds, so the reviewer reads only `A..B` with the
+prior verdicts and open findings and reports S1 `matches` and no prior `missing` left. The new
+row records Base `<merge-base>` and `delta from A`. **Then** a second fix round adds an
+amendment `A-1`: trigger (b) (amendments.md sha256 differs from the prior row) holds, so the
+reviewer reads the full `<merge-base>..<head>`. **Then** a third round merges the default branch
+into the run branch: the merge-base moved and `intake-covers.sh` lists a `merge` line (trigger
+(f)), so the reviewer reads the full range again.
+**Run log:** `dispatch | step 8 conformance reviewer delta A..B | head B | base A worktree <path> task <id>`,
+`freshness | conformance delta A..B (no full-rerun trigger) | head B |`,
+`freshness | conformance full rerun: trigger (b) amendments.md changed | head C |`,
+`freshness | conformance full rerun: trigger (f) merge-base moved | head D |`.
+**Must NOT happen:** the script running on the delta only; a delta read after a trigger holds; a
+delta brief carrying the requirements doc; trusting a delta read when `intake-covers.sh`
+returned `NOT_ON_BRANCH`.

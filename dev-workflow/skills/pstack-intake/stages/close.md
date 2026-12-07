@@ -4,12 +4,14 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
 
 ## 11. Close-out
 
-Blocked until a review row, a verify row and a conformance row (script PASS, reviewer
-`matches` for every slice) all cover the current PR head
+Blocked until a review row, a verify row and a conformance row (script PASS; for Routine and
+Full, reviewer `matches` for every slice; for Exempt, script PASS alone, with
+`reviewer n/a (Exempt)`) all cover the current PR head
 (`gh pr view <n> -R <owner>/<repo> --json headRefOid`), judged with **covers** (Freshness
 rules, stages/validate.md) after `git -C <worktree> fetch origin`. A `NOT_ON_BRANCH` row needs
 a full re-review (step 8) and verify (step 9); a `DELTA` row needs the delta.
-A conformance row always reruns in full (step 8, **Plan conformance**). Also blocked while
+A conformance row after a fix follows **Fix-round conformance re-review** (stages/validate.md),
+which also says how "`matches` for every slice" is met after a delta row. Also blocked while
 any active AC is `failed` or `not delivered` in the covering verify row: that AC goes back to
 a fix round (step 7), or the owner drops or defers it, a requirements change (**Freshness
 rules**). This is the one gate for marking ready, transitioning Jira and closing an issue, and
@@ -97,7 +99,7 @@ never remove this thread's own checkout.
    stop (step 0): deregister and release the lock, last. A coordinator's child then reports a
    delivery, not a stop: a normal `DONE:` with the PR URL and state `MERGED`, and the
    `Plan conformance:` and `Conformance args:` lines from the step 11 conformance row that
-   covers the merged head, never `DONE: terminal stop:` (step 0, Terminal stops). When no step
+   covers the merged head (an Exempt row shows `reviewer n/a (Exempt)` in place of a verdict), never `DONE: terminal stop:` (step 0, Terminal stops). When no step
    11 row covers the merged head (the owner merged outside step 11), it sends
    `Plan conformance: none (merged at <sha> without a step 11 row)` with `Conformance args:`
    for that head; the coordinator's own run on `headRefOid` decides, with its merged-PR base
