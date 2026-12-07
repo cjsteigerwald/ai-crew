@@ -32,8 +32,9 @@ that differs from the hint is fine; a Prohibited one never runs.
 
 When it returns, record: a `step 7 | poteto-mode run: playbook <p>, PR #<n> | head <sha> |`
 line, its dispatch ledger (**Pre-dispatch record**), and the **poteto-mode run** row in Chain
-artifacts. Confirm every ledger task is terminal (`task_status`, no `hasPendingChildRuns`)
-before steps 8-10 touch the worktree. If it stopped for a scope or AC change, apply
+artifacts. Confirm every ledger task is terminal (`task_status`, no `hasPendingChildRuns`;
+cancel it first as **Helper wait** says when it is a stall) before steps 8-10 touch the worktree.
+If it stopped for a scope or AC change, apply
 **Freshness rules** (stages/validate.md). If it returned a deviation, resolve it as step 8's **Plan conformance**
 item 4 says before anything else runs. If it stopped because routing picked a Prohibited playbook, log
 `step 7 | routing picked <playbook>, stopped | head <sha> |` and ask: re-invoke naming the
@@ -42,10 +43,13 @@ plan's suggested playbook (Recommended), or pause.
 **Helper wait.** Before ending a turn, list your own pending background tasks. A subagent with
 runCount 0 that never started is cancelled or settled and removed, so the turn ends with no live
 child work and the completion reaches the parent. `waiting` is not healthy: read each
-`pendingBackgroundTasks` child's latest run status. A child whose latest run is `completed`
-while the waiting thread is unchanged for more than 15 minutes, or a child held only by
-runCount-0 subagents, is a stall: collect its result with `t3_thread_read`, continue, and tell
-the owner or coordinator. The cause of the empty subagents is unverified.
+`pendingBackgroundTasks` child's latest run status (the child thread's own list via
+`t3_thread_read`, or this thread's `delegate_task` tasks via `task_status`). A child whose
+latest run is `completed` while this (parent) thread is unchanged for more than 15 minutes, or a
+child held only by runCount-0 subagents, is a stall: read its result (`task_status` summary or
+`t3_thread_read`), `task_cancel` the child (a finished task keeps its result), confirm with
+`task_status` that it is terminal, then continue and tell the owner or coordinator. The cause of
+the empty subagents is unverified.
 
 A fix round (step 8, step 10), a replan or a rerun re-invokes poteto-mode with the same
 prompt and consolidated scope: the findings or changes to make, the same worktree and branch,
@@ -120,7 +124,18 @@ to its base content because the fix round asks for that revert is not a deviatio
 overrides poteto-mode's "make any choice you can undo". Before any step known to raise an
 approval prompt (a hook or permission rule that answers ask, such as a terraform/tofu
 apply or destroy), do not run it: stop and return the gate and the exact command, since a
-prompt in a helper stalls unseen. Put these limits in every helper brief.
+prompt in a helper stalls unseen.
+Wake rules: Before ending a turn, list your own pending background tasks. A subagent with
+runCount 0 that never started is cancelled or settled and removed, so the turn ends with no live
+child work and the completion reaches the parent. `waiting` is not healthy: read each `pendingBackgroundTasks`
+child's latest run status (the child thread's own list via `t3_thread_read`, or this thread's
+`delegate_task` tasks via `task_status`). A child whose latest run is `completed` while this
+(parent) thread is unchanged for more than 15 minutes, or a child held only by runCount-0
+subagents, is a stall: read its result (`task_status` summary or `t3_thread_read`),
+`task_cancel` the child (a finished task keeps its result), confirm with `task_status` that it
+is terminal, then continue and tell the owner or coordinator. The cause of the empty subagents
+is unverified.
+Put these limits and the wake rules in every helper brief.
 Return: PR URL; head SHA; commits; the playbook chosen; per AC, evidence (command plus one
 output line); per planned check, its result (command plus one output line, or "not run" /
 "replaced by <check>: <why>"); review rows (reviewer, verdict, head); the dispatch ledger

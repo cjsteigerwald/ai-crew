@@ -1569,30 +1569,48 @@ pir_not "AC-6" plan.md "$PIR_PLN" "the sheet's \`interrogate reviewers\` line"
 echo "ok: pstack-intake review tier asserts ran (#76)"
 
 echo "== finished child wakes its parent (#79) =="
-# Both rules sit in each of four places: coordinate-threads section 2 and section 3, pstack-intake's
-# Delegate contract and its step 7 file. Sections are cut from the raw file, then whitespace-joined.
+# The rules sit in each of four places: coordinate-threads section 2 and section 3, pstack-intake's
+# Delegate contract (inside its fenced block) and its step 7 file, which also carries them inside
+# the Step 7 prompt block so poteto-mode copies them into every helper brief. Sections are cut from
+# the raw file, then whitespace-joined.
 sw_sec() { bdocs_join "$(awk -v s="$2" -v e="$3" 'index($0,s)==1{on=1;next} on&&index($0,e)==1{on=0} on' "$1")"; }
+sw_fence() { bdocs_join "$(awk -v s="$2" 'index($0,s)==1{h=1;next} h&&!on&&/^```text/{on=1;next} on&&/^```/{exit} on' "$1")"; }
 SW_COO="$ROOT/skills/coordinate-threads/SKILL.md"
 SW_INT="$ROOT/skills/pstack-intake"
 SW_S2="$(sw_sec "$SW_COO" '## 2. Launch' '## 3. ')"
 SW_S3="$(sw_sec "$SW_COO" '## 3. The brief' '## 4. ')"
-SW_DC="$(sw_sec "$SW_INT/SKILL.md" '## Delegate contract' '## Controls')"
+SW_DC="$(sw_fence "$SW_INT/SKILL.md" '## Delegate contract')"
 SW_S7="$(pir_load "$SW_INT/stages/implement.md")"
+SW_P7="$(sw_sec "$SW_INT/stages/implement.md" '**Step 7 prompt.**' '**Delivery (fix round).**')"
 SW_R1a='Before ending a turn, list your own pending background tasks.'
 SW_R1b='A subagent with runCount 0 that never started is cancelled or settled and removed, so the turn ends with no live child work and the completion reaches the parent.'
-SW_R2a='`waiting` is not healthy: read each `pendingBackgroundTasks` child'"'"'s latest run status.'
-SW_R2b='A child whose latest run is `completed` while the waiting thread is unchanged for more than 15 minutes, or a child held only by runCount-0 subagents, is a stall: collect its result with `t3_thread_read`, continue, and tell the owner or coordinator.'
+SW_R2a='`waiting` is not healthy: read each `pendingBackgroundTasks` child'"'"'s latest run status'
+SW_R2a2='(the child thread'"'"'s own list via `t3_thread_read`, or this thread'"'"'s `delegate_task` tasks via `task_status`).'
+SW_R2b='A child whose latest run is `completed` while this (parent) thread is unchanged for more than 15 minutes, or a child held only by runCount-0 subagents, is a stall:'
+SW_R2c='read its result (`task_status` summary or `t3_thread_read`), `task_cancel` the child (a finished task keeps its result), confirm with `task_status` that it is terminal, then continue and tell the owner or coordinator.'
 SW_R3='The cause of the empty subagents is unverified.'
 sw_all() { # <AC> <label> <joined content>
   local ph
-  for ph in "$SW_R1a" "$SW_R1b" "$SW_R2a" "$SW_R2b" "$SW_R3"; do
+  for ph in "$SW_R1a" "$SW_R1b" "$SW_R2a" "$SW_R2a2" "$SW_R2b" "$SW_R2c" "$SW_R3"; do
     printf '%s\n' "$3" | grep -qF -- "$ph" || fail "#79 $1: $2 missing '$ph'"
   done
 }
+sw_has() { # <AC> <label> <joined content> <phrase>
+  printf '%s\n' "$3" | grep -qF -- "$4" || fail "#79 $1: $2 missing '$4'"
+}
 sw_all "AC-1" "coordinate-threads section 2" "$SW_S2"
 sw_all "AC-1" "coordinate-threads section 3" "$SW_S3"
-sw_all "AC-2" "pstack-intake Delegate contract" "$SW_DC"
+sw_all "AC-2" "pstack-intake Delegate contract (inside its fence)" "$SW_DC"
 sw_all "AC-2" "pstack-intake step 7 (implement.md)" "$SW_S7"
+# F1: poteto-mode copies the rules into every helper brief, so they sit in the Step 7 prompt block.
+sw_all "F1" "pstack-intake Step 7 prompt block" "$SW_P7"
+sw_has "F1" "Step 7 prompt block" "$SW_P7" 'Put these limits and the wake rules in every helper brief.'
+# F2: the section 2 fallback reads `waiting` children and covers delegate_task children, with a removal condition.
+sw_has "F2" "coordinate-threads section 2" "$SW_S2" 'each child that went idle since it last reported or is `waiting`'
+sw_has "F2" "coordinate-threads section 2" "$SW_S2" 'a `delegate_task` child that has not reported'
+sw_has "F2" "coordinate-threads section 2" "$SW_S2" 'Delete the check once no child is pending.'
+# The step 7 ledger gate names the stall remedy before it requires terminal tasks.
+sw_has "F2" "pstack-intake step 7 (implement.md)" "$SW_S7" 'cancel it first as **Helper wait** says'
 # The stated cause stays unverified: no skill text may assert one.
 for f in "$SW_COO" "$SW_INT/SKILL.md" "$SW_INT/stages/implement.md"; do
   if grep -qiE 'empty subagents? (is|are) (caused|created) by' "$f"; then fail "#79: $f states a cause for the empty subagents"; fi
