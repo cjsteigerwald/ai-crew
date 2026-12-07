@@ -44,12 +44,9 @@ plan's suggested playbook (Recommended), or pause.
 runCount 0 that never started is cancelled or settled and removed, so the turn ends with no live
 child work and the completion reaches the parent. `waiting` is not healthy: read each
 `pendingBackgroundTasks` child's latest run status (the child thread's own list via
-`t3_thread_read`, or this thread's `delegate_task` tasks via `task_status`). A child whose
-latest run is `completed` while this (parent) thread is unchanged for more than 15 minutes, or a
-child held only by runCount-0 subagents, is a stall: read its result (`task_status` summary or
+`t3_thread_read`, or this thread's `delegate_task` tasks via `task_status`). A child whose latest run is `completed` and that has no descendant with a run in progress (its only pending work is runCount-0 subagents that never started) is a stall: read its result (`task_status` summary or
 `t3_thread_read`), `task_cancel` the child (a finished task keeps its result), confirm with
-`task_status` that it is terminal, then continue and tell the owner or coordinator. The cause of
-the empty subagents is unverified.
+`task_status` that it is terminal, then continue and tell the owner or coordinator. A completed child whose descendants still run is not a stall; check it again after 15 minutes. The cause of the empty subagents is unverified.
 
 A fix round (step 8, step 10), a replan or a rerun re-invokes poteto-mode with the same
 prompt and consolidated scope: the findings or changes to make, the same worktree and branch,
@@ -129,11 +126,9 @@ Wake rules: Before ending a turn, list your own pending background tasks. A suba
 runCount 0 that never started is cancelled or settled and removed, so the turn ends with no live
 child work and the completion reaches the parent. `waiting` is not healthy: read each `pendingBackgroundTasks`
 child's latest run status (the child thread's own list via `t3_thread_read`, or this thread's
-`delegate_task` tasks via `task_status`). A child whose latest run is `completed` while this
-(parent) thread is unchanged for more than 15 minutes, or a child held only by runCount-0
-subagents, is a stall: read its result (`task_status` summary or `t3_thread_read`),
+`delegate_task` tasks via `task_status`). A child whose latest run is `completed` and that has no descendant with a run in progress (its only pending work is runCount-0 subagents that never started) is a stall: read its result (`task_status` summary or `t3_thread_read`),
 `task_cancel` the child (a finished task keeps its result), confirm with `task_status` that it
-is terminal, then continue and tell the owner or coordinator. The cause of the empty subagents
+is terminal, then continue and tell the owner or coordinator. A completed child whose descendants still run is not a stall; check it again after 15 minutes. The cause of the empty subagents
 is unverified.
 Put these limits and the wake rules in every helper brief.
 Return: PR URL; head SHA; commits; the playbook chosen; per AC, evidence (command plus one

@@ -1586,14 +1586,16 @@ SW_R1a='Before ending a turn, list your own pending background tasks.'
 SW_R1b='A subagent with runCount 0 that never started is cancelled or settled and removed, so the turn ends with no live child work and the completion reaches the parent.'
 SW_R2a='`waiting` is not healthy: read each `pendingBackgroundTasks` child'"'"'s latest run status'
 SW_R2a2='(the child thread'"'"'s own list via `t3_thread_read`, or this thread'"'"'s `delegate_task` tasks via `task_status`).'
-SW_R2b='A child whose latest run is `completed` while this (parent) thread is unchanged for more than 15 minutes, or a child held only by runCount-0 subagents, is a stall:'
+SW_R2b='A child whose latest run is `completed` and that has no descendant with a run in progress (its only pending work is runCount-0 subagents that never started) is a stall:'
 SW_R2c='read its result (`task_status` summary or `t3_thread_read`), `task_cancel` the child (a finished task keeps its result), confirm with `task_status` that it is terminal, then continue and tell the owner or coordinator.'
+SW_R2d='A completed child whose descendants still run is not a stall; check it again after 15 minutes.'
 SW_R3='The cause of the empty subagents is unverified.'
 sw_all() { # <AC> <label> <joined content>
   local ph
-  for ph in "$SW_R1a" "$SW_R1b" "$SW_R2a" "$SW_R2a2" "$SW_R2b" "$SW_R2c" "$SW_R3"; do
+  for ph in "$SW_R1a" "$SW_R1b" "$SW_R2a" "$SW_R2a2" "$SW_R2b" "$SW_R2c" "$SW_R2d" "$SW_R3"; do
     printf '%s\n' "$3" | grep -qF -- "$ph" || fail "#79 $1: $2 missing '$ph'"
   done
+  if printf '%s\n' "$3" | grep -qF -- 'unchanged for more than 15 minutes'; then fail "#79 $1: $2 still uses the old 15-minute stall criterion"; fi
 }
 sw_has() { # <AC> <label> <joined content> <phrase>
   printf '%s\n' "$3" | grep -qF -- "$4" || fail "#79 $1: $2 missing '$4'"
