@@ -1566,6 +1566,12 @@ pir_has "AC-1" validate.md "$PIR_VAL" '**Plan conformance** (items 1-4) runs bef
 pir_has "AC-6" validate.md "$PIR_VAL" 'A configured seat that `delegate_task` rejects stops the run and is reported; never substitute a model of the same family and never drop the seat.'
 pir_has "AC-6" preflight.md "$PIR_PRE" "such an entry is miscounted; check each with \`jq '.intake_interrogate_seats[] | type'\`), stop and say the key and what it holds; never fall back to the sheet."
 pir_not "AC-6" plan.md "$PIR_PLN" "the sheet's \`interrogate reviewers\` line"
+# #80: a duplicate seat (equal after trimming) stops preflight too; the sentence follows the shape check above.
+PIR_DUP_SENTENCE=$(cat <<'EOF'
+The duplicate check runs after those shape and type checks: two entries that are equal after trimming leading and trailing whitespace are a duplicate (`jq '[.intake_interrogate_seats[] | gsub("^\\s+|\\s+$"; "")] | group_by(.) | map(select(length > 1) | .[0])'` printing a non-empty list means one), so stop and say the key and the duplicate entry; never fall back to the sheet.
+EOF
+)
+pir_has "AC-6" preflight.md "$PIR_PRE" "$PIR_DUP_SENTENCE"
 echo "ok: pstack-intake review tier asserts ran (#76)"
 
 echo "== finished child wakes its parent (#79) =="

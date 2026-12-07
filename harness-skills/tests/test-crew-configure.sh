@@ -26,7 +26,7 @@ assert_eq() {
 }
 
 run_cc() {
-  CREW_CONFIG_FILE="$CFG" "$BIN" "$@"
+  CREW_CONFIG_FILE="$CFG" "$BASH" "$BIN" "$@"
 }
 
 # --- case: create from absent -------------------------------------------
@@ -290,6 +290,105 @@ rc=$?
 assert_eq "set-list org_allowlist newline value refused exit" "2" "$rc"
 assert_eq "org_allowlist newline refusal leaves the stored value unchanged" \
   "$before" "$(jq -c .org_allowlist "$CFG" 2>/dev/null)"
+
+# --- cases: duplicate interrogate seats (#80) ----------------------------------
+# A duplicate (exact match after trimming) is refused rc=2, naming the key and the first
+# recurring value in input order, with the config bytes unchanged.
+CFG="$TMP/dup.json"
+run_cc set-list intake_interrogate_seats 'x effort=high,y effort=low' >/dev/null 2>&1
+cp "$CFG" "$TMP/dup.before"
+OUT="$(run_cc set-list intake_interrogate_seats 'a effort=high,a effort=high' 2>&1)"
+rc=$?
+assert_eq "set-list intake_interrogate_seats duplicate refused exit" "2" "$rc"
+case "$OUT" in
+  *intake_interrogate_seats*"'a effort=high'"*) pass "duplicate refusal names the key and the duplicate entry" ;;
+  *) fail "duplicate refusal message wrong (got: $OUT)" ;;
+esac
+if cmp -s "$TMP/dup.before" "$CFG"; then
+  pass "duplicate refusal leaves the config bytes unchanged"
+else
+  fail "duplicate refusal changed the config"
+fi
+for dup_in in 'a , a' 'a,b, a'; do
+  OUT="$(run_cc set-list intake_interrogate_seats "$dup_in" 2>&1)"
+  rc=$?
+  assert_eq "set-list intake_interrogate_seats '$dup_in' refused exit" "2" "$rc"
+  case "$OUT" in
+    *"duplicate entry 'a'"*) pass "'$dup_in' refusal names 'a'" ;;
+    *) fail "'$dup_in' refusal message wrong (got: $OUT)" ;;
+  esac
+  if cmp -s "$TMP/dup.before" "$CFG"; then
+    pass "'$dup_in' refusal leaves the config bytes unchanged"
+  else
+    fail "'$dup_in' refusal changed the config"
+  fi
+done
+# Both b and a recur; the FIRST value in input order that recurs is named.
+OUT="$(run_cc set-list intake_interrogate_seats 'b,a,b,a' 2>&1)"
+rc=$?
+assert_eq "set-list intake_interrogate_seats 'b,a,b,a' refused exit" "2" "$rc"
+case "$OUT" in
+  *"duplicate entry 'b'"*) pass "'b,a,b,a' refusal names b, the first in input order" ;;
+  *) fail "'b,a,b,a' refusal should name b (got: $OUT)" ;;
+esac
+# Blank entries are dropped before the check, so two real values that repeat still refuse.
+OUT="$(run_cc set-list intake_interrogate_seats 'a, ,a' 2>&1)"
+rc=$?
+assert_eq "set-list intake_interrogate_seats 'a, ,a' refused exit" "2" "$rc"
+# The same model at different options is two seats: accepted, both stored.
+run_cc set-list intake_interrogate_seats 'a effort=high,a effort=low' >/dev/null 2>&1
+rc=$?
+assert_eq "set-list intake_interrogate_seats option-distinct seats exit" "0" "$rc"
+assert_eq "set-list intake_interrogate_seats option-distinct seats both stored" \
+  '["a effort=high","a effort=low"]' "$(jq -c .intake_interrogate_seats "$CFG" 2>/dev/null)"
+
+# The duplicate refusal comes before the config read: a config that is not valid JSON
+# still gets exit 2 naming the duplicate (not exit 3), and its bytes stay put.
+CFG="$TMP/dupbad.json"
+printf '{not json' > "$CFG"
+cp "$CFG" "$TMP/dupbad.before"
+OUT="$(run_cc set-list intake_interrogate_seats 'a effort=high,a effort=high' 2>&1)"
+rc=$?
+assert_eq "duplicate against a malformed config exits 2 (not 3)" "2" "$rc"
+case "$OUT" in
+  *"duplicate entry 'a effort=high'"*) pass "duplicate against a malformed config names the duplicate" ;;
+  *) fail "duplicate against a malformed config message wrong (got: $OUT)" ;;
+esac
+case "$OUT" in
+  *"not valid JSON"*) fail "duplicate against a malformed config reached the JSON check (got: $OUT)" ;;
+  *) pass "duplicate against a malformed config never reached the JSON check" ;;
+esac
+if cmp -s "$TMP/dupbad.before" "$CFG"; then
+  pass "malformed config bytes unchanged by the duplicate refusal"
+else
+  fail "malformed config changed by the duplicate refusal"
+fi
+
+# Other keys keep today's order: the lock comes first, so a held lock still exits 1.
+CFG="$TMP/dup.json"
+mkdir "${CFG}.lock"
+OUT="$(run_cc set-list org_allowlist x 2>&1)"
+rc=$?
+assert_eq "set-list org_allowlist under a held lock still exits 1" "1" "$rc"
+case "$OUT" in
+  *"could not acquire lock"*) pass "org_allowlist under a held lock names the lock" ;;
+  *) fail "org_allowlist under a held lock message wrong (got: $OUT)" ;;
+esac
+# For the seats key an input refusal wins over the lock (declared in the header).
+OUT="$(run_cc set-list intake_interrogate_seats 'a,a' 2>&1)"
+rc=$?
+assert_eq "seats duplicate under a held lock exits 2 (input refusal first)" "2" "$rc"
+rmdir "${CFG}.lock"
+
+# Interpreter: run_cc must run crew-configure under the suite's own bash, so a PATH bash of
+# another version cannot hide a 3.2 incompatibility. The BASH_ENV probe records the version
+# of every bash that starts; it must be only this suite's.
+CFG="$TMP/probe.json"
+PROBE_LOG="$TMP/bashenv.log"
+printf '%s\n' 'printf "%s\n" "$BASH_VERSION" >> "$PROBE_LOG"' > "$TMP/probe.sh"
+: > "$PROBE_LOG"
+BASH_ENV="$TMP/probe.sh" PROBE_LOG="$PROBE_LOG" run_cc set research_root=/tmp/probe >/dev/null 2>&1
+assert_eq "crew-configure ran under the suite's own bash" "$BASH_VERSION" "$(sort -u "$PROBE_LOG")"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "One or more tests FAILED"
