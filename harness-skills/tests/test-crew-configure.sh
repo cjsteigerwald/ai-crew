@@ -382,10 +382,11 @@ rmdir "${CFG}.lock"
 
 # Interpreter: run_cc must run crew-configure under the suite's own bash, so a PATH bash of
 # another version cannot hide a 3.2 incompatibility. The BASH_ENV probe records the version
-# of every bash that starts; it must be only this suite's.
+# of the first bash that starts (crew-configure itself), then unsets BASH_ENV so a bash
+# that crew-configure starts in turn (a jq wrapper script, say) records nothing.
 CFG="$TMP/probe.json"
 PROBE_LOG="$TMP/bashenv.log"
-printf '%s\n' 'printf "%s\n" "$BASH_VERSION" >> "$PROBE_LOG"' > "$TMP/probe.sh"
+printf '%s\n' 'printf "%s\n" "$BASH_VERSION" >> "$PROBE_LOG"; unset BASH_ENV' > "$TMP/probe.sh"
 : > "$PROBE_LOG"
 BASH_ENV="$TMP/probe.sh" PROBE_LOG="$PROBE_LOG" run_cc set research_root=/tmp/probe >/dev/null 2>&1
 assert_eq "crew-configure ran under the suite's own bash" "$BASH_VERSION" "$(sort -u "$PROBE_LOG")"
