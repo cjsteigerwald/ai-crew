@@ -46,7 +46,7 @@ child work and the completion reaches the parent. `waiting` is not healthy: read
 `pendingBackgroundTasks` child's latest run status (the child thread's own list via
 `t3_thread_read`, or this thread's `delegate_task` tasks via `task_status`). A child whose latest run is `completed` and that has no descendant with a run in progress (its only pending work is runCount-0 subagents that never started) is a stall: read its result (`task_status` summary or
 `t3_thread_read`), `task_cancel` the child (a finished task keeps its result), confirm with
-`task_status` that it is terminal, then continue and tell the owner or coordinator. A completed child whose descendants still run is not a stall; check it again after 15 minutes. The cause of the empty subagents is unverified.
+`task_status` that it is terminal, then continue and tell the owner or coordinator. A completed child whose descendants still run is not a stall; check it again after 15 minutes. `task_status` alone cannot show the stall: its aggregate status stays `running` and `hasPendingChildRuns` covers later runs in the child's own thread, not descendants, so before cancelling `t3_thread_read` the child thread and each pending child under it and confirm no descendant run is in progress; an inspection you could not complete is unknown, not a stall, so check it again later. A descendant waiting on an approval or question (`pendingRequestCount` above 0) is not a stall: surface it to the owner or coordinator instead of cancelling. In every recorded case (2026-12-03 to 2026-12-07) the empty subagent was a `sidkik-sdlc-observer` background observer; why it attaches, and the 6 older cases, are unverified.
 
 A fix round (step 8, step 10), a replan or a rerun re-invokes poteto-mode with the same
 prompt and consolidated scope: the findings or changes to make, the same worktree and branch,
@@ -128,8 +128,7 @@ child work and the completion reaches the parent. `waiting` is not healthy: read
 child's latest run status (the child thread's own list via `t3_thread_read`, or this thread's
 `delegate_task` tasks via `task_status`). A child whose latest run is `completed` and that has no descendant with a run in progress (its only pending work is runCount-0 subagents that never started) is a stall: read its result (`task_status` summary or `t3_thread_read`),
 `task_cancel` the child (a finished task keeps its result), confirm with `task_status` that it
-is terminal, then continue and tell the owner or coordinator. A completed child whose descendants still run is not a stall; check it again after 15 minutes. The cause of the empty subagents
-is unverified.
+is terminal, then continue and tell the owner or coordinator. A completed child whose descendants still run is not a stall; check it again after 15 minutes. `task_status` alone cannot show the stall: its aggregate status stays `running` and `hasPendingChildRuns` covers later runs in the child's own thread, not descendants, so before cancelling `t3_thread_read` the child thread and each pending child under it and confirm no descendant run is in progress; an inspection you could not complete is unknown, not a stall, so check it again later. A descendant waiting on an approval or question (`pendingRequestCount` above 0) is not a stall: surface it to the owner or coordinator instead of cancelling. In every recorded case (2026-12-03 to 2026-12-07) the empty subagent was a `sidkik-sdlc-observer` background observer; why it attaches, and the 6 older cases, are unverified.
 Put these limits and the wake rules in every helper brief.
 Return: PR URL; head SHA; commits; the playbook chosen; per AC, evidence (command plus one
 output line); per planned check, its result (command plus one output line, or "not run" /
