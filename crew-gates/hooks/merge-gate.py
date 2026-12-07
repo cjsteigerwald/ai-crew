@@ -1,0 +1,494 @@
+#!/usr/bin/env python3
+"""PreToolUse gate on PR merges: a merge runs only when the owner authorized it.
+
+Fires on Bash and T3's mcp__t3-code__pull_request_merge. There is no shell parser.
+
+Bash may merge in exactly ONE form. The whole command (leading and trailing blanks
+stripped) must match CANONICAL: single spaces, no other characters, flags in this order:
+
+    [cd PATH && ]gh pr merge N -R owner/repo [--merge|--squash|--rebase]
+                 [--match-head-commit <40 hex>] [--delete-branch]
+
+PATH is absolute (`/...`) or home-relative (`~/...`).
+
+Every other Bash command that mentions a merge is denied, owner authorization or not. A
+command "mentions a merge" when its decoded text (backslash-newline removed; numeric
+escapes `\\xHH`, `\\0nnn`, `\\nnn`, `\\uHHHH`, `\\UHHHHHHHH`, `%HH` decoded; the characters
+' " ` \\ and $ dropped; lower-cased; gh's read-only fields mergeable, mergedAt, mergedBy,
+mergeCommit, mergeStateStatus, autoMergeRequest dropped from `--json` lists, and
+`--state merged` / `-s merged` dropped) holds the word `gh` and a word starting with `merge`, or
+`graphql`, `mergepullrequest`, `enablepullrequestautomerge`, `pulls/` with `/merge`, or
+`automerge`; or when it names `gh` or `merge` and has an unquoted brace expansion
+(`{a,b}`, `{a..b}`). Accepted false positives: `git merge main && gh pr view 5`, grep for
+merge text, `gh api graphql` reads. That is the price of a gate that shell syntax cannot fool.
+
+Threat model: this stops cooperating agents from merging by mistake or by misreading the
+owner. It is not a sandbox. Out of scope: text assembled at runtime (`p=mer; gh pr
+${p}ge`, brace expansions that build both `gh` and `merge`), scripts on disk, `gh`
+aliases made earlier, curl, and pushes to the default branch. GitHub Enterprise hosts are
+not supported: `-R` takes owner/repo only and the CI check uses gh's default host.
+
+The T3 tool needs an integer `number`, an explicit `repository` (owner/repo) and no `stack`.
+
+Authorization comes from the owner's LATEST genuine message in the transcript. Whether a
+record is the owner is decided from its fields (`origin.kind`, `turnOrigin`,
+`promptSource`, the meta/sidechain flags, tool-result blocks); text prefixes are an extra
+exclusion only where the fields cannot tell (T3 writes an owner-typed message, a message
+another agent sent, a scheduled task's prompt and its wake notices with identical fields).
+Unless its fields mark it human, a record whose text starts with `[T3 Code: ` or an
+automated harness tag (`<system-reminder>`, `<local-command`, `<task-notification>`)
+neither authorizes nor revokes. Any other record whose text starts with `<` (`!` command
+output, pasted content, a slash command with arguments) authorizes nothing but revokes,
+whatever its fields say. Known limit:
+an owner message that begins with text copied from a PR-watch notice is read as a notice
+and does not revoke; notices must not revoke, or `when green` would end when CI finishes.
+A message with any fence marker line (starting with ``` or ~~~) authorizes nothing; lines
+starting with `>` or with whitespace never authorize. A plain line authorizes when the
+whole line (trailing blanks ignored), case-insensitive, with ASCII digits, is
+
+    merge <refs>[ when green][.!]        <refs> = #N or owner/name#N, separated by
+                                          spaces, commas or "and"
+
+Per merge: no authorization for the PR number -> deny; an authorization naming a repo
+must equal the merge's repo; `when green` -> `gh pr checks N -R owner/repo --required`
+(else all checks), run in the `cd` directory or the hook cwd, needs at least one check and
+every bucket pass or skipping.
+
+Unlike the other crew gates this one fails CLOSED for a merge-related call (any error
+denies) and fails open for everything else. No off switch.
+"""
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from typing import Optional
+
+GATE = "merge-gate"
+T3_MERGE_TOOL = "mcp__t3-code__pull_request_merge"
+# A user-role record T3 itself wrote on someone else's behalf: another agent's message, a
+# scheduled task's prompt, a note that a message came through T3's tools. Never the owner.
+T3_NOTE_PREFIX = "[T3 Code: "
+# An owner-side record that starts with a tag (`<bash-stdout>` from a `!` command,
+# `<pasted_content>`, `<command-message>` of a slash command) authorizes nothing but still
+# revokes. A real `<bash-stdout>` record carries turnOrigin "human", so this applies
+# whatever the fields say. Automated tags (delegation-gate's HARNESS_PREFIXES) on a
+# non-human record are skipped entirely.
+TAGGED_RECORD_PREFIX = "<"
+# T3's PR-watch notice: `Update on pull request #N (URL), which T3 Code is watching for you`.
+# Matched by shape, not by the bare prefix, so an owner message that merely starts with
+# "Update on pull request #74" is still the owner.
+RE_PR_WATCH_NOTICE = re.compile(
+    r"Update on pull request #\d+ \([^)\s]*\), which T3 Code is watching for you")
+CHECKS_TIMEOUT_SECONDS = 10
+GREEN_BUCKETS = frozenset(("pass", "skipping"))
+
+# Absolute or home-relative only: a relative path, `-` or `~user` could resolve in bash
+# (CDPATH, OLDPWD, another home) to a directory other than the one CI is checked in.
+_PATH = r"(?:/|~/)[A-Za-z0-9_./~-]*"
+_NAME = r"[A-Za-z0-9_.-]+"
+CANONICAL = re.compile(
+    rf"(?:cd (?P<path>{_PATH}) && )?gh pr merge (?P<pr>[1-9][0-9]{{0,6}}) "
+    rf"-R (?P<repo>{_NAME}/{_NAME})"
+    r"(?: --(?:merge|squash|rebase))?(?: --match-head-commit [0-9a-f]{40})?"
+    r"(?: --delete-branch)?")
+RE_REPO = re.compile(rf"{_NAME}/{_NAME}")
+
+# ANSI-C / printf %b numeric escapes and URL percent-escapes, decoded to their character.
+RE_NUMERIC_ESCAPE = re.compile(
+    r"\\x(?P<x>[0-9a-fA-F]{1,2})|\\0(?P<o0>[0-7]{1,3})|\\(?P<o>[0-7]{3})"
+    r"|\\u(?P<u>[0-9a-fA-F]{1,4})|\\U(?P<U>[0-9a-fA-F]{1,8})|%(?P<pct>[0-9a-fA-F]{2})")
+ESCAPE_BASES = (("x", 16), ("o0", 8), ("o", 8), ("u", 16), ("U", 16), ("pct", 16))
+# Read-only gh output that names merges: these JSON fields and the merged-state filter are
+# dropped before the merge scan, so `gh pr view N --json state,mergeCommit` passes.
+READ_ONLY_FIELDS = frozenset(("mergeable", "mergedat", "mergedby", "mergecommit",
+                              "mergestatestatus", "automergerequest"))
+RE_JSON_FIELDS = re.compile(r"(?<!\S)--json[ =]([a-z0-9_,]+)(?!\S)")
+RE_MERGED_STATE = re.compile(r"(?<!\S)(?:--state|-s)[ =]merged(?!\S)")
+# Backslash escapes and quoted strings, in bash's left-to-right order; what is left is the
+# text bash would brace-expand.
+RE_SHELL_QUOTED = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+RE_BRACE_EXPANSION = re.compile(r"(?<!\$)\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}")
+RE_GH = re.compile(r"\bgh\b")
+RE_MERGE_WORD = re.compile(r"\bmerge")
+MERGE_MARKERS = ("graphql", "mergepullrequest", "enablepullrequestautomerge", "automerge")
+
+RE_AUTH_REF = re.compile(rf"(?:({_NAME}/{_NAME}))?#([0-9]+)")
+RE_AUTH_SEP = re.compile(r"\s*,\s*(?:and\s+)?|\s+and\s+|\s+")
+
+# `promptSource` values the harness sets on a message a person typed.
+HUMAN_PROMPT_SOURCES = frozenset(("typed", "suggestion_accepted"))
+
+BASH_FORM_MESSAGE = (
+    "Bash may only merge with the exact form `gh pr merge N -R owner/repo "
+    "[--merge|--squash|--rebase] [--match-head-commit SHA] [--delete-branch]`, optionally "
+    "after `cd PATH && `; this command mentions a merge in another form, so it is "
+    "blocked. Search with the Grep tool instead of Bash for text that mentions merges.")
+
+
+@dataclass
+class MergeRef:
+    repo: str                      # "owner/name"
+    pr: int
+    cwd: Optional[str] = None      # directory `gh pr checks` runs in
+
+
+@dataclass
+class Auth:
+    repo: Optional[str]            # lower-cased "owner/name" or None
+    pr: int
+    when_green: bool
+
+
+class Denied(Exception):
+    """A merge-related call that is not allowed; the message is the reason."""
+
+
+def deny(reason):
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": f"{GATE}: {reason}"}}))
+    return 0
+
+
+# --- Sibling gates (shared helpers, never copied) ----------------------------------------
+
+
+def _load_sibling(filename):
+    """Each crew gate guards main() by __name__, so exec is inert."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
+    spec = importlib.util.spec_from_file_location(filename[:-3].replace("-", "_"), path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class Siblings:
+    """delegation-gate: record content. coordinator-gate: the
+    not-genuine record flags and wake prefixes. lane-model-gate: the backward reader."""
+
+    def __init__(self):
+        self.dg = _load_sibling("delegation-gate.py")
+        self.cg = _load_sibling("coordinator-gate.py")
+        self.lm = _load_sibling("lane-model-gate.py")
+
+
+# --- Classification ---------------------------------------------------------------------
+
+
+def _numeric_escape(m):
+    for name, base in ESCAPE_BASES:
+        if m.group(name):
+            try:
+                return chr(int(m.group(name), base))
+            except ValueError:
+                return m.group(0)
+    return m.group(0)
+
+
+def decode(text):
+    """Text for marker detection, lower-cased: backslash-newline removed, numeric escapes
+    (`\\xHH`, `\\0nnn`, `\\nnn`, `\\uHHHH`, `\\UHHHHHHHH`, `%HH`) decoded, then quote
+    characters, backslashes and `$` dropped (so `g$""h` and `$'merge'` read as `gh` and
+    `merge`)."""
+    text = text.replace("\\\r\n", "").replace("\\\n", "")
+    text = RE_NUMERIC_ESCAPE.sub(_numeric_escape, text)
+    return text.translate({ord(c): None for c in "'\"`\\$"}).lower()
+
+
+def drop_read_only(decoded):
+    """Decoded text without gh's read-only merge fields in `--json` lists and without a
+    `--state merged` / `-s merged` filter."""
+    def fields(m):
+        kept = [f for f in m.group(1).split(",") if f not in READ_ONLY_FIELDS]
+        return "--json " + ",".join(kept)
+    return RE_MERGED_STATE.sub(" ", RE_JSON_FIELDS.sub(fields, decoded))
+
+
+def brace_built(command, decoded):
+    """Unquoted brace expansion (`{a,b}`, `{a..b}`) in a command that names gh or merge:
+    bash could assemble a merge from it that no text check sees."""
+    return bool((RE_GH.search(decoded) or "merge" in decoded)
+                and RE_BRACE_EXPANSION.search(RE_SHELL_QUOTED.sub("x", command)))
+
+
+def mentions_merge(decoded):
+    return (bool(RE_GH.search(decoded) and RE_MERGE_WORD.search(decoded))
+            or any(m in decoded for m in MERGE_MARKERS)
+            or ("pulls/" in decoded and "/merge" in decoded))
+
+
+def worth_scanning(text):
+    decoded = decode(text)
+    return "merge" in decoded or "graphql" in decoded or brace_built(text, decoded)
+
+
+def classify_bash(command, cwd):
+    """[MergeRef] for the canonical merge, [] for a command that mentions no merge; raises
+    Denied for any other command that does."""
+    m = CANONICAL.fullmatch(command.strip(" \t\n"))
+    if m:
+        base = cwd or os.getcwd()
+        if m.group("path"):
+            base = os.path.normpath(os.path.join(base, os.path.expanduser(m.group("path"))))
+        return [MergeRef(m.group("repo"), int(m.group("pr")), cwd=base)]
+    decoded = decode(command)
+    # The brace check sees the full text, so a read-only field cannot hide `merge` from it.
+    if mentions_merge(drop_read_only(decoded)) or brace_built(command, decoded):
+        raise Denied(BASH_FORM_MESSAGE)
+    return []
+
+
+def classify_t3(ti, cwd):
+    ti = ti if isinstance(ti, dict) else {}
+    number, repo = ti.get("number"), ti.get("repository")
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        raise Denied("the merge tool needs an integer `number`")
+    if ti.get("stack"):
+        raise Denied("stack merges are not authorized; merge PRs one at a time, naming "
+                     "each number, once the owner replied `merge #N`")
+    if not isinstance(repo, str) or not RE_REPO.fullmatch(repo):
+        raise Denied("pass repository explicitly as owner/repo")
+    return [MergeRef(repo, number, cwd=cwd)]
+
+
+# --- Authorization ----------------------------------------------------------------------
+
+
+def _line_auths(line):
+    s = re.sub(r"[.!]$", "", line.strip().lower())
+    when_green = s.endswith(" when green")
+    if when_green:
+        s = s[:-len(" when green")]
+    m = re.fullmatch(r"merge\s+(.+)", s)
+    if not m:
+        return []
+    out = []
+    for part in RE_AUTH_SEP.split(m.group(1).strip()):
+        r = RE_AUTH_REF.fullmatch(part)
+        if not r:
+            return []
+        out.append(Auth(r.group(1), int(r.group(2)), when_green))
+    return out
+
+
+def parse_auths(text):
+    """Authorizations on the plain lines of a message. A message with any fence marker line
+    (starting with ``` or ~~~) authorizes nothing; a line starting with `>` or with
+    whitespace (an indented example) never does."""
+    lines = text.splitlines()
+    if any(ln.strip().startswith(("```", "~~~")) for ln in lines):
+        return []
+    out = []
+    for ln in lines:
+        if ln and not ln[0].isspace() and not ln.startswith(">"):
+            out.extend(_line_auths(ln))
+    return out
+
+
+def _record_text(rec, dg):
+    content = dg._content(rec)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list) and content:
+        blocks = [b for b in content if isinstance(b, dict)]
+        if any(b.get("type") == "tool_result" for b in blocks):
+            return None
+        return "\n".join(b.get("text") for b in blocks
+                         if b.get("type") == "text" and isinstance(b.get("text"), str))
+    return None
+
+
+def owner_text(rec, sib):
+    """Text of a record that is the owner's message, or None.
+
+    Decided from record fields. A human origin (`origin.kind` / `turnOrigin` "human", or
+    `promptSource` "typed") IS the owner whatever the text says. Excluded by field: the
+    meta/sidechain/summary flags, `promptSource` "system" (and any value we do not know),
+    an `origin.kind` other than human (peer, observer, task-notification, ...) and a
+    `turnOrigin` other than human/sdk (task_notification, peer, scheduled). T3 writes an
+    owner-typed message, a message another agent sent through t3_thread_send, a
+    delegated-task report and a PR-watch notice with the same fields (`promptSource` sdk,
+    `turnOrigin` sdk, no origin), so there only the text can tell, and the exclusions
+    below are text checks: T3's `[T3 Code: ` note prefix, the automated harness tags, T3's
+    wake prefixes and the shape of its PR-watch notice. Any other tagged record
+    (`<bash-stdout>`, `<pasted_content>`, `<command-message>`, ...) returns "" whatever
+    its fields: it authorizes nothing but revokes. `!` command output carries turnOrigin
+    "human", so this check cannot sit behind the human-origin fields."""
+    if rec.get("type") != "user" or any(rec.get(f) for f in sib.cg.NOT_GENUINE_FLAGS):
+        return None
+    origin = rec.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    turn_origin, source = rec.get("turnOrigin"), rec.get("promptSource")
+    if kind not in (None, "human") or turn_origin not in ("human", "sdk", None):
+        return None
+    if source is not None and source not in HUMAN_PROMPT_SOURCES and source != "sdk":
+        return None
+    text = _record_text(rec, sib.dg)
+    if text is None:
+        return None
+    head = text.lstrip()
+    if not (kind == "human" or turn_origin == "human" or source in HUMAN_PROMPT_SOURCES):
+        if head.startswith(T3_NOTE_PREFIX) or head.startswith(tuple(sib.dg.HARNESS_PREFIXES)):
+            return None
+        first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        wake = tuple(p for p in sib.cg.T3_WAKE_PREFIXES
+                     if not p.startswith("Update on pull request #"))
+        if first.startswith(wake) or RE_PR_WATCH_NOTICE.match(first):
+            return None
+    if head.startswith(TAGGED_RECORD_PREFIX):
+        return ""        # the owner's side, but tagged: authorizes nothing, still revokes
+    return text
+
+
+def owner_auths(transcript_path, sib):
+    """Authorizations in the owner's latest genuine message (none when there is none)."""
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return []
+    for line in sib.lm._lines_backward(transcript_path):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        text = owner_text(rec, sib)
+        if text is None:
+            continue
+        return parse_auths(text)
+    return []
+
+
+# --- Decision ---------------------------------------------------------------------------
+
+
+def _run_gh(cmd, cwd):
+    """(completed process, error message): `gh` run in cwd with a timeout."""
+    try:
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+                              timeout=CHECKS_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return None, f"`{' '.join(cmd[:3])}` timed out after {CHECKS_TIMEOUT_SECONDS}s; retry"
+    except OSError as exc:
+        return None, f"could not run `{' '.join(cmd[:3])}`: {exc}"
+    return proc, None
+
+
+def _parse_checks(stdout):
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return None
+    if not isinstance(data, list):
+        return None
+    return [c for c in data if isinstance(c, dict)]
+
+
+def ci_problem(ref, repo):
+    """None when CI is green; otherwise why it is not."""
+    base = ["gh", "pr", "checks", str(ref.pr), "-R", repo]
+    cwd = ref.cwd
+    if cwd and not os.path.isdir(cwd):
+        return f"the directory {cwd} does not exist, so CI cannot be checked there"
+    for required in (True, False):
+        cmd = base + (["--required"] if required else []) + ["--json", "name,bucket"]
+        proc, err = _run_gh(cmd, cwd)
+        if err:
+            return err
+        checks = _parse_checks(proc.stdout)
+        if checks is None:
+            msg = (proc.stderr or proc.stdout or "").strip()
+            if required and "no required checks" in msg.lower():
+                continue
+            return f"`gh pr checks` failed: {msg[:300] or f'exit {proc.returncode}'}"
+        if not checks:
+            if required:
+                continue
+            return f"no CI checks reported for #{ref.pr}; wait and retry"
+        bad = [f"{c.get('name', '?')} ({c.get('bucket', '?')})"
+               for c in checks if c.get("bucket") not in GREEN_BUCKETS]
+        if bad:
+            return "CI not green yet; wait and retry: " + ", ".join(bad)
+        return None
+    return f"no CI checks reported for #{ref.pr}; wait and retry"
+
+
+def problem(ref, auths):
+    """Why this merge is not authorized, or None."""
+    same = [a for a in auths if a.pr == ref.pr]
+    if not same:
+        return (f"owner has not authorized merging #{ref.pr} in this thread; ask them "
+                f"to reply `merge #{ref.pr}` or `merge #{ref.pr} when green`")
+    fits = [a for a in same if a.repo is None or a.repo == ref.repo.lower()]
+    if not fits:
+        named = ", ".join(sorted({a.repo for a in same}))
+        return (f"the owner authorized #{ref.pr} on {named}, but this call's repo is "
+                f"{ref.repo}")
+    if any(not a.when_green for a in fits):
+        return None
+    return ci_problem(ref, ref.repo)
+
+
+def run(raw):
+    payload = json.loads(raw)
+    tool, ti = payload.get("tool_name"), payload.get("tool_input")
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    try:
+        if tool == T3_MERGE_TOOL:
+            refs = classify_t3(ti, cwd)
+        elif tool == "Bash" and isinstance(ti, dict) and isinstance(ti.get("command"), str):
+            refs = classify_bash(ti["command"], cwd)
+        else:
+            return 0
+        if not refs:
+            return 0
+        auths = owner_auths(payload.get("transcript_path"), Siblings())
+        reasons = []
+        for ref in refs:
+            why = problem(ref, auths)
+            if why and why not in reasons:
+                reasons.append(why)
+    except Denied as exc:
+        return deny(str(exc))
+    except Exception as exc:                   # a merge: fail closed
+        return deny(f"merge-gate internal error: {exc}")
+    return deny("; ".join(reasons)) if reasons else 0
+
+
+def _scan_text(raw):
+    """The text the fast exit looks at: a Bash call's command (so JSON escapes cannot
+    hide a word), else the raw payload."""
+    try:
+        payload = json.loads(raw)
+        ti = payload.get("tool_input")
+        if payload.get("tool_name") == T3_MERGE_TOOL:
+            return "merge"
+        if payload.get("tool_name") == "Bash" and isinstance(ti, dict) and isinstance(
+                ti.get("command"), str):
+            return ti["command"]
+    except (ValueError, AttributeError):
+        pass
+    return raw
+
+
+def main():
+    raw = sys.stdin.read()
+    try:
+        if not worth_scanning(_scan_text(raw)):
+            return 0
+        return run(raw)
+    except Exception as exc:
+        # Fail closed only when the call looks like a merge.
+        if T3_MERGE_TOOL in raw or "merge" in raw.lower() or "graphql" in raw.lower():
+            return deny(f"merge-gate internal error: {exc}")
+        sys.stderr.write(f"{GATE}: internal error, gate inactive: {exc}\n")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
