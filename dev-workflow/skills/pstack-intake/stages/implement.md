@@ -39,6 +39,14 @@ item 4 says before anything else runs. If it stopped because routing picked a Pr
 `step 7 | routing picked <playbook>, stopped | head <sha> |` and ask: re-invoke naming the
 plan's suggested playbook (Recommended), or pause.
 
+**Helper wait.** Before ending a turn, list your own pending background tasks. A subagent with
+runCount 0 that never started is cancelled or settled and removed, so the turn ends with no live
+child work and the completion reaches the parent. `waiting` is not healthy: read each
+`pendingBackgroundTasks` child's latest run status. A child whose latest run is `completed`
+while the waiting thread is unchanged for more than 15 minutes, or a child held only by
+runCount-0 subagents, is a stall: collect its result with `t3_thread_read`, continue, and tell
+the owner or coordinator. The cause of the empty subagents is unverified.
+
 A fix round (step 8, step 10), a replan or a rerun re-invokes poteto-mode with the same
 prompt and consolidated scope: the findings or changes to make, the same worktree and branch,
 and new commits only. Log a new pre-dispatch line and record its ledger the same way.

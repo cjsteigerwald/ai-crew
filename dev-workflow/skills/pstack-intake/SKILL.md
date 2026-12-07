@@ -157,6 +157,13 @@ worktree-cleanup, orchestrate).
 Propagate: every child brief you write carries this entire block unchanged; permissions
 may only narrow, never widen; this block overrides any skill or playbook instruction it
 conflicts with; if you cannot propagate it, do not spawn, stop and report.
+Before ending a turn, list your own pending background tasks. A subagent with runCount 0
+that never started is cancelled or settled and removed, so the turn ends with no live child
+work and the completion reaches the parent. `waiting` is not healthy: read each
+`pendingBackgroundTasks` child's latest run status. A child whose latest run is `completed`
+while the waiting thread is unchanged for more than 15 minutes, or a child held only by
+runCount-0 subagents, is a stall: collect its result with `t3_thread_read`, continue, and
+tell the owner or coordinator. The cause of the empty subagents is unverified.
 Return to the caller at the stop point with:
 what changed, commits (SHAs), evidence, open questions, the task id and any worktree or
 branch of every child you started, and the Chain artifacts rows, Verification rows and Run

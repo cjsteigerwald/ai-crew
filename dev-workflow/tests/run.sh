@@ -984,13 +984,13 @@ prb_chk "AC-7" "$prb_row" 'pr-body.md'
 prb_chk "AC-7" "$prb_row" 'Adapted from mattpocock/skills (MIT'
 prb_ac_done "AC-7 README opening-pull-requests row mentions the template and the adaptation credit"
 
-# AC-8: version 0.2.25 in the plugin manifest and the dev-workflow marketplace entry.
+# AC-8: version 0.2.26 in the plugin manifest and the dev-workflow marketplace entry.
 if python3 - "$ROOT/.claude-plugin/plugin.json" "$ROOT/../.claude-plugin/marketplace.json" <<'PY'
 import json, sys
 plugin = json.load(open(sys.argv[1]))
 market = json.load(open(sys.argv[2]))
 entry = [p for p in market["plugins"] if p.get("name") == "dev-workflow"]
-ok = plugin.get("version") == "0.2.25" and len(entry) == 1 and entry[0].get("version") == "0.2.25"
+ok = plugin.get("version") == "0.2.26" and len(entry) == 1 and entry[0].get("version") == "0.2.26"
 if not ok:
     print("plugin.json=%s marketplace=%s" % (plugin.get("version"), [e.get("version") for e in entry]))
 sys.exit(0 if ok else 1)
@@ -998,9 +998,9 @@ PY
 then
   :
 else
-  pfail "AC-8: dev-workflow version is not 0.2.25 in both plugin.json and marketplace.json"
+  pfail "AC-8: dev-workflow version is not 0.2.26 in both plugin.json and marketplace.json"
 fi
-prb_ac_done "AC-8 dev-workflow is 0.2.25 in plugin.json and marketplace.json"
+prb_ac_done "AC-8 dev-workflow is 0.2.26 in plugin.json and marketplace.json"
 
 echo "== setting-up-project-boards agent docs =="
 # Static structure checks only (NFR-4). Local counters, same convention as the PR-body section.
@@ -1567,6 +1567,37 @@ pir_has "AC-6" validate.md "$PIR_VAL" 'A configured seat that `delegate_task` re
 pir_has "AC-6" preflight.md "$PIR_PRE" "such an entry is miscounted; check each with \`jq '.intake_interrogate_seats[] | type'\`), stop and say the key and what it holds; never fall back to the sheet."
 pir_not "AC-6" plan.md "$PIR_PLN" "the sheet's \`interrogate reviewers\` line"
 echo "ok: pstack-intake review tier asserts ran (#76)"
+
+echo "== finished child wakes its parent (#79) =="
+# Both rules sit in each of four places: coordinate-threads section 2 and section 3, pstack-intake's
+# Delegate contract and its step 7 file. Sections are cut from the raw file, then whitespace-joined.
+sw_sec() { bdocs_join "$(awk -v s="$2" -v e="$3" 'index($0,s)==1{on=1;next} on&&index($0,e)==1{on=0} on' "$1")"; }
+SW_COO="$ROOT/skills/coordinate-threads/SKILL.md"
+SW_INT="$ROOT/skills/pstack-intake"
+SW_S2="$(sw_sec "$SW_COO" '## 2. Launch' '## 3. ')"
+SW_S3="$(sw_sec "$SW_COO" '## 3. The brief' '## 4. ')"
+SW_DC="$(sw_sec "$SW_INT/SKILL.md" '## Delegate contract' '## Controls')"
+SW_S7="$(pir_load "$SW_INT/stages/implement.md")"
+SW_R1a='Before ending a turn, list your own pending background tasks.'
+SW_R1b='A subagent with runCount 0 that never started is cancelled or settled and removed, so the turn ends with no live child work and the completion reaches the parent.'
+SW_R2a='`waiting` is not healthy: read each `pendingBackgroundTasks` child'"'"'s latest run status.'
+SW_R2b='A child whose latest run is `completed` while the waiting thread is unchanged for more than 15 minutes, or a child held only by runCount-0 subagents, is a stall: collect its result with `t3_thread_read`, continue, and tell the owner or coordinator.'
+SW_R3='The cause of the empty subagents is unverified.'
+sw_all() { # <AC> <label> <joined content>
+  local ph
+  for ph in "$SW_R1a" "$SW_R1b" "$SW_R2a" "$SW_R2b" "$SW_R3"; do
+    printf '%s\n' "$3" | grep -qF -- "$ph" || fail "#79 $1: $2 missing '$ph'"
+  done
+}
+sw_all "AC-1" "coordinate-threads section 2" "$SW_S2"
+sw_all "AC-1" "coordinate-threads section 3" "$SW_S3"
+sw_all "AC-2" "pstack-intake Delegate contract" "$SW_DC"
+sw_all "AC-2" "pstack-intake step 7 (implement.md)" "$SW_S7"
+# The stated cause stays unverified: no skill text may assert one.
+for f in "$SW_COO" "$SW_INT/SKILL.md" "$SW_INT/stages/implement.md"; do
+  if grep -qiE 'empty subagents? (is|are) (caused|created) by' "$f"; then fail "#79: $f states a cause for the empty subagents"; fi
+done
+echo "ok: stalled-child wake asserts ran (#79)"
 
 echo "== Result =="
 if [ "$FAIL" -ne 0 ]; then
