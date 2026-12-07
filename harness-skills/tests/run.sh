@@ -41,10 +41,10 @@ else
 fi
 
 echo "== crew-configure tests =="
-run_sub "crew-configure tests" bash "$HERE/test-crew-configure.sh"
+run_sub "crew-configure tests" "$BASH" "$HERE/test-crew-configure.sh"
 
 echo "== vendored lib tests =="
-run_sub "lib tests (canonical)" bash "$HERE/../../lib/tests/test-crew-config.sh"
+run_sub "lib tests (canonical)" "$BASH" "$HERE/../../lib/tests/test-crew-config.sh"
 
 # Also run the same fixture suite against THIS plugin's vendored copy, by
 # temporarily pointing the test's LIB resolution at it via a thin wrapper —
@@ -54,11 +54,11 @@ VENDOR_TEST_DIR="$(mktemp -d)"
 cp "$HERE/../lib/crew-config.sh" "$VENDOR_TEST_DIR/crew-config.sh"
 mkdir -p "$VENDOR_TEST_DIR/tests"
 cp "$HERE/../../lib/tests/test-crew-config.sh" "$VENDOR_TEST_DIR/tests/test-crew-config.sh"
-run_sub "lib tests (vendored copy)" bash "$VENDOR_TEST_DIR/tests/test-crew-config.sh"
+run_sub "lib tests (vendored copy)" "$BASH" "$VENDOR_TEST_DIR/tests/test-crew-config.sh"
 rm -rf "$VENDOR_TEST_DIR"
 
 echo "== ai-crew-update tests =="
-run_sub "ai-crew-update tests" bash "$PLUGIN_DIR/skills/ai-crew-update/test-ai-crew.sh"
+run_sub "ai-crew-update tests" "$BASH" "$PLUGIN_DIR/skills/ai-crew-update/test-ai-crew.sh"
 
 echo "== SKILL.md frontmatter lint =="
 for f in "$PLUGIN_DIR"/skills/*/SKILL.md; do

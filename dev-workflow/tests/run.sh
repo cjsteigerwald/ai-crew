@@ -984,13 +984,13 @@ prb_chk "AC-7" "$prb_row" 'pr-body.md'
 prb_chk "AC-7" "$prb_row" 'Adapted from mattpocock/skills (MIT'
 prb_ac_done "AC-7 README opening-pull-requests row mentions the template and the adaptation credit"
 
-# AC-8: version 0.2.26 in the plugin manifest and the dev-workflow marketplace entry.
+# AC-8: version 0.2.27 in the plugin manifest and the dev-workflow marketplace entry.
 if python3 - "$ROOT/.claude-plugin/plugin.json" "$ROOT/../.claude-plugin/marketplace.json" <<'PY'
 import json, sys
 plugin = json.load(open(sys.argv[1]))
 market = json.load(open(sys.argv[2]))
 entry = [p for p in market["plugins"] if p.get("name") == "dev-workflow"]
-ok = plugin.get("version") == "0.2.26" and len(entry) == 1 and entry[0].get("version") == "0.2.26"
+ok = plugin.get("version") == "0.2.27" and len(entry) == 1 and entry[0].get("version") == "0.2.27"
 if not ok:
     print("plugin.json=%s marketplace=%s" % (plugin.get("version"), [e.get("version") for e in entry]))
 sys.exit(0 if ok else 1)
@@ -998,9 +998,9 @@ PY
 then
   :
 else
-  pfail "AC-8: dev-workflow version is not 0.2.26 in both plugin.json and marketplace.json"
+  pfail "AC-8: dev-workflow version is not 0.2.27 in both plugin.json and marketplace.json"
 fi
-prb_ac_done "AC-8 dev-workflow is 0.2.26 in plugin.json and marketplace.json"
+prb_ac_done "AC-8 dev-workflow is 0.2.27 in plugin.json and marketplace.json"
 
 echo "== setting-up-project-boards agent docs =="
 # Static structure checks only (NFR-4). Local counters, same convention as the PR-body section.
@@ -1566,6 +1566,12 @@ pir_has "AC-1" validate.md "$PIR_VAL" '**Plan conformance** (items 1-4) runs bef
 pir_has "AC-6" validate.md "$PIR_VAL" 'A configured seat that `delegate_task` rejects stops the run and is reported; never substitute a model of the same family and never drop the seat.'
 pir_has "AC-6" preflight.md "$PIR_PRE" "such an entry is miscounted; check each with \`jq '.intake_interrogate_seats[] | type'\`), stop and say the key and what it holds; never fall back to the sheet."
 pir_not "AC-6" plan.md "$PIR_PLN" "the sheet's \`interrogate reviewers\` line"
+# #80: a duplicate seat (equal after trimming) stops preflight too; the sentence follows the shape check above.
+PIR_DUP_SENTENCE=$(cat <<'EOF'
+The duplicate check runs after those shape and type checks: two entries that are equal after trimming leading and trailing whitespace are a duplicate (`jq '[.intake_interrogate_seats[] | gsub("^\\s+|\\s+$"; "")] | group_by(.) | map(select(length > 1) | .[0])'` printing a non-empty list means one), so stop and say the key and the duplicate entry; never fall back to the sheet.
+EOF
+)
+pir_has "AC-6" preflight.md "$PIR_PRE" "$PIR_DUP_SENTENCE"
 echo "ok: pstack-intake review tier asserts ran (#76)"
 
 echo "== finished child wakes its parent (#79) =="
