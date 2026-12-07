@@ -35,7 +35,11 @@ an absent key and `[]`, so read the config file itself (`crew_config_path`) with
 (`[]` and a 1-entry array included, the arena's two-runner minimum), or with any entry that is
 not a string, is blank or contains a newline (`crew_config_list` prints one line per entry, so
 such an entry is miscounted; check each with `jq '.intake_interrogate_seats[] | type'`), stop and
-say the key and what it holds; never fall back to the sheet.
+say the key and what it holds; never fall back to the sheet. The duplicate check runs after
+those shape and type checks: two entries that are equal after trimming leading and trailing
+whitespace are a duplicate (`jq '[.intake_interrogate_seats[] | gsub("^\\s+|\\s+$"; "")] | group_by(.) | map(select(length > 1) | .[0])'`
+printing a non-empty list means one), so stop and say the key and the duplicate entry; never
+fall back to the sheet.
 
 Then, in this thread:
 

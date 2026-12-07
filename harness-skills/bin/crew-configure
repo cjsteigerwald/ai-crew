@@ -17,16 +17,21 @@
 # intake_interrogate_seats entries are model-sheet-format seats, e.g.
 # 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6-astra reasoningEffort=medium':
 # a comma always splits, whitespace around each value is trimmed, spaces
-# inside a value are kept, blank values are dropped, and a list with fewer
-# than 2 non-blank values is refused. For every array key, set-list refuses
-# a value containing a newline.
+# inside a value are kept, blank values are dropped, a list with fewer
+# than 2 non-blank values is refused, and so is a list with a duplicate entry
+# (exact match after trimming; 'a effort=high' and 'a effort=low' are two
+# distinct seats), so 2 seats always means 2 distinct reviewers. For every
+# array key, set-list refuses a value containing a newline.
 #
 # Safety:
 #   - An absent config file starts from {} — never from `jq ... /dev/null`,
 #     which succeeds with EMPTY output and would silently produce a
 #     zero-byte config.
 #   - An existing file that is not valid JSON is refused untouched (exit 3)
-#     — never partially overwritten.
+#     — never partially overwritten. For intake_interrogate_seats the exit 3
+#     applies once the input is valid: a newline, a duplicate or fewer than 2
+#     values is refused (exit 2) before the lock and the config are touched,
+#     so that refusal also wins over a held lock (exit 1).
 #   - An unknown key is refused (exit 2), listing the valid keys.
 #   - Writes go to a temp file in the same directory, then `mv` into place.
 #   - An exclusive lock (mkdir-based, portable) guards the read-modify-write
@@ -270,10 +275,43 @@ cmd_set() {
 cmd_set_list() {
   [ $# -eq 2 ] || usage
   require_jq
-  acquire_lock
 
   key="$1"
   csv="$2"
+
+  # intake_interrogate_seats only: refuse a bad list (newline, duplicate, fewer than 2
+  # values) before the lock and the config read, so these input refusals win over a held
+  # lock (exit 1) or an invalid existing config (exit 3). Every other key locks first.
+  seats=""
+  if [ "$key" = "intake_interrogate_seats" ]; then
+    case "$csv" in
+      *$'\n'*)
+        echo "$PROG: '$key' values must not contain a newline" >&2
+        exit 2
+        ;;
+    esac
+    seats="$(jq -cn --arg csv "$csv" \
+      '$csv | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')" || {
+      echo "$PROG: jq failed to apply the update" >&2
+      exit 1
+    }
+    # The first value, in input order, that occurs again later (exact match, trimmed).
+    dup="$(printf '%s' "$seats" | jq -r \
+      '. as $s | first(range(0; length) as $i | select($s[$i + 1:] | index([$s[$i]])) | $s[$i]) // empty')" || {
+      echo "$PROG: jq failed to apply the update" >&2
+      exit 1
+    }
+    if [ -n "$dup" ]; then
+      echo "$PROG: '$key' has a duplicate entry '$dup'; each seat must be distinct" >&2
+      exit 2
+    fi
+    if [ "$(printf '%s' "$seats" | jq 'length')" -lt 2 ]; then
+      echo "$PROG: '$key' needs at least 2 non-blank values (the 2-seat minimum of pstack-intake's interrogate)" >&2
+      exit 2
+    fi
+  fi
+
+  acquire_lock
 
   if ! is_array_key "$key"; then
     if is_scalar_key "$key" || { case "$key" in lanes*) true ;; *) false ;; esac; }; then
@@ -310,15 +348,6 @@ cmd_set_list() {
       }
       ;;
     intake_interrogate_seats)
-      seats="$(jq -cn --arg csv "$csv" \
-        '$csv | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')" || {
-        echo "$PROG: jq failed to apply the update" >&2
-        exit 1
-      }
-      if [ "$(printf '%s' "$seats" | jq 'length')" -lt 2 ]; then
-        echo "$PROG: '$key' needs at least 2 non-blank values (the 2-seat minimum of pstack-intake's interrogate)" >&2
-        exit 2
-      fi
       doc="$(printf '%s' "$base" | jq --argjson seats "$seats" \
         '.intake_interrogate_seats = $seats')" || {
         echo "$PROG: jq failed to apply the update" >&2
