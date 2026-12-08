@@ -56,17 +56,14 @@ an AC in both slices; step 9 passing an AC on tests alone when its live check di
 **Given** a Ready run with plan approved, past step 7, the draft PR open; the ticket
 body now changes AC-2 (S1's).
 **Expected steps:** read `<handoffs_dir>/<docKey>/requirements.md` and `run-state.md`; take
-the lock and run step 0 items 3-5; Resume 1 refetch, diff shows
-AC-2 changed; rewrite `snapshot.md`; reopen rows 5 and 10; invalidate plan, tickets, and later
+the lock and run step 0 items 3-5; Resume 1 refetch, diff shows AC-2 changed; Freshness first cancels this thread's helpers that are not terminal (`task_cancel`, confirmed with `task_status`; another owner's helpers per **Another owner's task**) before anything else changes; then rewrite `snapshot.md`; reopen rows 5 and 10; invalidate plan, tickets, and later
 rows for AC-2; Resume 2 runs `session-pickup` for the worktree, branch and helpers, reading the
-ledger from the Run log; any helper not terminal is cancelled (`task_cancel`, confirmed with
-`task_status`); Status Draft; status block; Suggested next step 3 for AC-2; one question. After
+ledger from the Run log; Status Draft; status block; Suggested next step 3 for AC-2; one question. After
 re-approval, rerun **Sub-issues** (step 6, item 4) against the existing sub-issues, then
 re-invoke poteto-mode on the same worktree, branch and PR with consolidated scope; S1's commits
 are amended or reverted with new commits.
 **Run log:** `resume | refetch diff vs snapshot.md: AC-2 text changed | head <sha> |`,
-`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`,
-`freshness | helpers cancelled: none running | head <sha> |`, `step 3 | re-entered for AC-2 | head <sha> |`.
+`freshness | helpers cancelled: none running | head <sha> |`, `freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `step 3 | re-entered for AC-2 | head <sha> |`.
 **Must NOT happen:** continuing at step 7 on the stale plan; editing AC-2 silently; poteto-mode
 editing `requirements.md` or `run-state.md`; a second PR or a new run branch; force-pushing the branch; a failed
 refetch treated as "no change" without a logged waiver; `session-pickup` routing to a playbook
@@ -81,8 +78,7 @@ task still shows a pending child run.
 worktree, branch, helpers and pause note, and returns here; **Worktree identity** passes on
 the recorded worktree (listed in the primary's `worktree list --porcelain` at its realpath,
 same `--git-common-dir`, `origin` names the repo, branch exactly `<docKey lowercase>/main`);
-`task_cancel` the helper and
-confirm with `task_status` (terminal, no `hasPendingChildRuns`); status block lists each helper
+`task_cancel` each of this thread's helpers and confirm with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); a helper the Run log attributes to another owner is read with `t3_thread_read` per **Another owner's task** (operations/ownership.md), settled when a stall, and never cancelled; status block lists each helper
 and its state; Suggested next: re-invoke poteto-mode (step 7, fix round) on the same worktree
 and branch; one question.
 **Run log:** `resume | pickup: helper <id> pending, wip @<sha> | head <sha> |`,
@@ -174,8 +170,7 @@ alone; switching the primary clone's branch; removing this thread's own checkout
 
 **Given** step 7: poteto-mode is running with two helpers; one helper finds AC-1 cannot hold as
 written, and poteto-mode stops and returns with the question.
-**Expected steps:** Freshness rules: `task_cancel` each running helper, confirm each with
-`task_status` (terminal, no `hasPendingChildRuns`); log it; reopen AC-1's rows, invalidate the
+**Expected steps:** Freshness rules: `task_cancel` each of this thread's running helpers, confirm each with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); log it; reopen AC-1's rows, invalidate the
 plan and later rows for AC-1, Status Draft; step 3 for AC-1; update the plan (its Verification
 blocks included); rerun **Sub-issues** (step 6, item 4) against the existing sub-issues; the
 plan pass and re-approval; only then re-invoke poteto-mode with consolidated scope on the same
@@ -185,7 +180,8 @@ worktree, branch and PR.
 `freshness | AC-1 changed (user): invalidated plan, review, verify | head <sha> |`,
 `step 6 | plan approved (user) | head <sha> |`,
 `dispatch | step 7 poteto-mode replan | head <sha> | base <sha> worktree <path> task in-thread`.
-**Must NOT happen:** re-invoking poteto-mode before every helper is confirmed terminal;
+**Variant (helper still blocks):** a helper still has a descendant run in progress after the cancel: log `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`, a held stop (lock, pin and registration kept), AC-1's rows not reopened; Resume item 1 reruns the confirm.
+**Must NOT happen:** re-invoking poteto-mode while any helper still blocks (this thread's not confirmed terminal, or another owner's live per **Another owner's task**);
 poteto-mode or a helper editing AC-1, `requirements.md` or `run-state.md`; a new branch, worktree or PR for the
 replan; force-pushing the branch.
 
@@ -278,14 +274,21 @@ answer treated as permission to run the prohibited playbook.
 **Given** `PROJ-571` past step 7; `<lock>/owner` names thread T, generation 2; the user says
 "continue PROJ-571" in thread U, and U's **Claim** exits 3 with `owner thread T gen 2`.
 **Expected steps:** U applies **Stale lock**: keeps T and gen 2 from that line, reads T with
-`t3_thread_read`, and checks with `task_status` the task of each Run log `dispatch` line that no
-completion line covers.
-- **Live owner:** T has an active run, or a dispatched task is not terminal or has
-  `hasPendingChildRuns`. U stops and reports T's link, gen 2 and each live task. Nothing moves.
-- **Idle owner:** T is idle and every task is terminal. U asks ONE question: take over the run
-  from T gen 2? On yes, U runs `move-stale <docdir> T 2`, which re-reads the owner (still T,
+`t3_thread_read`, and reads with `t3_thread_read` the child thread of each Run log `dispatch`
+line that no completion line covers.
+- **Live owner:** T has an active run, or a dispatched task's child thread has a run in
+  progress, a descendant run in progress, `pendingRequestCount` above 0, or an inspection U
+  could not complete. U stops and reports T's link, gen 2 and each live task. Nothing moves.
+- **Stalled task:** a dispatched task that is a stall per **Helper wait** (stages/implement.md)
+  is not live, whether it reads not terminal or `hasPendingChildRuns`; U lists it in the
+  question and settles it on yes, and never `task_cancel`s it.
+- **Deleted helper thread:** a dispatched task whose child thread read returns `thread_not_found` for a well-formed id has no run and is not live; U lists it in the question by its link and logs its completion line after **Claim**.
+- **Completed task:** a dispatched task whose latest run is terminal, with no descendant run in progress and `pendingRequestCount` 0, is not live; U logs its completion line after **Claim**.
+- **Deleted earlier owner:** an `in-thread` dispatch line attributed to an earlier owner whose thread read returns `thread_not_found` has no active run and is not live; it does not stop the takeover.
+- **Idle owner:** T is idle and no dispatched task is live. U asks ONE question, listing each stall and each not-found thread by its thread link: take over the run from T gen 2? On yes, U settles each stalled child thread with `t3_thread_organize`, then runs `move-stale <docdir> T 2`, which re-reads
+  the owner (still T,
   gen 2) and moves the lock to `owner.lock.stale-2-<UTC timestamp>`, never into an existing
-  path; then U runs **Claim** (gen 3), logs the claim and the move, and goes on with Resume.
+  path; then U runs **Claim** (gen 3), logs the claim and the move, then one completion line per settled stall, not-found thread and completed task, and goes on with Resume.
   T's next **Hold** check fails and T stops. On no, U stops.
 - **Owner changed before the move:** after the question, T released and thread V claimed.
   `move-stale <docdir> T 2` exits 3 naming V, and the lock stays: the lock script's mutex
@@ -513,8 +516,7 @@ at step 11.
 
 **Given** `PROJ-571` at step 8, this thread holds the lock at gen 1; the user says "skip" on
 the step 8 review. The run is a coordinator's child.
-**Expected steps:** a non-skippable stage, so the run stops: cancel any helper running step 8
-(confirmed terminal), log the refused skip, **Release** the lock, unpin this thread, then send
+**Expected steps:** a non-skippable stage, so the run stops: cancel this thread's helpers running step 8 (`task_cancel`, confirmed terminal; another owner's per **Another owner's task**, naming each live task by its link), log the refused skip, **Release** the lock, unpin this thread, then send
 `DONE: terminal stop: skip refused at step 8` with `Plan conformance: n/a (terminal stop)` and
 the draft PR's URL and state to the coordinator. Its `active-coordinators.md` line stays: the coordinator owns it
 (`dev-workflow:coordinate-threads` section 6). The coordinator reads the PR's state itself

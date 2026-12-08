@@ -14,9 +14,8 @@ trailer `Slice: S<id>` of the slice in progress. After it returns, append
 ## Cancel
 
 On "cancel": stop. A thread that does not hold the **Owner lock** claims it first
-(**Takeover**, operations/ownership.md). Cancel every recorded poteto-mode helper and delegate,
-and any task this thread started that the Run log does not list yet, with `task_cancel`, and
-confirm each with `task_status` (terminal, no `hasPendingChildRuns`). Set `run-state.md`'s
+(**Takeover**, operations/ownership.md). Cancel, with `task_cancel`, each of this thread's recorded poteto-mode helpers and delegates (the tasks the Run log attributes to it) and any task this thread started that the Run log does not list yet, and confirm each with `task_status` (terminal; a task that still reads not terminal or shows `hasPendingChildRuns` is checked per **Helper wait** (stages/implement.md): a stall does not block once cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks); another owner's task is handled per **Another owner's task** (operations/ownership.md), never cancelled..
+A task that still blocks does not stop Cancel: it is named as pending work in the report, by its link, and is not re-checked. Set `run-state.md`'s
 Status Cancelled and log
 `<date time> | cancel | cancelled at step <n> | head <sha> | dirty: <paths or none>`, with
 `git -C <worktree> status --porcelain` for the paths. Offer, each with Skip, to close any draft
@@ -24,8 +23,7 @@ PR, to close the open sub-issues (and a Jira item's GitHub parent), and to comme
 ticket. Report what was written. A coordinator's child names the PR with its state after
 these offers (`CLOSED` once the draft is closed) in its `DONE: terminal stop:`; its coordinator
 keeps that PR unaccepted and cleans it up by state (`dev-workflow:coordinate-threads` section 6,
-Closed unmerged). Say "nothing is pending" only when every helper is confirmed
-terminal; otherwise name the pending work. Then stop as a terminal stop (step 0): deregister,
+Closed unmerged). Say "nothing is pending" only when no task blocks; otherwise name the pending work. Then stop as a terminal stop (step 0): deregister,
 and **Release** the lock last, after every write above. A Cancelled run is never revived
 silently: resume asks explicitly (revive it, resetting Status to Draft and logging it, or start
 over). Reviving applies the same reconciliation as **Start over** to the existing run branch,

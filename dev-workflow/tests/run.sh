@@ -984,13 +984,13 @@ prb_chk "AC-7" "$prb_row" 'pr-body.md'
 prb_chk "AC-7" "$prb_row" 'Adapted from mattpocock/skills (MIT'
 prb_ac_done "AC-7 README opening-pull-requests row mentions the template and the adaptation credit"
 
-# AC-8: version 0.2.27 in the plugin manifest and the dev-workflow marketplace entry.
+# AC-8: version 0.2.28 in the plugin manifest and the dev-workflow marketplace entry.
 if python3 - "$ROOT/.claude-plugin/plugin.json" "$ROOT/../.claude-plugin/marketplace.json" <<'PY'
 import json, sys
 plugin = json.load(open(sys.argv[1]))
 market = json.load(open(sys.argv[2]))
 entry = [p for p in market["plugins"] if p.get("name") == "dev-workflow"]
-ok = plugin.get("version") == "0.2.27" and len(entry) == 1 and entry[0].get("version") == "0.2.27"
+ok = plugin.get("version") == "0.2.28" and len(entry) == 1 and entry[0].get("version") == "0.2.28"
 if not ok:
     print("plugin.json=%s marketplace=%s" % (plugin.get("version"), [e.get("version") for e in entry]))
 sys.exit(0 if ok else 1)
@@ -998,9 +998,9 @@ PY
 then
   :
 else
-  pfail "AC-8: dev-workflow version is not 0.2.27 in both plugin.json and marketplace.json"
+  pfail "AC-8: dev-workflow version is not 0.2.28 in both plugin.json and marketplace.json"
 fi
-prb_ac_done "AC-8 dev-workflow is 0.2.27 in plugin.json and marketplace.json"
+prb_ac_done "AC-8 dev-workflow is 0.2.28 in plugin.json and marketplace.json"
 
 echo "== setting-up-project-boards agent docs =="
 # Static structure checks only (NFR-4). Local counters, same convention as the PR-body section.
@@ -1628,6 +1628,131 @@ for f in "$SW_COO" "$SW_INT/SKILL.md" "$SW_INT/stages/implement.md"; do
   if grep -qiE 'empty subagents? (is|are) (caused|created) by' "$f"; then fail "#79: $f states a cause for the empty subagents"; fi
 done
 echo "ok: stalled-child wake asserts ran (#79)"
+
+echo "== stalled child exempt from the remaining blocking checks (#82) =="
+# Every rule that treats a non-terminal task or `hasPendingChildRuns` as blocking points at the
+# Helper wait stall test (stages/implement.md). Each rule sentence is pinned whole, with its
+# still-blocking conditions, on the whitespace-joined file; the bare old blocking phrases must be gone.
+SX_CLO="$PIR_CLO"
+SX_VAL="$PIR_VAL"
+SX_INT="$(pir_load "$PIR_DIR/operations/interruption.md")"
+SX_OWN="$(pir_load "$PIR_DIR/operations/ownership.md")"
+SX_RES="$(pir_load "$PIR_DIR/operations/resume.md")"
+SX_SKL="$(pir_load "$PIR_DIR/SKILL.md")"
+SX_SCN="$PIR_SCN"
+sx_has() { # <AC> <file label> <joined content> <phrase>
+  printf '%s\n' "$3" | grep -qF -- "$4" || fail "#82 $1: $2 missing '$4'"
+}
+sx_not() { # <AC> <file label> <joined content> <phrase>
+  if printf '%s\n' "$3" | grep -qF -- "$4"; then fail "#82 $1: $2 must not say '$4'"; fi
+}
+# AC-1: close.md step 12 Running rule.
+sx_has "AC-1" close.md "$SX_CLO" 'A descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete keeps it Running.'
+sx_not "AC-1" close.md "$SX_CLO" 'is not terminal, or shows `hasPendingChildRuns`.'
+# AC-2 and AC-3: the helper-cancel confirm in Freshness and in Cancel.
+sx_not "AC-2" validate.md "$SX_VAL" '(terminal, no `hasPendingChildRuns`)'
+sx_not "AC-3" interruption.md "$SX_INT" '(terminal, no `hasPendingChildRuns`)'
+# AC-4: Stale lock reads each child thread, treats a stall as not live, settles it on yes.
+sx_not "AC-4" ownership.md "$SX_OWN" 'Check with `task_status`'
+sx_not "AC-4" ownership.md "$SX_OWN" 'is not terminal or has `hasPendingChildRuns`, stop'
+sx_has "AC-4" ownership.md "$SX_OWN" 'On yes: 1. Settle each stalled child thread with `t3_thread_organize` (action `settle`, that `threadId`), before `move-stale`.'
+sx_has "AC-4" ownership.md "$SX_OWN" '2. `<lock script> move-stale <docdir> <T'"'"'s id> <n>`'
+# AC-5: scenarios.md lines 85, 178 (confirm), 283-285 (scenario 13).
+SX_SCCONF='(terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks)'
+sx_not "AC-5" scenarios.md "$SX_SCN" '(terminal, no `hasPendingChildRuns`)'
+sx_has "AC-5" "scenarios.md 13" "$SX_SCN" 'reads T with `t3_thread_read`, and reads with `t3_thread_read` the child thread of each Run log `dispatch` line that no completion line covers'
+sx_not "AC-5" "scenarios.md 13" "$SX_SCN" 'checks with `task_status` the task of each Run log'
+sx_has "AC-5" "scenarios.md 13" "$SX_SCN" '- **Live owner:** T has an active run, or a dispatched task'"'"'s child thread has a run in progress, a descendant run in progress, `pendingRequestCount` above 0, or an inspection U could not complete. U stops and reports T'"'"'s link, gen 2 and each live task. Nothing moves.'
+sx_has "AC-5" "scenarios.md 13" "$SX_SCN" '- **Stalled task:** a dispatched task that is a stall per **Helper wait** (stages/implement.md) is not live, whether it reads not terminal or `hasPendingChildRuns`; U lists it in the question and settles it on yes, and never `task_cancel`s it.'
+sx_not "AC-5" "scenarios.md 13" "$SX_SCN" 'T is idle and every task is terminal'
+sx_has "AC-8" ownership.md "$SX_OWN" '**Another owner'"'"'s task.** close.md **Running**, validate.md Freshness, interruption.md **Cancel**, resume.md, SKILL.md'"'"'s refused skip, **Stale lock** and **Takeover** apply this one rule to a recorded task.' # O1
+sx_has "AC-8" ownership.md "$SX_OWN" '**Attribution:** a recorded task belongs to the thread named on the nearest `owner | claimed gen <n>` line above its `dispatch` line in the Run log, by file position, never by timestamp; with no claim line above it, it belongs to another owner.' # O2
+sx_has "AC-8" ownership.md "$SX_OWN" 'A task attributed to another thread is another owner'"'"'s task; so is a task of this thread whose `task_status` returned `task_not_found`, which this thread does not `task_status` again.' # O3
+sx_has "AC-8" ownership.md "$SX_OWN" 'This thread never `task_status`es or `task_cancel`s another owner'"'"'s task.' # O4
+sx_has "AC-8" ownership.md "$SX_OWN" '**Line shapes:** an `in-thread` line is the attributed thread'"'"'s own run, judged only by whether that thread has an active run (`t3_thread_read` that thread), never by the id or **Coverage** rules; its helpers are their own `step 7 poteto-mode helper` dispatch lines (SKILL.md, **Pre-dispatch record**), each checked on its own.' # O5
+sx_has "AC-8" ownership.md "$SX_OWN" '`thread_not_found` on the attributed thread (its id from its `owner | claimed gen <n>` line) or a thread that reads idle means no active run, so the line is not live; any other read error is live.' # O5b
+sx_has "AC-8" ownership.md "$SX_OWN" 'An `in-thread` line attributed to the checking thread itself is not live: its run is the one checking.' # O5c
+sx_has "AC-8" ownership.md "$SX_OWN" 'A line whose task field is `agent (Agent lane)` (a native Agent subagent, living inside its thread'"'"'s session) is judged like an `in-thread` line.' # O6a
+sx_has "AC-8" ownership.md "$SX_OWN" 'For every other line, task ids come from the line itself; only a placeholder line whose task field says they are in the next line (`(id in next line)`, `(ids in next line)` or `pending-id (see next line)`) takes them from the following `started` or `not started` dispatch line, never from a later unrelated dispatch line; an id must match `node:delegated-task:<x>` exactly; such a line with no resolvable id is an incomplete inspection and live.' # O6
+sx_has "AC-8" ownership.md "$SX_OWN" 'When a delegate this thread dispatched did not start, this thread logs `<date time> | dispatch | step <n> <delegate> <scope> not started | head <sha> | tasks: none`; that line resolves its placeholder line to no task, and neither line is checked.' # O6c
+sx_has "AC-8" ownership.md "$SX_OWN" '**Coverage:** a task that a later completion line naming its id already covers is skipped.' # O7
+sx_has "AC-8" ownership.md "$SX_OWN" '**Check:** read its child thread with `t3_thread_read` (`node:delegated-task:<x>` is thread `thread:delegated-task:<x>`) and apply only **Helper wait**'"'"'s stall test (stages/implement.md), never its remedy: another owner'"'"'s task is never `task_cancel`ed or confirmed with `task_status`.' # O8
+sx_has "AC-8" ownership.md "$SX_OWN" 'The check classifies each task and settles a stall as below; the calling rule acts on the other outcomes as it says.' # O9
+sx_has "AC-8" ownership.md "$SX_OWN" 'A stall is not live; the check settles it at once with `t3_thread_organize` (action `settle`, that `threadId`), except under **Stale lock**, which settles only on yes (its on-yes item 1).' # O10
+sx_has "AC-8" ownership.md "$SX_OWN" '`thread_not_found` for a well-formed id is no run, not live.' # O11
+sx_has "AC-8" ownership.md "$SX_OWN" 'A latest run that is terminal, with no descendant run in progress and `pendingRequestCount` 0, is completed, not live.' # O12
+sx_has "AC-8" ownership.md "$SX_OWN" 'Anything else (a run in progress, a descendant run in progress, `pendingRequestCount` above 0, any other read error or an incomplete inspection) is live: it is never cancelled or interrupted, and only its owner thread may cancel it.' # O13
+sx_has "AC-8" ownership.md "$SX_OWN" 'The calling rule keeps, blocks or names a live task, reports its link, and re-checks it as that rule says: close.md **Running** after the **Helper wait** interval; Freshness at the next Resume (resume.md item 1); resume.md'"'"'s interrupted-run rule at the next Resume; SKILL.md'"'"'s refused skip names it in the stop report (Resume restarts at that stage); **Stale lock** at its next try; **Takeover** at the next drain check of the old thread; **Cancel** names it and does not re-check.' # O14
+sx_has "AC-8" ownership.md "$SX_OWN" '**Completion line:** each not-live outcome is logged under **Hold** as `<date time> | step <n> | <task id> covered: <settled stall | thread not found | completed> | head <sha> |`, where `<n>` is the step of the Run log'"'"'s last `step <n>` line.' # O15
+sx_has "AC-8" ownership.md "$SX_OWN" 'A `settled stall` line is logged only after the settle returns without error; when the settle fails, the stall stays not live but uncovered, and the next check reads it again.' # O15b
+sx_has "AC-4" ownership.md "$SX_OWN" '2. Apply **Another owner'"'"'s task** (below) to every Run log `dispatch` line, whoever it is attributed to, for inspection only: U reads each with `t3_thread_read`, never `task_status`es or `task_cancel`s any of them, settles nothing before the question, and logs nothing before **Claim**.' # SL1
+sx_has "AC-4" ownership.md "$SX_OWN" 'When T has an active run, or **Another owner'"'"'s task** finds a dispatched task live (a run in progress, a descendant run in progress, `pendingRequestCount` above 0, or any other read error or incomplete inspection), stop: report the owner (its link and generation) and each live task by its link. Never take over.' # SL2
+sx_has "AC-4" ownership.md "$SX_OWN" 'A stall, a `thread_not_found` thread and a completed task are not live, whatever the status reads (not terminal or `hasPendingChildRuns`); U never `task_status`es or `task_cancel`s T'"'"'s tasks.' # SL3
+sx_has "AC-4" ownership.md "$SX_OWN" 'Otherwise ask ONE question, listing each stall and each not-found thread by its thread link: take over the run from <T'"'"'s link> gen <n> ("unknown owner" for `owner unknown`)?' # SL4
+# guard: unchanged text, not red-first; proven by M13
+sx_has "AC-4" ownership.md "$SX_OWN" 'On anything but yes, stop.' # SL5
+sx_has "AC-4" ownership.md "$SX_OWN" 'Report that owner and stop, a terminal stop with no lock (step 0); U writes nothing.' # SL6
+sx_has "AC-4" ownership.md "$SX_OWN" '3. **Claim**, and log `owner | stale lock moved to <dest> (user) | head <sha> | owner <T'"'"'s link or unknown> gen <n or unknown>`, then one completion line (**Another owner'"'"'s task**) per settled stall, not-found thread and completed task, so later stages treat those dispatch lines as covered.' # SL7
+sx_has "AC-2" ownership.md "$SX_OWN" '**Start over**, **Pausing** and a held Freshness stop (stages/validate.md) keep the lock.' # L1
+sx_has "AC-8" ownership.md "$SX_OWN" 'For the old thread'"'"'s `delegate_task` children, apply **Another owner'"'"'s task** instead of that step'"'"'s `task_status` drain check.' # T1
+sx_has "AC-8" ownership.md "$SX_OWN" 'A child that rule finds live keeps the old thread undrained: this thread never runs `t3-delete-thread` on the old thread while it has a live child, reports the child'"'"'s link, and re-checks it at the next drain check.' # T2
+sx_has "AC-1" close.md "$SX_CLO" '**Running:** for a task the Run log attributes to this thread (**Another owner'"'"'s task**, operations/ownership.md), its `task_status` is not terminal, or shows `hasPendingChildRuns`, unless the task is a stall per **Helper wait** (stages/implement.md): read it, `task_cancel` it, and confirm with `task_status` that it is terminal; the entry is then judged on the rules below.' # C1
+sx_has "AC-1" close.md "$SX_CLO" 'Another owner'"'"'s task is handled per **Another owner'"'"'s task** (operations/ownership.md): a settled stall, a `thread_not_found` thread or a completed task is not kept Running, and a live one keeps it Running and is checked again after the **Helper wait** interval.' # C3
+sx_has "AC-1" close.md "$SX_CLO" 'A task a completion line already covers is skipped.' # C4
+sx_has "AC-1" close.md "$SX_CLO" 'An `in-thread` entry is judged per **Line shapes** (**Another owner'"'"'s task**, operations/ownership.md), never by `task_status`.' # C5
+sx_has "AC-2" validate.md "$SX_VAL" 'A requirements change (refetch diff, user edit, AC mismatch, poteto-mode stopping for scope) reopens nothing until its helpers are handled: past step 7, first cancel and confirm them, before any checklist row, `requirements.md`, the plan or the snapshot changes:' # V1
+sx_has "AC-2" validate.md "$SX_VAL" '`task_cancel` each of this thread'"'"'s tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet, and confirm each with `task_status` (terminal; a task that still reads not terminal or shows `hasPendingChildRuns` is checked per **Helper wait** (stages/implement.md): a stall does not block once cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks).' # V2
+sx_has "AC-2" validate.md "$SX_VAL" 'Another owner'"'"'s task is never `task_cancel`ed or `task_status`ed here: it is handled per **Another owner'"'"'s task** (operations/ownership.md).' # V3
+sx_has "AC-2" validate.md "$SX_VAL" 'When a task still blocks (this thread'"'"'s task that the confirm above does not pass, or another owner'"'"'s task that **Another owner'"'"'s task** finds live), stop the requirements change: log `freshness | requirements change blocked by <task ids> | head <sha> | trigger <kind>: <AC ids>` (`<kind>` one of `refetch diff`, `user edit`, `AC mismatch`, `poteto-mode scope stop`), report each task by its link, and hold: a held stop keeps the **Owner lock**, the pin and the registration (not a terminal stop), and a coordinator'"'"'s child sends `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`.' # V4
+sx_has "AC-2" validate.md "$SX_VAL" 'The snapshot is not rewritten and no row reopens until the confirm passes; Resume item 1 reruns the confirm while that `blocked by` line has no later `freshness | helpers cancelled` line (operations/resume.md).' # V5
+sx_has "AC-2" validate.md "$SX_VAL" 'Once no task blocks, log `freshness | helpers cancelled: <task ids> | head <sha> |` (past step 7 only); then reopen the affected checklist rows and invalidate the plan, tickets, and every later row for the affected AC.' # V6
+sx_has "AC-2" resume.md "$SX_RES" 'On a diff, apply **Freshness rules** (stages/validate.md); rewrite the snapshot only after its helper confirm passes.' # R1
+sx_has "AC-2" resume.md "$SX_RES" 'Before the refetch, while the Run log has a `freshness | requirements change blocked by` line with no later `freshness | helpers cancelled` line, rerun validate.md'"'"'s helper confirm (no ticket diff needed).' # R2
+sx_has "AC-2" resume.md "$SX_RES" 'When it passes, log `freshness | helpers cancelled: <task ids> | head <sha> |` and continue **Freshness rules** after the confirm (reopen rows, then update `requirements.md`) for the change the line'"'"'s `trigger` field names; when the line has no readable `trigger` field, ask the user which change it was.' # R3
+sx_has "AC-2" resume.md "$SX_RES" 'While a task still blocks, hold again as validate.md'"'"'s Freshness says and report each task by its link.' # R4
+sx_has "AC-8" resume.md "$SX_RES" 'past step 7, each recorded helper'"'"'s task id and state: `task_status` for a task the Run log attributes to this thread, and its child thread'"'"'s state (`t3_thread_read`) for another owner'"'"'s task (**Another owner'"'"'s task**, operations/ownership.md).' # R5
+sx_has "AC-8" resume.md "$SX_RES" 'An interrupted poteto-mode run is not trusted: `task_cancel` each of this thread'"'"'s recorded helpers that is not terminal and confirm with `task_status` (a stall per **Helper wait** (stages/implement.md) is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks); handle every other recorded helper per **Another owner'"'"'s task** (operations/ownership.md).' # R6
+sx_has "AC-8" resume.md "$SX_RES" 'When any task still blocks or is live, stop before re-invoking poteto-mode and report each by its link, a held stop: the lock is kept and the next Resume reruns this rule; otherwise re-invoke poteto-mode (step 7; **Delivery choice** picks its Delivery line) with consolidated scope.' # R7
+sx_has "AC-3" interruption.md "$SX_INT" 'Cancel, with `task_cancel`, each of this thread'"'"'s recorded poteto-mode helpers and delegates (the tasks the Run log attributes to it) and any task this thread started that the Run log does not list yet, and confirm each with `task_status` (terminal; a task that still reads not terminal or shows `hasPendingChildRuns` is checked per **Helper wait** (stages/implement.md): a stall does not block once cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks); another owner'"'"'s task is handled per **Another owner'"'"'s task** (operations/ownership.md), never cancelled.' # I1
+sx_has "AC-3" interruption.md "$SX_INT" 'A task that still blocks does not stop Cancel: it is named as pending work in the report, by its link, and is not re-checked.' # I2
+sx_has "AC-3" interruption.md "$SX_INT" 'Say "nothing is pending" only when no task blocks; otherwise name the pending work.' # I3
+sx_has "AC-8" SKILL.md "$SX_SKL" '`task_cancel` this thread'"'"'s tasks running that stage (the tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet; confirmed terminal per **Helper wait**, stages/implement.md), handle the rest per **Another owner'"'"'s task** (operations/ownership.md), naming each live task by its link, and deregister and release (step 0).' # K1
+sx_has "AC-5" scenarios.md "$SX_SCN" 'diff shows AC-2 changed; Freshness first cancels this thread'"'"'s helpers that are not terminal (`task_cancel`, confirmed with `task_status`; another owner'"'"'s helpers per **Another owner'"'"'s task**) before anything else changes; then rewrite `snapshot.md`; reopen rows 5 and 10;' # N-3a
+sx_has "AC-5" scenarios.md "$SX_SCN" '`freshness | helpers cancelled: none running | head <sha> |`, `freshness | invalidated plan, review, verify (AC-2) | head <sha> |`' # N-3b
+sx_has "AC-5" scenarios.md "$SX_SCN" '`task_cancel` each of this thread'"'"'s helpers and confirm with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); a helper the Run log attributes to another owner is read with `t3_thread_read` per **Another owner'"'"'s task** (operations/ownership.md), settled when a stall, and never cancelled; status block lists each helper' # N-4
+sx_has "AC-5" scenarios.md "$SX_SCN" 'Freshness rules: `task_cancel` each of this thread'"'"'s running helpers, confirm each with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); log it; reopen AC-1'"'"'s rows' # N-9a
+sx_has "AC-5" scenarios.md "$SX_SCN" '**Variant (helper still blocks):** a helper still has a descendant run in progress after the cancel: log `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`, a held stop (lock, pin and registration kept), AC-1'"'"'s rows not reopened; Resume item 1 reruns the confirm.' # N-9b
+sx_has "AC-5" scenarios.md "$SX_SCN" 're-invoking poteto-mode while any helper still blocks (this thread'"'"'s not confirmed terminal, or another owner'"'"'s live per **Another owner'"'"'s task**);' # N-9c
+sx_has "AC-5" scenarios.md "$SX_SCN" '- **Deleted helper thread:** a dispatched task whose child thread read returns `thread_not_found` for a well-formed id has no run and is not live; U lists it in the question by its link and logs its completion line after **Claim**.' # N-13a
+sx_has "AC-5" scenarios.md "$SX_SCN" '- **Completed task:** a dispatched task whose latest run is terminal, with no descendant run in progress and `pendingRequestCount` 0, is not live; U logs its completion line after **Claim**.' # N-13b
+sx_has "AC-5" scenarios.md "$SX_SCN" '- **Deleted earlier owner:** an `in-thread` dispatch line attributed to an earlier owner whose thread read returns `thread_not_found` has no active run and is not live; it does not stop the takeover.' # N-13d
+sx_has "AC-5" scenarios.md "$SX_SCN" '- **Idle owner:** T is idle and no dispatched task is live. U asks ONE question, listing each stall and each not-found thread by its thread link: take over the run from T gen 2? On yes, U settles each stalled child thread with `t3_thread_organize`, then runs `move-stale <docdir> T 2`,' # N-13c-1
+sx_has "AC-5" scenarios.md "$SX_SCN" 'then U runs **Claim** (gen 3), logs the claim and the move, then one completion line per settled stall, not-found thread and completed task, and goes on with Resume.' # N-13c-2
+sx_has "AC-5" scenarios.md "$SX_SCN" 'cancel this thread'"'"'s helpers running step 8 (`task_cancel`, confirmed terminal; another owner'"'"'s per **Another owner'"'"'s task**, naming each live task by its link)' # N-22
+sx_not "AC-2" validate.md "$SX_VAL" '`task_cancel` each recorded or reported task' # X1
+sx_not "AC-2" validate.md "$SX_VAL" 'reopens the affected checklist rows and invalidates the plan, tickets, and every later row for the affected AC. Past step 7, first cancel' # X2
+sx_not "AC-3" interruption.md "$SX_INT" 'Cancel every recorded poteto-mode helper and delegate' # X3
+sx_not "AC-3" interruption.md "$SX_INT" 'Say "nothing is pending" only when every helper is confirmed terminal' # X4
+sx_not "AC-8" SKILL.md "$SX_SKL" 'cancel any helper running that stage' # X5
+sx_not "AC-8" resume.md "$SX_RES" 'each recorded helper'"'"'s task id and `task_status`' # X6
+sx_not "AC-8" resume.md "$SX_RES" '`task_cancel` each recorded helper that is not terminal' # X7
+sx_not "AC-2" resume.md "$SX_RES" 'apply **Freshness rules** (stages/validate.md) and rewrite the snapshot' # X8
+sx_not "AC-5" scenarios.md "$SX_SCN" 'any helper not terminal is cancelled' # X9
+sx_not "AC-5" scenarios.md "$SX_SCN" 'AC-2 changed; rewrite `snapshot.md`' # X10
+sx_not "AC-5" scenarios.md "$SX_SCN" '`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `freshness | helpers cancelled: none running | head <sha> |`' # X11
+sx_not "AC-5" scenarios.md "$SX_SCN" '`task_cancel` each running helper' # X12
+sx_not "AC-5" scenarios.md "$SX_SCN" 'cancel any helper running step 8' # X13
+sx_not "AC-4" ownership.md "$SX_OWN" '`in-thread` ones are T'"'"'s own run' # X14
+sx_not "AC-4" ownership.md "$SX_OWN" 'When T has an active run, or any of those child threads has a run in progress' # X15
+sx_not "AC-4" ownership.md "$SX_OWN" 'U never `task_cancel`s T'"'"'s tasks.' # X16
+sx_not "AC-4" ownership.md "$SX_OWN" 'Otherwise ask ONE question, listing each stall by its thread link:' # X17
+sx_not "AC-2" ownership.md "$SX_OWN" '**Start over** and **Pausing** keep the lock.' # X18
+sx_not "AC-1" close.md "$SX_CLO" '**Running:** its task'"'"'s `task_status` is not terminal' # X19
+sx_not "AC-5" scenarios.md "$SX_SCN" 'U asks ONE question, listing each stall by its thread link:' # X20
+sx_not "AC-5" scenarios.md "$SX_SCN" 'logs the claim and the move, and goes on with Resume' # X21
+sx_not "AC-5" scenarios.md "$SX_SCN" '`task_cancel` the helper and confirm with `task_status`' # X22
+sx_not "AC-5" scenarios.md "$SX_SCN" 'before every helper is confirmed terminal' # X23
+echo "ok: stall-exemption asserts ran (#82)"
 
 echo "== Result =="
 if [ "$FAIL" -ne 0 ]; then
