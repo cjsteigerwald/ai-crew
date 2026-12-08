@@ -1752,6 +1752,15 @@ sx_not "AC-5" scenarios.md "$SX_SCN" 'U asks ONE question, listing each stall by
 sx_not "AC-5" scenarios.md "$SX_SCN" 'logs the claim and the move, and goes on with Resume' # X21
 sx_not "AC-5" scenarios.md "$SX_SCN" '`task_cancel` the helper and confirm with `task_status`' # X22
 sx_not "AC-5" scenarios.md "$SX_SCN" 'before every helper is confirmed terminal' # X23
+# #85: deferred low findings L1-L4 and R2 of #82.
+sx_has "AC-1" ownership.md "$SX_OWN" 'An `in-thread` line (or an `agent (Agent lane)` line, judged like one) with no `owner | claimed gen <n>` line above it has no attributed thread to read and is not live (only a run older than the owner lock has such a line).' # N85-L1
+sx_has "AC-3" ownership.md "$SX_OWN" '**Start over**, **Pausing**, a held Freshness stop (stages/validate.md) and an interrupted run'"'"'s held stop (operations/resume.md) keep the lock.' # N85-L3a
+sx_has "AC-3" resume.md "$SX_RES" 'a held stop: the lock is kept, the next Resume reruns this rule, and a coordinator'"'"'s child sends `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`; otherwise re-invoke poteto-mode' # N85-L3b
+sx_has "AC-4" validate.md "$SX_VAL" 'When `<kind>` is `refetch diff`, also write the blocked fetch (primary and Equivalents, same format as `snapshot.md`) to `<handoffs_dir>/<docKey>/snapshot.blocked.md`; `snapshot.md` stays the comparison base until the confirm passes.' # N85-L4a
+sx_has "AC-4" resume.md "$SX_RES" 'When the line'"'"'s trigger is `refetch diff` and `<handoffs_dir>/<docKey>/snapshot.blocked.md` exists, run **Freshness rules** for that change against it, then rewrite `snapshot.md` (and the Fetched snapshot) from it and remove it, before the refetch;' # N85-L4b
+sx_has "AC-4" resume.md "$SX_RES" 'so the held change is not logged a second time, while a change made after the hold still shows as its own refetch diff and gets its own Freshness pass.' # N85-L4c
+sx_has "AC-4" resume.md "$SX_RES" 'When the trigger is `refetch diff` and `snapshot.blocked.md` is missing (a run held before this rule), refetch and diff against `snapshot.md` as below; the change may then be logged twice, which is safe.' # N85-L4d
+sx_has "AC-5" resume.md "$SX_RES" 'While that line stands, re-check each blocking task that belongs to another owner per **Another owner'"'"'s task** (operations/ownership.md), never with `task_status` or `task_cancel`, and log a completion line for each not-live outcome.' # N85-R2
 echo "ok: stall-exemption asserts ran (#82)"
 
 echo "== Result =="
