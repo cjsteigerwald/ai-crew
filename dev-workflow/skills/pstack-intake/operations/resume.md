@@ -27,11 +27,11 @@ operations/ownership.md) and run step 0 items 3-5 (credentials, default branch, 
 rewritten) before item 1.
 
 1. Before the refetch, while the Run log has a `freshness | requirements change blocked by` line with no later `freshness | helpers cancelled` line, rerun validate.md's helper confirm (no ticket diff needed).
-   When it passes, log `freshness | helpers cancelled: <task ids> | head <sha> |` and continue **Freshness rules** after the confirm (reopen rows, then update `requirements.md`) for the change the line's `trigger` field names; when the line has no readable `trigger` field, ask the user which change it was.
-   When the line's trigger is `refetch diff` and `<handoffs_dir>/<docKey>/snapshot.blocked.md` exists, run **Freshness rules** for that change against it, then rewrite `snapshot.md` (and the Fetched snapshot) from it and remove it, before the refetch; the refetch then diffs against the rebuilt snapshot, so the held change is not logged a second time, while a change made after the hold still shows as its own refetch diff and gets its own Freshness pass.
+   When it passes and the line's trigger is `refetch diff` and `<handoffs_dir>/<docKey>/snapshot.blocked.md` exists, first rewrite `snapshot.md` (and the Fetched snapshot) from it and remove it, before the next log line; the refetch then diffs against the rebuilt snapshot, so the held change is not logged a second time, while a change made after the hold still shows as its own refetch diff and gets its own Freshness pass.
+   When it passes, log `freshness | helpers cancelled: <task ids> | head <sha> |` and run **Freshness rules** once for the change the line's `trigger` field names (reopen rows, then update `requirements.md`); when the line has no readable `trigger` field, ask the user which change it was.
    When the trigger is `refetch diff` and `snapshot.blocked.md` is missing (a run held before this rule), refetch and diff against `snapshot.md` as below; the change may then be logged twice, which is safe.
-   While a task still blocks, hold again as validate.md's Freshness says and report each task by its link.
-   While that line stands, re-check each blocking task that belongs to another owner per **Another owner's task** (operations/ownership.md), never with `task_status` or `task_cancel`, and log a completion line for each not-live outcome.
+   While that line stands, re-check each blocking task that belongs to another owner per **Another owner's task** (operations/ownership.md), never with `task_status` or `task_cancel`, and log a completion line per **Completion line** for each not-live outcome with a task id.
+   While a task still blocks, hold again as validate.md's Freshness says, keep the existing `snapshot.blocked.md` (do not rewrite it, since there is no new fetch), and report each task by its link.
    Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`,
    which **Own ticket writes** (step 5) keeps current after this run's own ticket writes.
    On a diff, apply **Freshness rules** (stages/validate.md); rewrite the snapshot only after its helper confirm passes. If the snapshot file is missing,
