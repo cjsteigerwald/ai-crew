@@ -76,7 +76,7 @@ this plugin.
 | `t3_worktrees_dir` | string | `~/.t3/worktrees` (where T3 Code creates worktrees) |
 | `org_allowlist` | array of string | `[]` |
 | `marketplaces` | array of `{name, repo}` | `[{"name":"cjs-plugins","repo":"~/repos/ai-crew"}]` |
-| `intake_interrogate_seats` | array of string | unset (key absent: `pstack-intake` uses the t3-pstack sheet's `interrogate reviewers` line). Each entry is a model-sheet seat, `<providerInstanceId>/<modelId> <optionId>=<value>...`; set 2 or more with `set-list`. |
+| `intake_interrogate_seats` | array of string | unset (key absent: `pstack-intake` uses the t3-pstack sheet's `interrogate reviewers` line). Each entry is a model-sheet seat, `<providerInstanceId>/<modelId> <optionId>=<value>...`; set 2 or more distinct values with `set-list` (duplicates are refused). |
 | `lanes.scout` | string | `claude-crew:claude-scout` |
 | `lanes.reader` | string | `claude-crew:claude-reader` |
 | `lanes.implementer_haiku` | string | `claude-crew:claude-implementer-haiku` |

@@ -30,7 +30,7 @@
     {
       "name": "harness-skills",
       "source": "./harness-skills",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "description": "Crew configuration writer and the ai-crew-update plugin updater/reconciler."
     },
     {
