@@ -179,8 +179,7 @@ log lines you produced.
 - **Non-skippable stages.** "skip" cannot bypass: the step 3 gate; **Sub-issues** for a large
   item (step 6, item 4); step 8 review; step 9 verify; the step 10 ticket references. "skip" on
   one of these stops the run at that point: log
-  `step <n> | skip refused, run stopped (user) | head <sha> |`, cancel any helper running that
-  stage (`task_cancel`, confirm with `task_status`), and deregister and release (step 0). The
+  `step <n> | skip refused, run stopped (user) | head <sha> |`, `task_cancel` this thread's tasks running that stage (the tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet; confirmed terminal per **Helper wait**, stages/implement.md), handle the rest per **Another owner's task** (operations/ownership.md), naming each live task by its link, and deregister and release (step 0). The
   run does not continue; Resume restarts at that stage. Optional offers and individual gap
   questions stay skippable.
 - External writes (ticket comments, edits, issue creation, PR state) each need a live yes from

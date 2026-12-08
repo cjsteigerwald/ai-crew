@@ -26,9 +26,12 @@ question, Draft reset and reconciliation. Then take the **Owner lock** (**Takeov
 operations/ownership.md) and run step 0 items 3-5 (credentials, default branch, Repo procedure
 rewritten) before item 1.
 
-1. Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`,
+1. Before the refetch, while the Run log has a `freshness | requirements change blocked by` line with no later `freshness | helpers cancelled` line, rerun validate.md's helper confirm (no ticket diff needed).
+   When it passes, log `freshness | helpers cancelled: <task ids> | head <sha> |` and continue **Freshness rules** after the confirm (reopen rows, then update `requirements.md`) for the change the line's `trigger` field names; when the line has no readable `trigger` field, ask the user which change it was.
+   While a task still blocks, hold again as validate.md's Freshness says and report each task by its link.
+   Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`,
    which **Own ticket writes** (step 5) keeps current after this run's own ticket writes.
-   On a diff, apply **Freshness rules** (stages/validate.md) and rewrite the snapshot. If the snapshot file is missing,
+   On a diff, apply **Freshness rules** (stages/validate.md); rewrite the snapshot only after its helper confirm passes. If the snapshot file is missing,
    invalidate every scope-dependent stage (plan, tickets, later rows) rather than inferring an
    AC-specific diff. On a failed refetch, hold and ask for a waiver;
    continue only after logging `freshness waived (user) @<date>`.
@@ -41,15 +44,12 @@ rewritten) before item 1.
 3. Print ONE status block: run branch @ short SHA (`origin/<default>` before step 7); Status;
    plan path and approval; ticket ids; each Chain artifacts row with "N commits behind HEAD"
    or "not on branch"; the conformance row's script line, reviewer verdict and amendment ids
-   (or "none"); Verify; PR number, head, isDraft, checks; past step 7, each recorded
-   helper's task id and `task_status`.
+   (or "none"); Verify; PR number, head, isDraft, checks; past step 7, each recorded helper's task id and state: `task_status` for a task the Run log attributes to this thread, and its child thread's state (`t3_thread_read`) for another owner's task (**Another owner's task**, operations/ownership.md).
 4. "Suggested next": step 12 when the PR is merged; otherwise the earliest invalidated or
    unrecorded stage. When the last stage is the step 6 handoff (`handoff.md` present, approval
    logged), that is step 7 from **Checkout**; item 7 of step 6 is not rerun. Ask ONE question:
    the suggestion (Recommended), start over, or jump to a named step.
 
-Resume only chooses where to continue; it never marks a gate passed. An interrupted
-poteto-mode run is not trusted: `task_cancel` each recorded helper that is not terminal,
-confirm with `task_status`, and re-invoke poteto-mode (step 7; **Delivery choice** picks its
-Delivery line) with consolidated scope. Its commits stay on the branch as unreviewed input that the new run reviews and
+Resume only chooses where to continue; it never marks a gate passed. An interrupted poteto-mode run is not trusted: `task_cancel` each of this thread's recorded helpers that is not terminal and confirm with `task_status` (a stall per **Helper wait** (stages/implement.md) is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks); handle every other recorded helper per **Another owner's task** (operations/ownership.md).
+When any task still blocks or is live, stop before re-invoking poteto-mode and report each by its link, a held stop: the lock is kept and the next Resume reruns this rule; otherwise re-invoke poteto-mode (step 7; **Delivery choice** picks its Delivery line) with consolidated scope. Its commits stay on the branch as unreviewed input that the new run reviews and
 verifies like its own.

@@ -41,11 +41,11 @@ never remove this thread's own checkout.
    path and branch `<docKey lowercase>/main` from its `step 7 | worktree` line), plus one entry
    per `dispatch` line that records a worktree or branch, holding its task id, path and branch.
    Mark an entry **kept**, with the reason, when any of these holds:
-   - **Running:** its task's `task_status` is not terminal, or shows `hasPendingChildRuns`, unless
-     the task is a stall per **Helper wait** (stages/implement.md): read it, `task_cancel` it, and
-     confirm with `task_status` that it is terminal; the entry is then judged on the rules below.
-     A descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not
-     complete keeps it Running.
+   - **Running:** for a task the Run log attributes to this thread (**Another owner's task**, operations/ownership.md), its `task_status` is not terminal, or shows `hasPendingChildRuns`, unless the task is a stall per **Helper wait** (stages/implement.md): read it, `task_cancel` it, and confirm with `task_status` that it is terminal; the entry is then judged on the rules below.
+     A descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete keeps it Running.
+     Another owner's task is handled per **Another owner's task** (operations/ownership.md): a settled stall, a `thread_not_found` thread or a completed task is not kept Running, and a live one keeps it Running and is checked again after the **Helper wait** interval.
+     A task a completion line already covers is skipped.
+     An `in-thread` entry is judged per **Line shapes** (**Another owner's task**, operations/ownership.md), never by `task_status`.
    - **Identity mismatch:** the `git worktree list --porcelain` entry at the recorded path has
      a branch other than the recorded one. Match by the record, never by branch name alone. A
      recorded path with no entry and no directory is already removed: not a mismatch, nothing

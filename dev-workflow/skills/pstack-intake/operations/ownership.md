@@ -47,26 +47,16 @@ otherwise.
   After a release, no write follows it until the thread claims the lock again ("continue
   here", step 6, item 7, or Resume). The
   step 6 handoff (item 7) and every terminal stop (step 0, **Cancel** included) release, so
-  the next intake of the ticket claims without a **Stale lock** question; **Start over** and
-  **Pausing** keep the lock.
+  the next intake of the ticket claims without a **Stale lock** question; **Start over**, **Pausing** and a held Freshness stop (stages/validate.md) keep the lock.
 - **Stale lock.** Recovery is confirmed by a person; no thread takes a lock over on its own.
   When a claim still fails after the caller's retries, it printed the owner line: thread T
   and its generation, or `owner unknown`. Keep T's id and generation from that line; the move
   below needs them:
   1. When T is known and is not this thread, read it with `t3_thread_read` (T is this thread
      only when its own `owner` file shows `gen unknown`).
-  2. Read with `t3_thread_read` the child thread of every Run log `dispatch` line that no later
-     completion line covers (task id `node:delegated-task:<x>` is thread
-     `thread:delegated-task:<x>`; `in-thread` ones are T's own run); `task_status` reads only
-     tasks the calling thread started, so it is not used here.
+  2. Apply **Another owner's task** (below) to every Run log `dispatch` line, whoever it is attributed to, for inspection only: U reads each with `t3_thread_read`, never `task_status`es or `task_cancel`s any of them, settles nothing before the question, and logs nothing before **Claim**.
 
-  When T has an active run, or any of those child threads has a run in progress, a descendant
-  run in progress, `pendingRequestCount` above 0, or an inspection U could not complete, stop:
-  report the owner (its link and generation) and each live task. Never take over. A stall per
-  **Helper wait** (stages/implement.md) is not live, whatever its status reads (not terminal or
-  `hasPendingChildRuns`); U never `task_cancel`s T's tasks. Otherwise ask ONE question, listing
-  each stall by its thread link: take over the run from <T's link> gen <n> ("unknown owner" for
-  `owner unknown`)? On anything but yes, stop. Either stop is a terminal stop with no lock
+  When T has an active run, or **Another owner's task** finds a dispatched task live (a run in progress, a descendant run in progress, `pendingRequestCount` above 0, or any other read error or incomplete inspection), stop: report the owner (its link and generation) and each live task by its link. Never take over. A stall, a `thread_not_found` thread and a completed task are not live, whatever the status reads (not terminal or `hasPendingChildRuns`); U never `task_status`es or `task_cancel`s T's tasks. Otherwise ask ONE question, listing each stall and each not-found thread by its thread link: take over the run from <T's link> gen <n> ("unknown owner" for `owner unknown`)? On anything but yes, stop. Either stop is a terminal stop with no lock
   (step 0). On yes:
   1. Settle each stalled child thread with `t3_thread_organize` (action `settle`, that
      `threadId`), before `move-stale`.
@@ -78,13 +68,36 @@ otherwise.
      it to `owner.lock.stale-<n or unknown>-<UTC timestamp>` beside it, never into an existing
      path, and prints `moved to <dest>`. Exit 3: the owner changed since the question, or
      another thread moved the lock first; its output names the current owner (or `no lock`).
-     Report that owner and stop, a terminal stop with no lock (step 0).
-  3. **Claim**, and log
-     `owner | stale lock moved to <dest> (user) | head <sha> | owner <T's link or unknown> gen <n or unknown>`.
+     Report that owner and stop, a terminal stop with no lock (step 0); U writes nothing.
+  3. **Claim**, and log `owner | stale lock moved to <dest> (user) | head <sha> | owner <T's link or unknown> gen <n or unknown>`, then one completion line (**Another owner's task**) per settled stall, not-found thread and completed task, so later stages treat those dispatch lines as covered.
 
   T's next **Hold** check fails and T stops.
 
+## Another owner's task
+
+**Another owner's task.** close.md **Running**, validate.md Freshness, interruption.md **Cancel**, resume.md, SKILL.md's refused skip, **Stale lock** and **Takeover** apply this one rule to a recorded task.
+**Attribution:** a recorded task belongs to the thread named on the nearest `owner | claimed gen <n>` line above its `dispatch` line in the Run log, by file position, never by timestamp; with no claim line above it, it belongs to another owner.
+A task attributed to another thread is another owner's task; so is a task of this thread whose `task_status` returned `task_not_found`, which this thread does not `task_status` again.
+This thread never `task_status`es or `task_cancel`s another owner's task.
+**Line shapes:** an `in-thread` line is the attributed thread's own run, judged only by whether that thread has an active run (`t3_thread_read` that thread), never by the id or **Coverage** rules; its helpers are their own `step 7 poteto-mode helper` dispatch lines (SKILL.md, **Pre-dispatch record**), each checked on its own.
+`thread_not_found` on the attributed thread (its id from its `owner | claimed gen <n>` line) or a thread that reads idle means no active run, so the line is not live; any other read error is live.
+An `in-thread` line attributed to the checking thread itself is not live: its run is the one checking.
+A line whose task field is `agent (Agent lane)` (a native Agent subagent, living inside its thread's session) is judged like an `in-thread` line.
+For every other line, task ids come from the line itself; only a placeholder line whose task field says they are in the next line (`(id in next line)`, `(ids in next line)` or `pending-id (see next line)`) takes them from the following `started` or `not started` dispatch line, never from a later unrelated dispatch line; an id must match `node:delegated-task:<x>` exactly; such a line with no resolvable id is an incomplete inspection and live.
+When a delegate this thread dispatched did not start, this thread logs `<date time> | dispatch | step <n> <delegate> <scope> not started | head <sha> | tasks: none`; that line resolves its placeholder line to no task, and neither line is checked.
+**Coverage:** a task that a later completion line naming its id already covers is skipped.
+**Check:** read its child thread with `t3_thread_read` (`node:delegated-task:<x>` is thread `thread:delegated-task:<x>`) and apply only **Helper wait**'s stall test (stages/implement.md), never its remedy: another owner's task is never `task_cancel`ed or confirmed with `task_status`.
+The check classifies each task and settles a stall as below; the calling rule acts on the other outcomes as it says.
+A stall is not live; the check settles it at once with `t3_thread_organize` (action `settle`, that `threadId`), except under **Stale lock**, which settles only on yes (its on-yes item 1).
+`thread_not_found` for a well-formed id is no run, not live.
+A latest run that is terminal, with no descendant run in progress and `pendingRequestCount` 0, is completed, not live.
+Anything else (a run in progress, a descendant run in progress, `pendingRequestCount` above 0, any other read error or an incomplete inspection) is live: it is never cancelled or interrupted, and only its owner thread may cancel it.
+The calling rule keeps, blocks or names a live task, reports its link, and re-checks it as that rule says: close.md **Running** after the **Helper wait** interval; Freshness at the next Resume (resume.md item 1); resume.md's interrupted-run rule at the next Resume; SKILL.md's refused skip names it in the stop report (Resume restarts at that stage); **Stale lock** at its next try; **Takeover** at the next drain check of the old thread; **Cancel** names it and does not re-check.
+**Completion line:** each not-live outcome is logged under **Hold** as `<date time> | step <n> | <task id> covered: <settled stall | thread not found | completed> | head <sha> |`, where `<n>` is the step of the Run log's last `step <n>` line.
+A `settled stall` line is logged only after the settle returns without error; when the settle fails, the stall stays not live but uncovered, and the next check reads it again.
+
 ## Takeover
+
 
 **Takeover.** Every Resume, after step 0 items 1-2 (operations/resume.md), takes the **Owner
 lock** before it writes anything.
@@ -108,3 +121,4 @@ action: the old thread already re-pointed the helpers `handoff.md` lists (step 6
 so re-send "Coordinator moved" only to a helper whose re-point the Run log, `handoff.md` or the
 old thread shows failed or never went out. Record helper ACKs and close out the old thread as
 "Resuming" step 5 says, ticking the `new:` lines of the `handoff.md` checklist as each completes.
+For the old thread's `delegate_task` children, apply **Another owner's task** instead of that step's `task_status` drain check. A child that rule finds live keeps the old thread undrained: this thread never runs `t3-delete-thread` on the old thread while it has a live child, reports the child's link, and re-checks it at the next drain check.
