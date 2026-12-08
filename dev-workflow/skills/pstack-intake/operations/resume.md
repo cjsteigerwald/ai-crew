@@ -28,7 +28,10 @@ rewritten) before item 1.
 
 1. Before the refetch, while the Run log has a `freshness | requirements change blocked by` line with no later `freshness | helpers cancelled` line, rerun validate.md's helper confirm (no ticket diff needed).
    When it passes, log `freshness | helpers cancelled: <task ids> | head <sha> |` and continue **Freshness rules** after the confirm (reopen rows, then update `requirements.md`) for the change the line's `trigger` field names; when the line has no readable `trigger` field, ask the user which change it was.
+   When the line's trigger is `refetch diff` and `<handoffs_dir>/<docKey>/snapshot.blocked.md` exists, run **Freshness rules** for that change against it, then rewrite `snapshot.md` (and the Fetched snapshot) from it and remove it, before the refetch; the refetch then diffs against the rebuilt snapshot, so the held change is not logged a second time, while a change made after the hold still shows as its own refetch diff and gets its own Freshness pass.
+   When the trigger is `refetch diff` and `snapshot.blocked.md` is missing (a run held before this rule), refetch and diff against `snapshot.md` as below; the change may then be logged twice, which is safe.
    While a task still blocks, hold again as validate.md's Freshness says and report each task by its link.
+   While that line stands, re-check each blocking task that belongs to another owner per **Another owner's task** (operations/ownership.md), never with `task_status` or `task_cancel`, and log a completion line for each not-live outcome.
    Refetch the ticket and its Equivalents; diff against `<handoffs_dir>/<docKey>/snapshot.md`,
    which **Own ticket writes** (step 5) keeps current after this run's own ticket writes.
    On a diff, apply **Freshness rules** (stages/validate.md); rewrite the snapshot only after its helper confirm passes. If the snapshot file is missing,
@@ -51,5 +54,5 @@ rewritten) before item 1.
    the suggestion (Recommended), start over, or jump to a named step.
 
 Resume only chooses where to continue; it never marks a gate passed. An interrupted poteto-mode run is not trusted: `task_cancel` each of this thread's recorded helpers that is not terminal and confirm with `task_status` (a stall per **Helper wait** (stages/implement.md) is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks); handle every other recorded helper per **Another owner's task** (operations/ownership.md).
-When any task still blocks or is live, stop before re-invoking poteto-mode and report each by its link, a held stop: the lock is kept and the next Resume reruns this rule; otherwise re-invoke poteto-mode (step 7; **Delivery choice** picks its Delivery line) with consolidated scope. Its commits stay on the branch as unreviewed input that the new run reviews and
+When any task still blocks or is live, stop before re-invoking poteto-mode and report each by its link, a held stop: the lock is kept, the next Resume reruns this rule, and a coordinator's child sends `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`; otherwise re-invoke poteto-mode (step 7; **Delivery choice** picks its Delivery line) with consolidated scope. Its commits stay on the branch as unreviewed input that the new run reviews and
 verifies like its own.

@@ -47,7 +47,7 @@ otherwise.
   After a release, no write follows it until the thread claims the lock again ("continue
   here", step 6, item 7, or Resume). The
   step 6 handoff (item 7) and every terminal stop (step 0, **Cancel** included) release, so
-  the next intake of the ticket claims without a **Stale lock** question; **Start over**, **Pausing** and a held Freshness stop (stages/validate.md) keep the lock.
+  the next intake of the ticket claims without a **Stale lock** question; **Start over**, **Pausing**, a held Freshness stop (stages/validate.md) and an interrupted run's held stop (operations/resume.md) keep the lock.
 - **Stale lock.** Recovery is confirmed by a person; no thread takes a lock over on its own.
   When a claim still fails after the caller's retries, it printed the owner line: thread T
   and its generation, or `owner unknown`. Keep T's id and generation from that line; the move
@@ -83,6 +83,7 @@ This thread never `task_status`es or `task_cancel`s another owner's task.
 `thread_not_found` on the attributed thread (its id from its `owner | claimed gen <n>` line) or a thread that reads idle means no active run, so the line is not live; any other read error is live.
 An `in-thread` line attributed to the checking thread itself is not live: its run is the one checking.
 A line whose task field is `agent (Agent lane)` (a native Agent subagent, living inside its thread's session) is judged like an `in-thread` line.
+An `in-thread` line (or an `agent (Agent lane)` line, judged like one) with no `owner | claimed gen <n>` line above it has no attributed thread to read and is not live (only a run older than the owner lock has such a line).
 For every other line, task ids come from the line itself; only a placeholder line whose task field says they are in the next line (`(id in next line)`, `(ids in next line)` or `pending-id (see next line)`) takes them from the following `started` or `not started` dispatch line, never from a later unrelated dispatch line; an id must match `node:delegated-task:<x>` exactly; such a line with no resolvable id is an incomplete inspection and live.
 When a delegate this thread dispatched did not start, this thread logs `<date time> | dispatch | step <n> <delegate> <scope> not started | head <sha> | tasks: none`; that line resolves its placeholder line to no task, and neither line is checked.
 **Coverage:** a task that a later completion line naming its id already covers is skipped.
