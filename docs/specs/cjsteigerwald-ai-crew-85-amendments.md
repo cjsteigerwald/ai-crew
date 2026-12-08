@@ -1,0 +1,4 @@
+# cjsteigerwald-ai-crew-85 amendments
+
+A-1: S1 +resume.md item 1 promotes snapshot.blocked.md into snapshot.md (and removes it) right after the helper confirm passes, before the `helpers cancelled` line, then runs Freshness rules once (reverses plan change 4's "Freshness rules, then rewrite" order): a stop between the `helpers cancelled` line and the rewrite would otherwise make the next Resume diff against the old snapshot and log the held change twice, the AC-4 failure (step 8 review F1: thermos astra P2 / opus L1; commit 5eaae30) (owner, 2026-12-08)
+A-2: S1 +resume.md item 1 R2 completion line limited to not-live outcomes with a task id, per ownership.md **Completion line** (narrows plan change 5's "each not-live outcome"): the Completion line format requires a `<task id>` (step 8 review F3: thermos opus L3; commit 5eaae30) (owner, 2026-12-08)
