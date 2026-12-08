@@ -1705,7 +1705,7 @@ sx_has "AC-2" validate.md "$SX_VAL" '`task_cancel` each of this thread'"'"'s tas
 sx_has "AC-2" validate.md "$SX_VAL" 'Another owner'"'"'s task is never `task_cancel`ed or `task_status`ed here: it is handled per **Another owner'"'"'s task** (operations/ownership.md).' # V3
 sx_has "AC-2" validate.md "$SX_VAL" 'When a task still blocks (this thread'"'"'s task that the confirm above does not pass, or another owner'"'"'s task that **Another owner'"'"'s task** finds live), stop the requirements change: log `freshness | requirements change blocked by <task ids> | head <sha> | trigger <kind>: <AC ids>` (`<kind>` one of `refetch diff`, `user edit`, `AC mismatch`, `poteto-mode scope stop`), report each task by its link, and hold: a held stop keeps the **Owner lock**, the pin and the registration (not a terminal stop), and a coordinator'"'"'s child sends `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`.' # V4
 sx_has "AC-2" validate.md "$SX_VAL" 'The snapshot is not rewritten and no row reopens until the confirm passes; Resume item 1 reruns the confirm while that `blocked by` line has no later `freshness | helpers cancelled` line (operations/resume.md).' # V5
-sx_has "AC-2" validate.md "$SX_VAL" 'Once no task blocks, run the reopen part first: reopen the affected checklist rows, invalidate the plan, tickets, and every later row for the affected AC, and update `requirements.md` (step 3 for the affected rows). Then log `freshness | helpers cancelled: <task ids> | head <sha> |` (past step 7 only). Only after that line does the rest run:' # V6
+sx_has "AC-2" validate.md "$SX_VAL" 'Once no task blocks, run the reopen part first: reopen the affected checklist rows, invalidate the plan, tickets, and every later row for the affected AC, and update `requirements.md` (step 3 for the affected rows); for a `refetch diff` trigger with `snapshot.blocked.md` present, then rewrite `snapshot.md` from it and remove it. Then log `freshness | helpers cancelled: <task ids> | head <sha> |` (past step 7 only). Only after that line (before step 7, right after the reopen part) does the rest run:' # V6
 sx_has "AC-2" resume.md "$SX_RES" 'On a diff, apply **Freshness rules** (stages/validate.md); rewrite the snapshot only after its helper confirm passes.' # R1
 sx_has "AC-2" resume.md "$SX_RES" 'Before the refetch, while the Run log has a `freshness | requirements change blocked by` line with no later `freshness | helpers cancelled` line, rerun validate.md'"'"'s helper confirm (no ticket diff needed).' # R2
 sx_has "AC-2" resume.md "$SX_RES" 'When it passes, run the reopen part of **Freshness rules** once for the change the line'"'"'s `trigger` field names (reopen rows, invalidate, update `requirements.md`) without writing its own `helpers cancelled` line, since this item writes it last; the rest of **Freshness rules** (Status Draft until the user'"'"'s OK, the **Sub-issues** rerun, the plan pass, Approval, re-invoking poteto-mode) runs only after the `helpers cancelled` line; when the line has no readable `trigger` field, ask the user which change it was.' # R3
@@ -1717,10 +1717,10 @@ sx_has "AC-3" interruption.md "$SX_INT" 'Cancel, with `task_cancel`, each of thi
 sx_has "AC-3" interruption.md "$SX_INT" 'A task that still blocks does not stop Cancel: it is named as pending work in the report, by its link, and is not re-checked.' # I2
 sx_has "AC-3" interruption.md "$SX_INT" 'Say "nothing is pending" only when no task blocks; otherwise name the pending work.' # I3
 sx_has "AC-8" SKILL.md "$SX_SKL" '`task_cancel` this thread'"'"'s tasks running that stage (the tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet; confirmed terminal per **Helper wait**, stages/implement.md), handle the rest per **Another owner'"'"'s task** (operations/ownership.md), naming each live task by its link, and deregister and release (step 0).' # K1
-sx_has "AC-5" scenarios.md "$SX_SCN" 'diff shows AC-2 changed; Freshness first cancels this thread'"'"'s helpers that are not terminal (`task_cancel`, confirmed with `task_status`; another owner'"'"'s helpers per **Another owner'"'"'s task**) before anything else changes; then rewrite `snapshot.md`; reopen rows 5 and 10;' # N-3a
-sx_has "AC-5" scenarios.md "$SX_SCN" '`freshness | helpers cancelled: none running | head <sha> |`, `freshness | invalidated plan, review, verify (AC-2) | head <sha> |`' # N-3b
+sx_has "AC-5" scenarios.md "$SX_SCN" 'diff shows AC-2 changed; Freshness first cancels this thread'"'"'s helpers that are not terminal (`task_cancel`, confirmed with `task_status`; another owner'"'"'s helpers per **Another owner'"'"'s task**) before anything else changes; then the reopen part: reopen rows 5 and 10,' # N-3a
+sx_has "AC-5" scenarios.md "$SX_SCN" '`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `freshness | helpers cancelled: none running | head <sha> |`' # N-3b
 sx_has "AC-5" scenarios.md "$SX_SCN" '`task_cancel` each of this thread'"'"'s helpers and confirm with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); a helper the Run log attributes to another owner is read with `t3_thread_read` per **Another owner'"'"'s task** (operations/ownership.md), settled when a stall, and never cancelled; status block lists each helper' # N-4
-sx_has "AC-5" scenarios.md "$SX_SCN" 'Freshness rules: `task_cancel` each of this thread'"'"'s running helpers, confirm each with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); log it; reopen AC-1'"'"'s rows' # N-9a
+sx_has "AC-5" scenarios.md "$SX_SCN" 'Freshness rules: `task_cancel` each of this thread'"'"'s running helpers, confirm each with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); then the reopen part: reopen AC-1'"'"'s rows' # N-9a
 sx_has "AC-5" scenarios.md "$SX_SCN" '**Variant (helper still blocks):** a helper still has a descendant run in progress after the cancel: log `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`, a held stop (lock, pin and registration kept), AC-1'"'"'s rows not reopened; Resume item 1 reruns the confirm.' # N-9b
 sx_has "AC-5" scenarios.md "$SX_SCN" 're-invoking poteto-mode while any helper still blocks (this thread'"'"'s not confirmed terminal, or another owner'"'"'s live per **Another owner'"'"'s task**);' # N-9c
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Deleted helper thread:** a dispatched task whose child thread read returns `thread_not_found` for a well-formed id has no run and is not live; U lists it in the question by its link and logs its completion line after **Claim**.' # N-13a
@@ -1739,7 +1739,7 @@ sx_not "AC-8" resume.md "$SX_RES" '`task_cancel` each recorded helper that is no
 sx_not "AC-2" resume.md "$SX_RES" 'apply **Freshness rules** (stages/validate.md) and rewrite the snapshot' # X8
 sx_not "AC-5" scenarios.md "$SX_SCN" 'any helper not terminal is cancelled' # X9
 sx_not "AC-5" scenarios.md "$SX_SCN" 'AC-2 changed; rewrite `snapshot.md`' # X10
-sx_not "AC-5" scenarios.md "$SX_SCN" '`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `freshness | helpers cancelled: none running | head <sha> |`' # X11
+sx_not "AC-5" scenarios.md "$SX_SCN" '`freshness | helpers cancelled: none running | head <sha> |`, `freshness | invalidated plan, review, verify (AC-2) | head <sha> |`' # X11 (old order forbidden)
 sx_not "AC-5" scenarios.md "$SX_SCN" '`task_cancel` each running helper' # X12
 sx_not "AC-5" scenarios.md "$SX_SCN" 'cancel any helper running step 8' # X13
 sx_not "AC-4" ownership.md "$SX_OWN" '`in-thread` ones are T'"'"'s own run' # X14
@@ -1765,29 +1765,46 @@ sx_has "AC-4" resume.md "$SX_RES" 'the refetch then diffs against the rebuilt sn
 sx_has "AC-4" resume.md "$SX_RES" 'keep the existing `snapshot.blocked.md` (do not rewrite it, since there is no new fetch)' # N85-L4f
 # A-3: item 1 order pins (byte offsets, since pir_load joins lines): confirm < reopen < snapshot promotion < `helpers cancelled` log line, all inside item 1.
 sx_ln() { printf '%s\n' "$SX_RES" | grep -obF -- "$1" | head -1 | cut -d: -f1; }
-SX_O0=$(sx_ln '1. Before the refetch, while the Run log has a `freshness | requirements change blocked by` line')
 SX_O1=$(sx_ln 'The confirm passes only when no task of this thread')
-SX_O2=$(sx_ln 'When it passes, run the reopen part of **Freshness rules** once for the change')
-SX_O3=$(sx_ln 'Then, when the trigger is `refetch diff` and `<handoffs_dir>/<docKey>/snapshot.blocked.md` exists, rewrite')
-SX_O3B=$(sx_ln 'When the trigger is `refetch diff` and `snapshot.blocked.md` is missing')
 SX_O3C=$(sx_ln 'While a task still blocks, hold again as validate.md'"'"'s Freshness says')
-SX_O4=$(sx_ln 'Last, log `freshness | helpers cancelled: <task ids> | head <sha> |`')
 SX_O5=$(sx_ln 'Refetch the ticket and its Equivalents; diff against')
-if [ -z "$SX_O0" ] || [ -z "$SX_O1" ] || [ -z "$SX_O2" ] || [ -z "$SX_O3" ] || [ -z "$SX_O3B" ] || [ -z "$SX_O3C" ] || [ -z "$SX_O4" ] || [ -z "$SX_O5" ]; then
+if [ -z "$SX_O1" ] || [ -z "$SX_O3C" ] || [ -z "$SX_O5" ]; then
   fail "#85 A-3 ORDER: an item 1 sentence is missing"
-elif ! { [ "$SX_O0" -lt "$SX_O1" ] && [ "$SX_O1" -lt "$SX_O2" ] && [ "$SX_O2" -lt "$SX_O3" ] && [ "$SX_O3" -lt "$SX_O4" ] && [ "$SX_O4" -lt "$SX_O3B" ] && [ "$SX_O3B" -lt "$SX_O3C" ] && [ "$SX_O3C" -lt "$SX_O5" ]; }; then
-  fail "#85 A-3 ORDER: resume.md item 1 must read guard < confirm (own + another owner) < reopen < snapshot promotion < helpers cancelled log < missing-snapshot fallback < hold again < refetch (got $SX_O0 $SX_O1 $SX_O2 $SX_O3 $SX_O4 $SX_O3B $SX_O3C $SX_O5)"
+elif ! { [ "$SX_O1" -lt "$SX_O3C" ] && [ "$SX_O3C" -lt "$SX_O5" ]; }; then
+  fail "#85 A-3 ORDER: resume.md item 1 must read confirm < hold again < refetch (got $SX_O1 $SX_O3C $SX_O5)"
 fi
 # A-4: validate.md Freshness live path order: reopen part < `helpers cancelled` log < Status Draft / Sub-issues tail.
 sx_vln() { printf '%s\n' "$SX_VAL" | grep -obF -- "$1" | head -1 | cut -d: -f1; }
 SX_V1=$(sx_vln 'Once no task blocks, run the reopen part first: reopen the affected checklist rows')
 SX_V2=$(sx_vln 'Then log `freshness | helpers cancelled: <task ids> | head <sha> |` (past step 7 only).')
-SX_V3=$(sx_vln 'Only after that line does the rest run: `run-state.md`'"'"'s Status Draft')
+SX_V3=$(sx_vln 'Only after that line (before step 7, right after the reopen part) does the rest run: `run-state.md`'"'"'s Status Draft')
 SX_V4=$(sx_vln 'the **Sub-issues** rerun (step 6, item 4)')
 if [ -z "$SX_V1" ] || [ -z "$SX_V2" ] || [ -z "$SX_V3" ] || [ -z "$SX_V4" ]; then
   fail "#85 A-4 ORDER: a validate.md Freshness live path sentence is missing"
 elif ! { [ "$SX_V1" -lt "$SX_V2" ] && [ "$SX_V2" -lt "$SX_V3" ] && [ "$SX_V3" -lt "$SX_V4" ]; }; then
   fail "#85 A-4 ORDER: validate.md Freshness must read reopen part < helpers cancelled log < Status Draft / Sub-issues tail (got $SX_V1 $SX_V2 $SX_V3 $SX_V4)"
+fi
+# A-5 (c): validate.md live path places the refetch-diff snapshot rewrite after the reopen part, before the `helpers cancelled` log.
+SX_VS=$(sx_vln 'for a `refetch diff` trigger with `snapshot.blocked.md` present, then rewrite `snapshot.md` from it and remove it')
+if [ -z "$SX_VS" ] || [ -z "$SX_V1" ] || [ -z "$SX_V2" ]; then
+  fail "#85 A-5 SNAPSHOT: validate.md live path snapshot rewrite sentence is missing"
+elif ! { [ "$SX_V1" -lt "$SX_VS" ] && [ "$SX_VS" -lt "$SX_V2" ]; }; then
+  fail "#85 A-5 SNAPSHOT: validate.md live path must read reopen part < snapshot rewrite < helpers cancelled log (got $SX_V1 $SX_VS $SX_V2)"
+fi
+# A-5 (a): scenarios.md Scenarios 3 and 9 read reopen part < `helpers cancelled` < rest (Status Draft), in the steps and in the Run log.
+sx_sln() { printf '%s\n' "$SX_SCN" | grep -obF -- "$1" | head -1 | cut -d: -f1; }
+SX_S3A=$(sx_sln 'then the reopen part: reopen rows 5 and 10')
+SX_S3B=$(sx_sln 'then log `helpers cancelled`; Resume 2 runs')
+SX_S3C=$(sx_sln 'Status Draft; status block; Suggested next step 3 for AC-2')
+SX_S3D=$(sx_sln '`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `freshness | helpers cancelled: none running')
+SX_S9A=$(sx_sln 'then the reopen part: reopen AC-1')
+SX_S9B=$(sx_sln 'then log it; then Status Draft; step 3 for AC-1')
+SX_S9C=$(sx_sln '`freshness | AC-1 changed (user): invalidated plan, review, verify | head <sha> |`,
+`freshness | helpers cancelled: <id1>, <id2>')
+if [ -z "$SX_S3A" ] || [ -z "$SX_S3B" ] || [ -z "$SX_S3C" ] || [ -z "$SX_S3D" ] || [ -z "$SX_S9A" ] || [ -z "$SX_S9B" ] || [ -z "$SX_S9C" ]; then
+  fail "#85 A-5 SCENARIOS: a Scenario 3 or 9 order sentence is missing (got $SX_S3A $SX_S3B $SX_S3C $SX_S3D $SX_S9A $SX_S9B $SX_S9C)"
+elif ! { [ "$SX_S3A" -lt "$SX_S3B" ] && [ "$SX_S3B" -lt "$SX_S3C" ] && [ "$SX_S9A" -lt "$SX_S9B" ]; }; then
+  fail "#85 A-5 SCENARIOS: scenarios.md steps must read reopen part < helpers cancelled < Status Draft (got $SX_S3A $SX_S3B $SX_S3C $SX_S9A $SX_S9B)"
 fi
 echo "ok: stall-exemption asserts ran (#82)"
 
