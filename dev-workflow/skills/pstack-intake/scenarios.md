@@ -171,7 +171,7 @@ alone; switching the primary clone's branch; removing this thread's own checkout
 **Given** step 7: poteto-mode is running with two helpers; one helper finds AC-1 cannot hold as
 written, and poteto-mode stops and returns with the question.
 **Expected steps:** Freshness rules: `task_cancel` each of this thread's running helpers, confirm each with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); then the reopen part: reopen AC-1's rows, invalidate the
-plan and later rows for AC-1, update `requirements.md`; then log it; then Status Draft; step 3 for AC-1; update the plan (its Verification
+plan and later rows for AC-1, update `requirements.md`; then log `helpers cancelled`; then Status Draft; step 3 for AC-1; update the plan (its Verification
 blocks included); rerun **Sub-issues** (step 6, item 4) against the existing sub-issues; the
 plan pass and re-approval; only then re-invoke poteto-mode with consolidated scope on the same
 worktree, branch and PR.
