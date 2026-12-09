@@ -56,14 +56,14 @@ an AC in both slices; step 9 passing an AC on tests alone when its live check di
 **Given** a Ready run with plan approved, past step 7, the draft PR open; the ticket
 body now changes AC-2 (S1's).
 **Expected steps:** read `<handoffs_dir>/<docKey>/requirements.md` and `run-state.md`; take
-the lock and run step 0 items 3-5; Resume 1 refetch, diff shows AC-2 changed; Freshness first cancels this thread's helpers that are not terminal (`task_cancel`, confirmed with `task_status`; another owner's helpers per **Another owner's task**) before anything else changes; then rewrite `snapshot.md`; reopen rows 5 and 10; invalidate plan, tickets, and later
-rows for AC-2; Resume 2 runs `session-pickup` for the worktree, branch and helpers, reading the
+the lock and run step 0 items 3-5; Resume 1 refetch, diff shows AC-2 changed; Freshness first cancels this thread's helpers that are not terminal (`task_cancel`, confirmed with `task_status`; another owner's helpers per **Another owner's task**) before anything else changes; then the reopen part: reopen rows 5 and 10, invalidate plan, tickets, and later
+rows for AC-2, update `requirements.md`, and rewrite `snapshot.md`; then log `helpers cancelled`; Resume 2 runs `session-pickup` for the worktree, branch and helpers, reading the
 ledger from the Run log; Status Draft; status block; Suggested next step 3 for AC-2; one question. After
 re-approval, rerun **Sub-issues** (step 6, item 4) against the existing sub-issues, then
 re-invoke poteto-mode on the same worktree, branch and PR with consolidated scope; S1's commits
 are amended or reverted with new commits.
 **Run log:** `resume | refetch diff vs snapshot.md: AC-2 text changed | head <sha> |`,
-`freshness | helpers cancelled: none running | head <sha> |`, `freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `step 3 | re-entered for AC-2 | head <sha> |`.
+`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `freshness | helpers cancelled: none running | head <sha> |`, `step 3 | re-entered for AC-2 | head <sha> |`.
 **Must NOT happen:** continuing at step 7 on the stale plan; editing AC-2 silently; poteto-mode
 editing `requirements.md` or `run-state.md`; a second PR or a new run branch; force-pushing the branch; a failed
 refetch treated as "no change" without a logged waiver; `session-pickup` routing to a playbook
@@ -170,14 +170,14 @@ alone; switching the primary clone's branch; removing this thread's own checkout
 
 **Given** step 7: poteto-mode is running with two helpers; one helper finds AC-1 cannot hold as
 written, and poteto-mode stops and returns with the question.
-**Expected steps:** Freshness rules: `task_cancel` each of this thread's running helpers, confirm each with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); log it; reopen AC-1's rows, invalidate the
-plan and later rows for AC-1, Status Draft; step 3 for AC-1; update the plan (its Verification
+**Expected steps:** Freshness rules: `task_cancel` each of this thread's running helpers, confirm each with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); then the reopen part: reopen AC-1's rows, invalidate the
+plan and later rows for AC-1, update `requirements.md`; then log `helpers cancelled`; then Status Draft; step 3 for AC-1; update the plan (its Verification
 blocks included); rerun **Sub-issues** (step 6, item 4) against the existing sub-issues; the
 plan pass and re-approval; only then re-invoke poteto-mode with consolidated scope on the same
 worktree, branch and PR.
 **Run log:** `step 7 | poteto-mode stopped: AC-1 untestable | head <sha> |`,
-`freshness | helpers cancelled: <id1>, <id2> | head <sha> |`,
 `freshness | AC-1 changed (user): invalidated plan, review, verify | head <sha> |`,
+`freshness | helpers cancelled: <id1>, <id2> | head <sha> |`,
 `step 6 | plan approved (user) | head <sha> |`,
 `dispatch | step 7 poteto-mode replan | head <sha> | base <sha> worktree <path> task in-thread`.
 **Variant (helper still blocks):** a helper still has a descendant run in progress after the cancel: log `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`, a held stop (lock, pin and registration kept), AC-1's rows not reopened; Resume item 1 reruns the confirm.
