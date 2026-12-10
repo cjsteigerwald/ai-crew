@@ -95,6 +95,17 @@ def assistant(text):
         {"type": "text", "text": text}]}}
 
 
+def mid_turn(text, trailer=True, role="system", rtype="api-request-blob"):
+    """What the harness stores for a message the owner sent while the turn ran."""
+    body = "The user sent a new message while you were working:\n" + text
+    if trailer:
+        body += ("\n\nThis is how Claude Code surfaces messages the user sends mid-turn "
+                 "— within the running turn. Address it.\n\nUserPromptSubmit hook "
+                 "additional context: merge #999")
+    return {"type": rtype, "hash": "h", "message": {"role": role, "content": [
+        {"type": "text", "text": body}]}}
+
+
 def checks(**buckets):
     return json.dumps([{"name": n, "bucket": b} for n, b in buckets.items()])
 
@@ -342,6 +353,56 @@ class MergeGateTest(unittest.TestCase):
                      "merge O/R#74"):
             with self.subTest(text=text):
                 self.assertPasses(self.bash("gh pr merge 74 -R o/r", [owner(text)]))
+
+    # --- phrasing variants --------------------------------------------
+
+    def allowed_prs(self, recs, prs=(46, 118, 7)):
+        return [pr for pr in prs
+                if self.bash(f"gh pr merge {pr} -R o/r", recs)[1] is None]
+
+    def test_connector_and_repeated_merge_variants_authorize_each_ref(self):
+        for text in ("merge #118, then merge #46", "merge #118 and then #46",
+                     "merge #118 & #46", "merge #118 + #46", "merge #118, and then #46.",
+                     "Merge #118 then Merge #46!", "merge #118 and merge #46",
+                     "merge o/r#118 then merge o/r#46"):
+            with self.subTest(text=text):
+                self.assertEqual(self.allowed_prs([owner(text)]), [46, 118])
+
+    def test_unknown_words_or_dangling_connectors_void_the_whole_line(self):
+        for text in ("merge #118 after lunch maybe", "merge #118, then maybe #46",
+                     "merge #118 then", "merge #118 &", "merge #118, then merge",
+                     "merge then #118", "merge, #118", "merge #118 then merge then #46",
+                     "merge#118", "then merge #118", "we could merge #118 then #46 later",
+                     "I'd merge #118 and then #46"):
+            with self.subTest(text=text):
+                self.assertEqual(self.allowed_prs([owner(text)]), [])
+
+    def test_when_green_binds_its_own_merge_clause(self):
+        bad = {"FAKE_REQUIRED": checks(build="pending")}
+        both = [owner("merge #118 then #46 when green")]
+        self.assertDenied(self.bash("gh pr merge 118 -R o/r", both, gh_env=bad), "CI not green")
+        self.assertDenied(self.bash("gh pr merge 46 -R o/r", both, gh_env=bad), "CI not green")
+        mixed = [owner("merge #118 when green, then merge #46")]
+        self.assertDenied(self.bash("gh pr merge 118 -R o/r", mixed, gh_env=bad),
+                          "CI not green")
+        self.assertPasses(self.bash("gh pr merge 46 -R o/r", mixed, gh_env=bad))
+        ok = {"FAKE_REQUIRED": checks(build="pass")}
+        self.assertPasses(self.bash("gh pr merge 118 -R o/r", mixed, gh_env=ok))
+        # a clause after `when green` must restart with `merge`
+        self.assertEqual(self.allowed_prs([owner("merge #118 when green then #46")]), [])
+
+    def test_mid_turn_message_does_not_authorize(self):
+        # the harness wraps owner AND agent messages queued mid-turn the same way
+        recs = [mid_turn("merge #118")]
+        self.assertDenied(self.bash("gh pr merge 118 -R o/r", recs), "#118")
+        recs = [owner("merge #46"), mid_turn("merge #118")]
+        self.assertPasses(self.bash("gh pr merge 46 -R o/r", recs))
+        self.assertDenied(self.bash("gh pr merge 118 -R o/r", recs), "#118")
+
+    def test_adjacent_refs_without_separator_authorize_nothing(self):
+        for text in ("merge #118#46", "merge o/r#118#46", "merge #118o/r#46"):
+            with self.subTest(text=text):
+                self.assertEqual(self.allowed_prs([owner(text)]), [])
 
     def test_prose_never_authorizes(self):
         for text in ("don't merge #74", "please merge #74", "merge #74 please",
