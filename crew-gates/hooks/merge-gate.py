@@ -47,7 +47,17 @@ starting with `>` or with whitespace never authorize. A plain line authorizes wh
 whole line (trailing blanks ignored), case-insensitive, with ASCII digits, is
 
     merge <refs>[ when green][.!]        <refs> = #N or owner/name#N, separated by
-                                          spaces, commas or "and"
+                                          spaces, `,` `and` `&` `+` `then`
+
+and `merge` may repeat before later refs: `merge #118, then merge #46`, `merge #118 and
+then #46`, `merge #118 & #46`. `when green` binds every ref of its own `merge` clause, so
+`merge #118 then #46 when green` is green-gated for both and `merge #118 when green, then
+merge #46` gates only #118. A clause after `when green` must restart with `merge`. Any
+unknown word voids the whole line.
+
+A message sent while the agent's turn is running never counts: the harness records it
+without a sender, so it could be another agent's report. The owner resends it after the
+turn ends.
 
 Per merge: no authorization for the PR number -> deny; an authorization naming a repo
 must equal the merge's repo; `when green` -> `gh pr checks N -R owner/repo --required`
@@ -116,7 +126,6 @@ RE_MERGE_WORD = re.compile(r"\bmerge")
 MERGE_MARKERS = ("graphql", "mergepullrequest", "enablepullrequestautomerge", "automerge")
 
 RE_AUTH_REF = re.compile(rf"(?:({_NAME}/{_NAME}))?#([0-9]+)")
-RE_AUTH_SEP = re.compile(r"\s*,\s*(?:and\s+)?|\s+and\s+|\s+")
 
 # `promptSource` values the harness sets on a message a person typed.
 HUMAN_PROMPT_SOURCES = frozenset(("typed", "suggestion_accepted"))
@@ -260,21 +269,52 @@ def classify_t3(ti, cwd):
 # --- Authorization ----------------------------------------------------------------------
 
 
+RE_AUTH_TOKEN = re.compile(
+    rf"(?:{_NAME}/{_NAME})?#[0-9]+(?![#\w/])|[a-z]+|[,&+]|\S")
+AUTH_CONNECTORS = frozenset((",", "and", "&", "+", "then"))
+
+
 def _line_auths(line):
+    """Authorizations on one plain line, or [] when any word is unknown.
+
+    Grammar (lower-cased, one trailing `.` or `!` ignored):
+
+        merge <refs> [when green] ( <connectors> merge <refs> [when green] )*
+
+    <refs> = ref ( <connectors>* ref )*; a ref is #N or owner/name#N; connectors are
+    `,` `and` `&` `+` `then` in any run, so spaces alone also separate. `when green` binds
+    every ref of its own `merge` clause. A repeated `merge` starts a new clause, and a
+    clause after `when green` must start with `merge`. Anything else voids the line."""
     s = re.sub(r"[.!]$", "", line.strip().lower())
-    when_green = s.endswith(" when green")
-    if when_green:
-        s = s[:-len(" when green")]
-    m = re.fullmatch(r"merge\s+(.+)", s)
-    if not m:
+    tokens = RE_AUTH_TOKEN.findall(s)
+    if not re.match(r"merge\s", s) or not tokens or tokens[0] != "merge":
         return []
-    out = []
-    for part in RE_AUTH_SEP.split(m.group(1).strip()):
-        r = RE_AUTH_REF.fullmatch(part)
-        if not r:
+    out, i, n = [], 1, len(tokens)
+    while True:
+        refs, end = [], i
+        while i < n:
+            r = RE_AUTH_REF.fullmatch(tokens[i])
+            if r:
+                refs.append((r.group(1), int(r.group(2))))
+                i += 1
+                end = i
+            elif refs and tokens[i] in AUTH_CONNECTORS:
+                i += 1
+            else:
+                break
+        if not refs:
             return []
-        out.append(Auth(r.group(1), int(r.group(2)), when_green))
-    return out
+        i = end                       # a connector run counts only if a `merge` follows
+        green = tokens[i:i + 2] == ["when", "green"]
+        i += 2 if green else 0
+        out.extend(Auth(repo, pr, green) for repo, pr in refs)
+        if i == n:
+            return out
+        while i < n and tokens[i] in AUTH_CONNECTORS:
+            i += 1
+        if i >= n or tokens[i] != "merge":
+            return []
+        i += 1
 
 
 def parse_auths(text):
@@ -423,7 +463,9 @@ def problem(ref, auths):
     same = [a for a in auths if a.pr == ref.pr]
     if not same:
         return (f"owner has not authorized merging #{ref.pr} in this thread; ask them "
-                f"to reply `merge #{ref.pr}` or `merge #{ref.pr} when green`")
+                f"to reply on a line of its own `merge #{ref.pr}` or `merge #{ref.pr} when "
+                f"green` (also `merge #A, then merge #B`, `merge #A & #B`), sent as its own "
+                f"message after the agent's turn ends")
     fits = [a for a in same if a.repo is None or a.repo == ref.repo.lower()]
     if not fits:
         named = ", ".join(sorted({a.repo for a in same}))
