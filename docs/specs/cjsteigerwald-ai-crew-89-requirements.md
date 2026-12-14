@@ -13,7 +13,7 @@
 ## Linked items
 | Item | Class | Evidence |
 |---|---|---|
-| Christopher-Steigerwald_vail/home#47 | Related | body: "Found during the always-loaded-context trim in Christopher-Steigerwald_vail/home#47." |
+| owner's private home repo, issue #47 | Related | body: "Found during the always-loaded-context trim in" that issue (name redacted for the repo's scrub-check) |
 | cjsteigerwald/ai-crew#91 | Related | same ask as #89 ask 2 (handoff.md:39-40); owner 2026-12-14 moved ask 2 to #91 |
 
 ## Story
