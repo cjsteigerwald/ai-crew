@@ -223,6 +223,43 @@ known_names() {
     else empty end' "$AI_CREW_KNOWN" 2>/dev/null || true
 }
 
+# init_claude_md_skip: resolves the CLAUDE.md opt-out ONCE per command into
+# CLAUDE_MD_SKIP (newline-separated plugin names); md_skipped is the only
+# reader. AI_CREW_CLAUDE_MD_SKIP, when set (even empty), overrides the crew
+# config key claude_md_skip: comma list, entries trimmed, blanks dropped. The
+# key is validated whenever a parseable config has it, even when the env var
+# wins, so a malformed value stops the command before any install or write. A
+# missing, unparseable or keyless config means no skip. A name that matches no
+# installed plugin is harmless: md_skipped is only asked about plugins that
+# declare a fragment.
+CLAUDE_MD_SKIP=""
+init_claude_md_skip() {
+  local keyed=0 n
+  CLAUDE_MD_SKIP=""
+  if [ -f "$AI_CREW_CREW_CONFIG" ] \
+     && jq -e 'type == "object" and has("claude_md_skip")' "$AI_CREW_CREW_CONFIG" >/dev/null 2>&1; then
+    jq -e '.claude_md_skip | type == "array" and all(.[]; type == "string" and (gsub("^\\s+|\\s+$"; "") | length > 0))' \
+      "$AI_CREW_CREW_CONFIG" >/dev/null 2>&1 \
+      || die "$AI_CREW_CREW_CONFIG: claude_md_skip must be an array of non-blank plugin names"
+    keyed=1
+  fi
+  if [ -n "${AI_CREW_CLAUDE_MD_SKIP+x}" ]; then
+    while IFS= read -r n; do
+      n="${n#"${n%%[![:space:]]*}"}"; n="${n%"${n##*[![:space:]]}"}"
+      [ -n "$n" ] && CLAUDE_MD_SKIP="$CLAUDE_MD_SKIP$n"$'\n'
+    done <<<"$(printf '%s' "$AI_CREW_CLAUDE_MD_SKIP" | tr ',' '\n')"
+  elif [ "$keyed" -eq 1 ]; then
+    CLAUDE_MD_SKIP="$(jq -r '.claude_md_skip[] | gsub("^\\s+|\\s+$"; "")' "$AI_CREW_CREW_CONFIG")"$'\n'
+  fi
+  return 0
+}
+md_skipped() {
+  case $'\n'"$CLAUDE_MD_SKIP" in
+    *$'\n'"$1"$'\n'*) return 0 ;;
+  esac
+  return 1
+}
+
 # init_marketplaces: fills MKT_NAMES[]/MKT_REPOS[]/MKT_CLONES[]/MKT_RECEIPTS[]/
 # MKT_SNAPSHOTS[]. Dies on an unusable source rather than silently falling back:
 # a config file that exists but is malformed is an ERROR, not "use the default".
@@ -1315,6 +1352,10 @@ cmd_reconcile() {
   for i in ${FP_KEYS[@]+"${!FP_KEYS[@]}"}; do
     mdfrag="${FP_ROOTS[$i]}/$CLAUDE_MD_FRAGMENT"
     [ -f "$mdfrag" ] || continue
+    if md_skipped "${FP_NAMES[$i]}"; then
+      echo "claude-md: block ${FP_NAMES[$i]} skipped (opt-out)"
+      continue
+    fi
     md_any=1
     cur="$d/claude-md.$i"
     md_render "$prev" "$mdfrag" "${FP_NAMES[$i]}" "$cur"
@@ -1418,6 +1459,7 @@ recon_scan() {
   for i in ${FP_KEYS[@]+"${!FP_KEYS[@]}"}; do
     mdfrag="${FP_ROOTS[$i]}/$CLAUDE_MD_FRAGMENT"
     [ -f "$mdfrag" ] || continue
+    md_skipped "${FP_NAMES[$i]}" && continue
     mdout="$d/scan-md.$i"
     md_render "$AI_CREW_CLAUDE_MD" "$mdfrag" "${FP_NAMES[$i]}" "$mdout"
     if [ ! -f "$AI_CREW_CLAUDE_MD" ] || ! cmp -s "$mdout" "$AI_CREW_CLAUDE_MD"; then
@@ -2073,16 +2115,16 @@ cmd_verify() {
 [ $# -ge 1 ] || usage
 sub=$1; shift
 case $sub in
-  status) [ $# -eq 0 ] || usage; init_marketplaces; cmd_status ;;
+  status) [ $# -eq 0 ] || usage; init_claude_md_skip; init_marketplaces; cmd_status ;;
   gate) [ $# -eq 0 ] || usage; init_marketplaces; cmd_gate ;;
   bind) [ $# -eq 0 ] || usage; init_marketplaces; cmd_bind ;;
   snapshot) [ $# -eq 0 ] || usage; init_marketplaces; cmd_snapshot ;;
-  update) [ $# -eq 0 ] || usage; init_marketplaces; cmd_update ;;
-  verify) [ $# -eq 0 ] || usage; init_marketplaces; cmd_verify ;;
+  update) [ $# -eq 0 ] || usage; init_claude_md_skip; init_marketplaces; cmd_update ;;
+  verify) [ $# -eq 0 ] || usage; init_claude_md_skip; init_marketplaces; cmd_verify ;;
   reconcile)
     case ${1:-} in
-      "") [ $# -eq 0 ] || usage; cmd_reconcile 0 ;;
-      --dry-run) [ $# -eq 1 ] || usage; cmd_reconcile 1 ;;
+      "") [ $# -eq 0 ] || usage; init_claude_md_skip; cmd_reconcile 0 ;;
+      --dry-run) [ $# -eq 1 ] || usage; init_claude_md_skip; cmd_reconcile 1 ;;
       --accept-ambiguous) shift; [ $# -ge 1 ] || usage; cmd_accept_ambiguous "$@" ;;
       --record-migrated) shift; [ $# -ge 1 ] || usage; cmd_record_migrated "$@" ;;
       *) usage ;;
