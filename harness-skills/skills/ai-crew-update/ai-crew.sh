@@ -233,31 +233,52 @@ known_names() {
 # installed plugin is harmless: md_skipped is only asked about plugins that
 # declare a fragment.
 CLAUDE_MD_SKIP=""
+CLAUDE_MD_SKIP_READY=0
+# One definition of "trim" for the key entries and the env value, so both
+# resolve a name identically in any locale.
+JQ_TRIM='def trim: gsub("^\\s+|\\s+$"; "");'
 init_claude_md_skip() {
-  local keyed=0 n
+  local rc=0 out
   CLAUDE_MD_SKIP=""
-  if [ -f "$AI_CREW_CREW_CONFIG" ] \
-     && jq -e 'type == "object" and has("claude_md_skip")' "$AI_CREW_CREW_CONFIG" >/dev/null 2>&1; then
-    jq -e '.claude_md_skip | type == "array" and all(.[]; type == "string" and (gsub("^\\s+|\\s+$"; "") | length > 0))' \
-      "$AI_CREW_CREW_CONFIG" >/dev/null 2>&1 \
-      || die "$AI_CREW_CREW_CONFIG: claude_md_skip must be an array of non-blank plugin names"
-    keyed=1
+  if [ -f "$AI_CREW_CREW_CONFIG" ]; then
+    # Validate and read the key in one call. An unparseable config, a non-object
+    # or a missing key means no skip; only a present, malformed key exits 7.
+    out="$(jq -r "$JQ_TRIM"'
+      if type != "object" or (has("claude_md_skip") | not) then empty
+      elif (.claude_md_skip | type == "array" and all(.[]; type == "string"
+            and (contains("\n") | not) and (trim | length > 0)))
+      then .claude_md_skip[] | trim
+      else "malformed" | halt_error(7) end' "$AI_CREW_CREW_CONFIG" 2>/dev/null)" || rc=$?
+    [ "$rc" -ne 7 ] || die "$AI_CREW_CREW_CONFIG: claude_md_skip must be an array of non-blank plugin names, none containing a newline"
+    CLAUDE_MD_SKIP="$out"
   fi
   if [ -n "${AI_CREW_CLAUDE_MD_SKIP+x}" ]; then
-    while IFS= read -r n; do
-      n="${n#"${n%%[![:space:]]*}"}"; n="${n%"${n##*[![:space:]]}"}"
-      [ -n "$n" ] && CLAUDE_MD_SKIP="$CLAUDE_MD_SKIP$n"$'\n'
-    done <<<"$(printf '%s' "$AI_CREW_CLAUDE_MD_SKIP" | tr ',' '\n')"
-  elif [ "$keyed" -eq 1 ]; then
-    CLAUDE_MD_SKIP="$(jq -r '.claude_md_skip[] | gsub("^\\s+|\\s+$"; "")' "$AI_CREW_CREW_CONFIG")"$'\n'
+    case $AI_CREW_CLAUDE_MD_SKIP in
+      *$'\n'*) die "AI_CREW_CLAUDE_MD_SKIP must be a comma list of plugin names on one line" ;;
+    esac
+    CLAUDE_MD_SKIP="$(jq -rn --arg v "$AI_CREW_CLAUDE_MD_SKIP" "$JQ_TRIM"'
+      $v | split(",") | map(trim | select(length > 0)) | .[]')"
   fi
+  CLAUDE_MD_SKIP="$CLAUDE_MD_SKIP"$'\n'
+  CLAUDE_MD_SKIP_READY=1
   return 0
 }
 md_skipped() {
+  [ "$CLAUDE_MD_SKIP_READY" -eq 1 ] || die "internal: md_skipped called before init_claude_md_skip"
   case $'\n'"$CLAUDE_MD_SKIP" in
     *$'\n'"$1"$'\n'*) return 0 ;;
   esac
   return 1
+}
+# md_frag_for <i>: sets MD_FRAG to plugin <i>'s CLAUDE.md fragment path.
+# Returns 0 when it applies, 1 when the plugin ships no fragment, 2 when the
+# plugin is opted out (the caller decides whether to say so).
+MD_FRAG=""
+md_frag_for() {
+  MD_FRAG="${FP_ROOTS[$1]}/$CLAUDE_MD_FRAGMENT"
+  [ -f "$MD_FRAG" ] || return 1
+  if md_skipped "${FP_NAMES[$1]}"; then return 2; fi
+  return 0
 }
 
 # init_marketplaces: fills MKT_NAMES[]/MKT_REPOS[]/MKT_CLONES[]/MKT_RECEIPTS[]/
@@ -1292,7 +1313,7 @@ EOF
 # writes nothing and takes no backup. A dry run writes nothing at all — no
 # backup, no target file.
 cmd_reconcile() {
-  local dry=$1 d frags hooks prov merged new i mdfrag prev cur bak bad sin
+  local dry=$1 d frags hooks prov merged new i mdfrag mdrc prev cur bak bad sin
   local fp_settings fp_md md_final="" md_any=0 lock took_lock=0
   command -v jq >/dev/null 2>&1 || die "jq not installed — cannot reconcile"
   tmpd; d=$TMPD
@@ -1350,9 +1371,10 @@ cmd_reconcile() {
   # plugins contribute a block.
   prev="$AI_CREW_CLAUDE_MD"
   for i in ${FP_KEYS[@]+"${!FP_KEYS[@]}"}; do
-    mdfrag="${FP_ROOTS[$i]}/$CLAUDE_MD_FRAGMENT"
-    [ -f "$mdfrag" ] || continue
-    if md_skipped "${FP_NAMES[$i]}"; then
+    mdrc=0; md_frag_for "$i" || mdrc=$?
+    mdfrag="$MD_FRAG"
+    [ "$mdrc" -ne 1 ] || continue
+    if [ "$mdrc" -eq 2 ]; then
       echo "claude-md: block ${FP_NAMES[$i]} skipped (opt-out)"
       continue
     fi
@@ -1457,9 +1479,8 @@ recon_scan() {
     esac
   done <<<"$out"
   for i in ${FP_KEYS[@]+"${!FP_KEYS[@]}"}; do
-    mdfrag="${FP_ROOTS[$i]}/$CLAUDE_MD_FRAGMENT"
-    [ -f "$mdfrag" ] || continue
-    md_skipped "${FP_NAMES[$i]}" && continue
+    md_frag_for "$i" || continue
+    mdfrag="$MD_FRAG"
     mdout="$d/scan-md.$i"
     md_render "$AI_CREW_CLAUDE_MD" "$mdfrag" "${FP_NAMES[$i]}" "$mdout"
     if [ ! -f "$AI_CREW_CLAUDE_MD" ] || ! cmp -s "$mdout" "$AI_CREW_CLAUDE_MD"; then

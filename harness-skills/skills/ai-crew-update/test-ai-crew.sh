@@ -1908,6 +1908,33 @@ t "skip: malformed key stops reconcile even when the env var is set" 1 "claude_m
 t "skip: malformed key stops status even when the env var is set" 1 "claude_md_skip" -- S status
 unset AI_CREW_CLAUDE_MD_SKIP
 
+# a newline in a key entry or in the env value is refused before any write
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+skipcfg '["alpha\nbeta"]'
+mkdir -p "$(dirname "$AI_CREW_CLAUDE_MD")"; printf 'trimmed\n' >"$AI_CREW_CLAUDE_MD"; cp "$AI_CREW_CLAUDE_MD" "$F/md.before"
+t "skip: key entry with a newline is refused" 1 "claude_md_skip" -- S reconcile
+t "skip: key entry with a newline left CLAUDE.md byte-identical" 0 "" -- cmp -s "$F/md.before" "$AI_CREW_CLAUDE_MD"
+skipcfg
+export AI_CREW_CLAUDE_MD_SKIP=$'alpha\nbeta'
+t "skip: env value with a newline names the variable" 1 "AI_CREW_CLAUDE_MD_SKIP" -- S reconcile
+t "skip: env value with a newline left CLAUDE.md byte-identical" 0 "" -- cmp -s "$F/md.before" "$AI_CREW_CLAUDE_MD"
+unset AI_CREW_CLAUDE_MD_SKIP
+
+# an NBSP-padded name resolves the same from the key and the env var, in the C locale
+nbsp=$'\xc2\xa0'
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+skipcfg "[\"${nbsp}alpha${nbsp}\"]"
+t "skip: NBSP-padded key entry skips under LC_ALL=C" 0 "^claude-md: block alpha skipped \(opt-out\)" -- env LC_ALL=C "$SCRIPT" reconcile
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+t "skip: NBSP-padded env entry skips under LC_ALL=C" 0 "^claude-md: block alpha skipped \(opt-out\)" -- env LC_ALL=C "AI_CREW_CLAUDE_MD_SKIP=${nbsp}alpha${nbsp}" "$SCRIPT" reconcile
+
+# md_skipped is never answered "not skipped" when init never ran: a copy of the
+# script without the init call must die instead of rendering the block
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+sed 's/init_claude_md_skip; cmd_reconcile 0/cmd_reconcile 0/' "$SCRIPT" >"$F/ai-crew-noinit.sh"; chmod +x "$F/ai-crew-noinit.sh"
+t "skip: reconcile without init dies" 1 "before init_claude_md_skip" -- "$F/ai-crew-noinit.sh" reconcile
+t "skip: reconcile without init wrote no CLAUDE.md" 1 "" -- test -e "$AI_CREW_CLAUDE_MD"
+
 # a name matching no installed plugin is ignored
 mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
 skipcfg '["no-such-plugin"]'

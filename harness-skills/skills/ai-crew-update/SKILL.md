@@ -500,7 +500,9 @@ is decided by `claude plugin update` in step 3.
    - **CLAUDE.md opt-out.** A user who has trimmed a plugin's prose out of
      `CLAUDE.md` can stop reconcile re-growing it: list the plugin in the crew
      config key `claude_md_skip` (`crew-configure set-list claude_md_skip
-     crew-gates`) or in the env var `AI_CREW_CLAUDE_MD_SKIP` (comma list,
+     crew-gates`; a crew config without `.marketplaces` breaks `status`,
+     `update` and `verify` until cjsteigerwald/ai-crew#92 lands, so set
+     `AI_CREW_MARKETPLACES` or add `marketplaces` first) or in the env var `AI_CREW_CLAUDE_MD_SKIP` (comma list,
      entries trimmed, blanks dropped; when set, even empty, it overrides the
      key, and empty skips nothing). For a skipped plugin reconcile does not
      touch `CLAUDE.md` at all, an existing marker block included (no append, no
