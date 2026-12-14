@@ -1899,7 +1899,7 @@ for bad in '"alpha"' '[1]' '[""]' '["  "]' 'null' '{"a":1}'; do
   t "skip: malformed $bad left CLAUDE.md byte-identical" 0 "" -- cmp -s "$F/md.before" "$AI_CREW_CLAUDE_MD"
   t "skip: malformed $bad ran no plugin command" 0 "" -- test ! -s "$F/stub.log"
   # with the env var set: the key is still validated, nothing is written
-  export AI_CREW_CLAUDE_MD_SKIP=alpha
+  export AI_CREW_CLAUDE_MD_SKIP=beta
   t "skip: malformed $bad stops reconcile with the env var set" 1 "claude_md_skip" -- S reconcile
   unset AI_CREW_CLAUDE_MD_SKIP
   t "skip: malformed $bad with the env var set left settings.json byte-identical" 0 "" -- cmp -s "$F/settings.before" "$AI_CREW_SETTINGS"
@@ -1913,12 +1913,9 @@ for bad in '"alpha"' '[1]' '[""]' '["  "]' 'null' '{"a":1}'; do
   t "skip: malformed $bad with no fragment plugin left settings.json byte-identical" 0 "" -- cmp -s "$F/settings.before" "$AI_CREW_SETTINGS"
   t "skip: malformed $bad with no fragment plugin left CLAUDE.md byte-identical" 0 "" -- cmp -s "$F/md.before" "$AI_CREW_CLAUDE_MD"
 done
-# ...also with no fragment plugin (the early-return path) and with the env var set
-mkfix; skipcfg '[1]'
-t "skip: malformed key stops reconcile with no fragment plugin" 1 "claude_md_skip" -- S reconcile
+# ...and status also validates the key when the env var is set
 mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
-skipcfg '[1]'; export AI_CREW_CLAUDE_MD_SKIP=alpha
-t "skip: malformed key stops reconcile even when the env var is set" 1 "claude_md_skip" -- S reconcile
+skipcfg '[1]'; export AI_CREW_CLAUDE_MD_SKIP=beta
 t "skip: malformed key stops status even when the env var is set" 1 "claude_md_skip" -- S status
 unset AI_CREW_CLAUDE_MD_SKIP
 
