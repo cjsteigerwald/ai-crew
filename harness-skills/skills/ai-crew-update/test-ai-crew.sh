@@ -1908,6 +1908,13 @@ t "skip: malformed key stops reconcile even when the env var is set" 1 "claude_m
 t "skip: malformed key stops status even when the env var is set" 1 "claude_md_skip" -- S status
 unset AI_CREW_CLAUDE_MD_SKIP
 
+# trailing garbage or a second value makes the whole file unparseable: no skip
+for cfg in '{"claude_md_skip":["alpha"]} garbage' '{"claude_md_skip":"x"} garbage' '{"claude_md_skip":["alpha"]}{}'; do
+  mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+  mkdir -p "$(dirname "$AI_CREW_CREW_CONFIG")"; printf '%s\n' "$cfg" >"$AI_CREW_CREW_CONFIG"
+  t "skip: unparseable config $cfg is no skip" 0 "^claude-md: block alpha appended" -- S reconcile
+done
+
 # a newline in a key entry or in the env value is refused before any write
 mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
 skipcfg '["alpha\nbeta"]'
@@ -1934,6 +1941,22 @@ mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alp
 sed 's/init_claude_md_skip; cmd_reconcile 0/cmd_reconcile 0/' "$SCRIPT" >"$F/ai-crew-noinit.sh"; chmod +x "$F/ai-crew-noinit.sh"
 t "skip: reconcile without init dies" 1 "before init_claude_md_skip" -- "$F/ai-crew-noinit.sh" reconcile
 t "skip: reconcile without init wrote no CLAUDE.md" 1 "" -- test -e "$AI_CREW_CLAUDE_MD"
+
+# md_skipped never treats an empty name as skipped, even with an empty list
+mkfix
+sed 's/^  status) .*$/  status) init_claude_md_skip; if md_skipped ""; then echo "empty-skipped"; else echo "empty-not-skipped"; fi ;;/' "$SCRIPT" >"$F/ai-crew-md.sh"; chmod +x "$F/ai-crew-md.sh"
+t "skip: empty name is not skipped (empty list)" 0 "^empty-not-skipped$" -- "$F/ai-crew-md.sh" status
+export AI_CREW_CLAUDE_MD_SKIP=
+t "skip: empty name is not skipped (empty env)" 0 "^empty-not-skipped$" -- "$F/ai-crew-md.sh" status
+unset AI_CREW_CLAUDE_MD_SKIP
+
+# the env var needs jq: say so; without the env var a missing jq changes nothing
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+mkdir -p "$F/nojq"
+for tool in bash dirname; do ln -s "$(command -v "$tool")" "$F/nojq/$tool"; done
+t "skip: env var without jq dies naming jq" 1 "jq" -- env PATH="$F/nojq" AI_CREW_CLAUDE_MD_SKIP=alpha "$SCRIPT" reconcile
+t "skip: env var without jq is not a raw command-not-found" 1 "^ai-crew: ERROR: jq not installed" -- env PATH="$F/nojq" AI_CREW_CLAUDE_MD_SKIP=alpha "$SCRIPT" reconcile
+t "skip: no env var, no jq still dies on the pre-existing jq check, not in init" 1 "jq not installed — cannot reconcile" -- env PATH="$F/nojq" "$SCRIPT" reconcile
 
 # a name matching no installed plugin is ignored
 mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body

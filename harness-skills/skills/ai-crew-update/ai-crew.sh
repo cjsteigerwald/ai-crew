@@ -241,18 +241,29 @@ init_claude_md_skip() {
   local rc=0 out
   CLAUDE_MD_SKIP=""
   if [ -f "$AI_CREW_CREW_CONFIG" ]; then
-    # Validate and read the key in one call. An unparseable config, a non-object
-    # or a missing key means no skip; only a present, malformed key exits 7.
-    out="$(jq -r "$JQ_TRIM"'
-      if type != "object" or (has("claude_md_skip") | not) then empty
-      elif (.claude_md_skip | type == "array" and all(.[]; type == "string"
+    # Slurp the whole file so trailing garbage or several values read as
+    # unparseable, like any other config reader. The first output line is
+    # "ok" or "malformed"; the names follow "ok". No output means no skip:
+    # unparseable, not exactly one object, or no claude_md_skip key.
+    out="$(jq -rs "$JQ_TRIM"'
+      if length != 1 or (.[0] | type) != "object"
+         or (.[0] | has("claude_md_skip") | not) then empty
+      elif (.[0].claude_md_skip | type == "array" and all(.[]; type == "string"
             and (contains("\n") | not) and (trim | length > 0)))
-      then .claude_md_skip[] | trim
-      else "malformed" | halt_error(7) end' "$AI_CREW_CREW_CONFIG" 2>/dev/null)" || rc=$?
-    [ "$rc" -ne 7 ] || die "$AI_CREW_CREW_CONFIG: claude_md_skip must be an array of non-blank plugin names, none containing a newline"
-    CLAUDE_MD_SKIP="$out"
+      then "ok", (.[0].claude_md_skip[] | trim)
+      else "malformed" end' "$AI_CREW_CREW_CONFIG" 2>/dev/null)" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      case $out in
+        malformed) die "$AI_CREW_CREW_CONFIG: claude_md_skip must be an array of non-blank plugin names, none containing a newline" ;;
+        ok) out="" ;;
+        ok$'\n'*) out="${out#ok$'\n'}" ;;
+        *) out="" ;;
+      esac
+      CLAUDE_MD_SKIP="$out"
+    fi
   fi
   if [ -n "${AI_CREW_CLAUDE_MD_SKIP+x}" ]; then
+    command -v jq >/dev/null 2>&1 || die "jq not installed — cannot read AI_CREW_CLAUDE_MD_SKIP"
     case $AI_CREW_CLAUDE_MD_SKIP in
       *$'\n'*) die "AI_CREW_CLAUDE_MD_SKIP must be a comma list of plugin names on one line" ;;
     esac
@@ -265,6 +276,7 @@ init_claude_md_skip() {
 }
 md_skipped() {
   [ "$CLAUDE_MD_SKIP_READY" -eq 1 ] || die "internal: md_skipped called before init_claude_md_skip"
+  [ -n "$1" ] || return 1
   case $'\n'"$CLAUDE_MD_SKIP" in
     *$'\n'"$1"$'\n'*) return 0 ;;
   esac
@@ -1313,7 +1325,7 @@ EOF
 # writes nothing and takes no backup. A dry run writes nothing at all — no
 # backup, no target file.
 cmd_reconcile() {
-  local dry=$1 d frags hooks prov merged new i mdfrag mdrc prev cur bak bad sin
+  local dry=$1 d frags hooks prov merged new i rc prev cur bak bad sin
   local fp_settings fp_md md_final="" md_any=0 lock took_lock=0
   command -v jq >/dev/null 2>&1 || die "jq not installed — cannot reconcile"
   tmpd; d=$TMPD
@@ -1371,16 +1383,15 @@ cmd_reconcile() {
   # plugins contribute a block.
   prev="$AI_CREW_CLAUDE_MD"
   for i in ${FP_KEYS[@]+"${!FP_KEYS[@]}"}; do
-    mdrc=0; md_frag_for "$i" || mdrc=$?
-    mdfrag="$MD_FRAG"
-    [ "$mdrc" -ne 1 ] || continue
-    if [ "$mdrc" -eq 2 ]; then
+    rc=0; md_frag_for "$i" || rc=$?
+    [ "$rc" -ne 1 ] || continue
+    if [ "$rc" -eq 2 ]; then
       echo "claude-md: block ${FP_NAMES[$i]} skipped (opt-out)"
       continue
     fi
     md_any=1
     cur="$d/claude-md.$i"
-    md_render "$prev" "$mdfrag" "${FP_NAMES[$i]}" "$cur"
+    md_render "$prev" "$MD_FRAG" "${FP_NAMES[$i]}" "$cur"
     if [ -f "$prev" ] && cmp -s "$cur" "$prev"; then
       echo "claude-md: block ${FP_NAMES[$i]} unchanged"
     elif [ "$dry" -eq 1 ]; then
@@ -1448,7 +1459,7 @@ cmd_reconcile() {
 # the fragment/hook indexes and the rendered CLAUDE.md candidates are staged in
 # $TMPD, so it needs a writable TMPDIR like every other subcommand.
 recon_scan() {
-  local d frags hooks prov out line i mdfrag mdout sfile
+  local d frags hooks prov out line i mdout sfile
   RECON_HOOK=(); RECON_WARN=(); RECON_SOFT=()
   command -v jq >/dev/null 2>&1 || die "jq not installed — cannot check reconcile state"
   frag_plugins
@@ -1480,9 +1491,8 @@ recon_scan() {
   done <<<"$out"
   for i in ${FP_KEYS[@]+"${!FP_KEYS[@]}"}; do
     md_frag_for "$i" || continue
-    mdfrag="$MD_FRAG"
     mdout="$d/scan-md.$i"
-    md_render "$AI_CREW_CLAUDE_MD" "$mdfrag" "${FP_NAMES[$i]}" "$mdout"
+    md_render "$AI_CREW_CLAUDE_MD" "$MD_FRAG" "${FP_NAMES[$i]}" "$mdout"
     if [ ! -f "$AI_CREW_CLAUDE_MD" ] || ! cmp -s "$mdout" "$AI_CREW_CLAUDE_MD"; then
       RECON_SOFT+=("soft: claude-md block ${FP_NAMES[$i]} is out of date — run reconcile")
     fi

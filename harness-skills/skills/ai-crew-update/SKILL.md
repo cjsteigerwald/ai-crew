@@ -500,18 +500,19 @@ is decided by `claude plugin update` in step 3.
    - **CLAUDE.md opt-out.** A user who has trimmed a plugin's prose out of
      `CLAUDE.md` can stop reconcile re-growing it: list the plugin in the crew
      config key `claude_md_skip` (`crew-configure set-list claude_md_skip
-     crew-gates`; a crew config without `.marketplaces` breaks `status`,
-     `update` and `verify` until cjsteigerwald/ai-crew#92 lands, so set
-     `AI_CREW_MARKETPLACES` or add `marketplaces` first) or in the env var `AI_CREW_CLAUDE_MD_SKIP` (comma list,
+     crew-gates`) or in the env var `AI_CREW_CLAUDE_MD_SKIP` (comma list,
      entries trimmed, blanks dropped; when set, even empty, it overrides the
-     key, and empty skips nothing). For a skipped plugin reconcile does not
-     touch `CLAUDE.md` at all, an existing marker block included (no append, no
-     replace, no removal), `status` does not report its block as out of date, and
-     reconcile prints `claude-md: block <plugin> skipped (opt-out)`. The skipped
-     plugin gets no future fragment updates. A name that matches no installed
-     plugin is ignored. A parseable crew config whose `claude_md_skip` is not an
-     array of non-blank strings stops `reconcile`, `update`, `status` and
-     `verify` with a non-zero exit naming the key, before any install or write,
+     key, and empty skips nothing). Until cjsteigerwald/ai-crew#92 lands, a
+     crew config without `.marketplaces` breaks `status`, `update` and
+     `verify`, so set `AI_CREW_MARKETPLACES` or add `marketplaces` first. For
+     a skipped plugin reconcile does not touch `CLAUDE.md` at all, an
+     existing marker block included (no append, no replace, no removal),
+     `status` does not report its block as out of date, and reconcile prints
+     `claude-md: block <plugin> skipped (opt-out)`. The skipped plugin gets no
+     future fragment updates. A name that matches no installed plugin is
+     ignored. A parseable crew config whose `claude_md_skip` is not an array
+     of non-blank strings stops `reconcile`, `update`, `status` and `verify`
+     with a non-zero exit naming the key, before any install or write,
      whether or not the env var is set; an unparseable or keyless config means
      no skip.
    - **Backups and idempotency.** Before the first write to either file, the
