@@ -85,7 +85,7 @@ EOF
   # a provenance-bearing copy left there would silently prove a later fixture's
   # hook. Each fixture starts with that directory empty.
   rm -rf "$HOME/.claude/hooks"
-  unset STUB_FAIL_KEY STUB_ADVANCE_CLONE STUB_DIRTY_CLONE STUB_BG STUB_HIJACK_LOCK AI_CREW_MARKETPLACES
+  unset STUB_FAIL_KEY STUB_ADVANCE_CLONE STUB_DIRTY_CLONE STUB_BG STUB_HIJACK_LOCK AI_CREW_MARKETPLACES AI_CREW_CLAUDE_MD_SKIP
   : >"$F/stub.log"
 }
 
@@ -1820,6 +1820,98 @@ t "claude-md: an unbalanced marker pair is an error" 1 "expected exactly one" --
 mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py
 printf 'no markers here\n' >"$(ALPHA_PATH)/claude-md.fragment.md"
 t "claude-md: a fragment without markers is an error" 1 "missing marker line" -- S reconcile
+
+# ---- reconcile: CLAUDE.md opt-out (claude_md_skip key, AI_CREW_CLAUDE_MD_SKIP env)
+# skipcfg [json]: a crew config with the marketplace (status/update/verify need
+# one when the config file exists) and, given an argument, claude_md_skip set to
+# that raw JSON.
+skipcfg() {
+  mkdir -p "$(dirname "$AI_CREW_CREW_CONFIG")"
+  if [ $# -ge 1 ]; then
+    jq -n --arg r "$AI_CREW_REPO" --argjson k "$1" '{marketplaces:[{name:"cjs-plugins", repo:$r}], claude_md_skip:$k}' >"$AI_CREW_CREW_CONFIG"
+  else
+    jq -n --arg r "$AI_CREW_REPO" '{marketplaces:[{name:"cjs-plugins", repo:$r}]}' >"$AI_CREW_CREW_CONFIG"
+  fi
+}
+nobak() { [ "$(ls "$(dirname "$AI_CREW_CLAUDE_MD")" | grep -c 'CLAUDE.md.bak.')" -eq 0 ]; }
+
+# key, CLAUDE.md without markers, alpha the only fragment plugin: nothing written
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+skipcfg '["alpha"]'
+mkdir -p "$(dirname "$AI_CREW_CLAUDE_MD")"; printf 'trimmed\n' >"$AI_CREW_CLAUDE_MD"; cp "$AI_CREW_CLAUDE_MD" "$F/md.before"
+t "skip: key skips the block" 0 "^claude-md: block alpha skipped \(opt-out\)" -- S reconcile
+t "skip: CLAUDE.md byte-identical" 0 "" -- cmp -s "$F/md.before" "$AI_CREW_CLAUDE_MD"
+t "skip: no CLAUDE.md backup" 0 "" -- nobak
+t "skip: --dry-run prints the skip too" 0 "^claude-md: block alpha skipped \(opt-out\)" -- S reconcile --dry-run
+
+# key + a stale marker block: neither replaced nor removed, and status is clean
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha "new body"
+skipcfg '["alpha"]'
+mkdir -p "$(dirname "$AI_CREW_CLAUDE_MD")"; printf 'trimmed\n<!-- alpha:start -->\nstale\n<!-- alpha:end -->\n' >"$AI_CREW_CLAUDE_MD"
+cp "$AI_CREW_CLAUDE_MD" "$F/md.before"
+t "skip: stale block, reconcile succeeds" 0 "^claude-md: block alpha skipped \(opt-out\)" -- S reconcile
+t "skip: stale block neither replaced nor removed" 0 "" -- cmp -s "$F/md.before" "$AI_CREW_CLAUDE_MD"
+t "skip: stale block, no backup" 0 "" -- nobak
+t "skip: status reports reconcile clean" 0 "reconcile: clean" -- S status
+
+# env var: alone, trimmed, overriding the key
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+export AI_CREW_CLAUDE_MD_SKIP=alpha
+t "skip: env alone skips" 0 "^claude-md: block alpha skipped \(opt-out\)" -- S reconcile
+t "skip: env alone wrote no CLAUDE.md" 1 "" -- test -e "$AI_CREW_CLAUDE_MD"
+export AI_CREW_CLAUDE_MD_SKIP=" beta , alpha "
+t "skip: env entries are trimmed" 0 "^claude-md: block alpha skipped \(opt-out\)" -- S reconcile
+export AI_CREW_CLAUDE_MD_SKIP=beta
+t "skip: env naming another plugin renders alpha" 0 "^claude-md: block alpha appended" -- S reconcile
+unset AI_CREW_CLAUDE_MD_SKIP
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+skipcfg '["alpha"]'
+export AI_CREW_CLAUDE_MD_SKIP=beta
+t "skip: env set + key set, env wins" 0 "^claude-md: block alpha appended" -- S reconcile
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+skipcfg '["alpha"]'
+export AI_CREW_CLAUDE_MD_SKIP=
+t "skip: env set but empty overrides the key" 0 "^claude-md: block alpha appended" -- S reconcile
+unset AI_CREW_CLAUDE_MD_SKIP
+
+# no key, no env: as before; an unparseable config is not an error here
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+skipcfg
+t "skip: keyless config renders the block" 0 "^claude-md: block alpha appended" -- S reconcile
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+mkdir -p "$(dirname "$AI_CREW_CREW_CONFIG")"; echo 'not json' >"$AI_CREW_CREW_CONFIG"
+t "skip: unparseable config reconciles as before" 0 "^claude-md: block alpha appended" -- S reconcile
+
+# a malformed key stops every command before any write or install
+for bad in '"alpha"' '[1]' '[""]' '["  "]' 'null' '{"a":1}'; do
+  mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+  mkenvfrag "$(ALPHA_PATH)" CLAUDE_CODE_SUBAGENT_MODEL sonnet
+  skipcfg "$bad"
+  mksettings <<<'{"model":"x"}'
+  mkdir -p "$(dirname "$AI_CREW_CLAUDE_MD")"; printf 'trimmed\n' >"$AI_CREW_CLAUDE_MD"
+  cp "$AI_CREW_SETTINGS" "$F/settings.before"; cp "$AI_CREW_CLAUDE_MD" "$F/md.before"
+  t "skip: malformed $bad stops reconcile" 1 "claude_md_skip" -- S reconcile
+  t "skip: malformed $bad stops reconcile --dry-run" 1 "claude_md_skip" -- S reconcile --dry-run
+  t "skip: malformed $bad stops status" 1 "claude_md_skip" -- S status
+  t "skip: malformed $bad stops verify" 1 "claude_md_skip" -- S verify
+  t "skip: malformed $bad stops update" 1 "claude_md_skip" -- S update
+  t "skip: malformed $bad left settings.json byte-identical" 0 "" -- cmp -s "$F/settings.before" "$AI_CREW_SETTINGS"
+  t "skip: malformed $bad left CLAUDE.md byte-identical" 0 "" -- cmp -s "$F/md.before" "$AI_CREW_CLAUDE_MD"
+  t "skip: malformed $bad ran no plugin command" 0 "" -- test ! -s "$F/stub.log"
+done
+# ...also with no fragment plugin (the early-return path) and with the env var set
+mkfix; skipcfg '[1]'
+t "skip: malformed key stops reconcile with no fragment plugin" 1 "claude_md_skip" -- S reconcile
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+skipcfg '[1]'; export AI_CREW_CLAUDE_MD_SKIP=alpha
+t "skip: malformed key stops reconcile even when the env var is set" 1 "claude_md_skip" -- S reconcile
+t "skip: malformed key stops status even when the env var is set" 1 "claude_md_skip" -- S status
+unset AI_CREW_CLAUDE_MD_SKIP
+
+# a name matching no installed plugin is ignored
+mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkmdfrag "$(ALPHA_PATH)" alpha body
+skipcfg '["no-such-plugin"]'
+t "skip: unknown plugin name is ignored, alpha renders" 0 "^claude-md: block alpha appended" -- S reconcile
 
 # ---- verify <-> reconcile
 mkfix; mkhooks "$(ALPHA_PATH)" read-budget-gate.py; mkenvfrag "$(ALPHA_PATH)" CLAUDE_CODE_SUBAGENT_MODEL sonnet
