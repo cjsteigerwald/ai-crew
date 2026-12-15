@@ -447,7 +447,8 @@ to a fix round (step 7, **Delivery (fix round)**), or the owner drops or defers 
 requirements change (**Freshness rules**: `requirements.md`, Status Draft, re-approval). After
 the fix lands, steps 8 and 9 rerun; once the verify row at the new head records both AC
 `verified`, step 10 turns the line into `Closes owner/repo#12` and step 11 offers ready and
-merge. A post-merge AC-3 would stay `unverified` with its reason and not block the merge offer.
+ends with `Ready to merge: #<n>`, asking the owner to type `merge`. A post-merge AC-3 would
+stay `unverified` with its reason and not block the merge offer.
 **Run log:** `step 9 | verify | head <sha5> | 1/2 verified; AC-2 failed`,
 `step 11 | blocked: AC-2 failed | head <sha5> |`,
 `dispatch | step 7 poteto-mode fix round (AC-2) | head <sha5> | base <sha5> worktree <path> task in-thread`,
