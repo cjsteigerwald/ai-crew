@@ -30,7 +30,7 @@ not supported: `-R` takes owner/repo only and the CI check uses gh's default hos
 
 The T3 tool needs an integer `number`, an explicit `repository` (owner/repo) and no `stack`.
 
-Authorization comes from the owner's LATEST genuine message in the transcript. Whether a
+Authorization comes from the owner's LATEST genuine message or dialog answer. Whether a
 record is the owner is decided from its fields (`origin.kind`, `turnOrigin`,
 `promptSource`, the meta/sidechain flags, tool-result blocks); text prefixes are an extra
 exclusion only where the fields cannot tell (T3 writes an owner-typed message, a message
@@ -46,7 +46,8 @@ A message with any fence marker line (starting with ``` or ~~~) authorizes nothi
 starting with `>` or with whitespace never authorize. A plain line authorizes when the
 whole line (trailing blanks ignored), case-insensitive, with ASCII digits, is
 
-    merge <refs>[ when green][.!]        <refs> = #N or owner/name#N, separated by
+    [please ]merge [pr |pull request ]<refs>[ when green][.!]
+                                          <refs> = #N or owner/name#N, separated by
                                           spaces, `,` `and` `&` `+` `then`
 
 and `merge` may repeat before later refs: `merge #118, then merge #46`, `merge #118 and
@@ -54,6 +55,18 @@ then #46`, `merge #118 & #46`. `when green` binds every ref of its own `merge` c
 `merge #118 then #46 when green` is green-gated for both and `merge #118 when green, then
 merge #46` gates only #118. A clause after `when green` must restart with `merge`. Any
 unknown word voids the whole line.
+
+A bare approval, `[please ]merge[ it| pr| prs| them| all| the prs| pull request][ when
+green][.!]` on a line of its own, approves every ref (#N, owner/name#N,
+https://github.com/owner/name/pull/N) on the lines holding the word `merge` in the
+agent's last user-visible message before the owner's: its latest text (every text block
+of that message id) or `send_to_user` message, past tool calls and results. Model text
+only picks which PRs the owner's bare approval covers.
+
+An AskUserQuestion answer (a tool result whose tool_use_id is an AskUserQuestion call) is
+an owner interaction that authorizes nothing, so it revokes: a model can answer a dialog
+through `t3_pending_request respond` with fields identical to the owner's. Results of
+other tools are skipped, whatever keys they carry.
 
 A message sent while the agent's turn is running never counts: the harness records it
 without a sender, so it could be another agent's report. The owner resends it after the
@@ -127,6 +140,15 @@ MERGE_MARKERS = ("graphql", "mergepullrequest", "enablepullrequestautomerge", "a
 
 RE_AUTH_REF = re.compile(rf"(?:({_NAME}/{_NAME}))?#([0-9]+)")
 
+ASK_TOOL = "AskUserQuestion"
+SEND_TO_USER_TOOL = "mcp__t3-code__send_to_user"
+# A line of the agent's message that offers merges: the word `merge` (not `merged`,
+# not `merge-gate`), lower-cased.
+RE_MERGE_LINE = re.compile(r"(?<![\w-])merge(?![\w-])")
+RE_MESSAGE_REF = re.compile(
+    rf"https://github\.com/(?P<owner>{_NAME})/(?P<name>{_NAME})/pull/(?P<url_pr>[0-9]+)"
+    rf"|(?<![\w/#])(?:(?P<repo>{_NAME}/{_NAME}))?#(?P<pr>[0-9]+)")
+
 # `promptSource` values the harness sets on a message a person typed.
 HUMAN_PROMPT_SOURCES = frozenset(("typed", "suggestion_accepted"))
 
@@ -147,7 +169,7 @@ class MergeRef:
 @dataclass
 class Auth:
     repo: Optional[str]            # lower-cased "owner/name" or None
-    pr: int
+    pr: Optional[int]              # None: a bare approval, until owner_auths binds it
     when_green: bool
 
 
@@ -272,25 +294,38 @@ def classify_t3(ti, cwd):
 RE_AUTH_TOKEN = re.compile(
     rf"(?:{_NAME}/{_NAME})?#[0-9]+(?![#\w/])|[a-z]+|[,&+]|\S")
 AUTH_CONNECTORS = frozenset((",", "and", "&", "+", "then"))
+# What may follow a bare `merge` (no ref) on a line of its own.
+BARE_OBJECTS = frozenset(((), ("it",), ("pr",), ("prs",), ("them",), ("all",),
+                          ("the", "prs"), ("pull", "request")))
+# Skipped right after each `merge` that refs follow.
+REF_FILLERS = (["pull", "request"], ["pr"])
 
 
 def _line_auths(line):
     """Authorizations on one plain line, or [] when any word is unknown.
 
-    Grammar (lower-cased, one trailing `.` or `!` ignored):
+    Grammar (lower-cased, one leading `please` and one trailing `.` or `!` ignored):
 
-        merge <refs> [when green] ( <connectors> merge <refs> [when green] )*
+        merge [<bare>] [when green]
+        merge [pr|pull request] <refs> [when green] ( <connectors> merge ... )*
 
-    <refs> = ref ( <connectors>* ref )*; a ref is #N or owner/name#N; connectors are
-    `,` `and` `&` `+` `then` in any run, so spaces alone also separate. `when green` binds
-    every ref of its own `merge` clause. A repeated `merge` starts a new clause, and a
-    clause after `when green` must start with `merge`. Anything else voids the line."""
-    s = re.sub(r"[.!]$", "", line.strip().lower())
+    <bare> is `it`, `pr`, `prs`, `them`, `all`, `the prs` or `pull request`; that line
+    yields one bare Auth (pr None) that owner_auths binds. <refs> = ref ( <connectors>*
+    ref )*; a ref is #N or owner/name#N; connectors are `,` `and` `&` `+` `then` in any
+    run, so spaces alone also separate. `when green` binds every ref of its own `merge`
+    clause. A repeated `merge` starts a new clause, and a clause after `when green` must
+    start with `merge`. Anything else voids the line."""
+    s = re.sub(r"^please\s+", "", re.sub(r"[.!]$", "", line.strip().lower()))
     tokens = RE_AUTH_TOKEN.findall(s)
-    if not re.match(r"merge\s", s) or not tokens or tokens[0] != "merge":
+    if not re.match(r"merge(?:\s|$)", s) or not tokens or tokens[0] != "merge":
         return []
+    rest = tokens[1:]
+    green = rest[-2:] == ["when", "green"]
+    if tuple(rest[:-2] if green else rest) in BARE_OBJECTS:
+        return [Auth(None, None, green)]
     out, i, n = [], 1, len(tokens)
     while True:
+        i += next((len(f) for f in REF_FILLERS if tokens[i:i + len(f)] == f), 0)
         refs, end = [], i
         while i < n:
             r = RE_AUTH_REF.fullmatch(tokens[i])
@@ -386,21 +421,159 @@ def owner_text(rec, sib):
     return text
 
 
-def owner_auths(transcript_path, sib):
-    """Authorizations in the owner's latest genuine message (none when there is none)."""
-    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
-        return []
-    for line in sib.lm._lines_backward(transcript_path):
+def _records_backward(path, sib):
+    for line in sib.lm._lines_backward(path):
         try:
             rec = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(rec, dict):
+        if isinstance(rec, dict):
+            yield rec
+
+
+def _blocks(rec, sib):
+    content = sib.dg._content(rec)
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _genuine(rec, sib):
+    return not any(rec.get(f) for f in sib.cg.NOT_GENUINE_FLAGS)
+
+
+def _note_results(rec, results, sib):
+    """Add the tool_use ids a genuine user tool-result record answers to `results`;
+    True when `rec` is such a record."""
+    if rec.get("type") != "user" or not _genuine(rec, sib):
+        return False
+    ids = {b.get("tool_use_id") for b in _blocks(rec, sib) if b.get("type") == "tool_result"}
+    results |= {i for i in ids if isinstance(i, str)}
+    return bool(ids)
+
+
+def _answers_dialog(rec, results, sib):
+    """True when `rec` asked an AskUserQuestion that a record in `results` answered.
+    Ids of the other tools `rec` called leave `results`: those results are plumbing."""
+    if rec.get("type") != "assistant" or not results:
+        return False
+    asked = False
+    for b in _blocks(rec, sib):
+        if b.get("type") == "tool_use" and b.get("id") in results:
+            results.discard(b.get("id"))
+            asked = asked or b.get("name") == ASK_TOOL
+    return asked
+
+
+def _visible(rec, sib):
+    """What a genuine agent record showed the owner, by its last visible block:
+    ("send", message) for send_to_user, ("text", message id) for a text block, else None."""
+    if rec.get("type") != "assistant" or not _genuine(rec, sib):
+        return None
+    for b in reversed(_blocks(rec, sib)):
+        ti = b.get("input")
+        if (b.get("type") == "tool_use" and b.get("name") == SEND_TO_USER_TOOL
+                and isinstance(ti, dict) and isinstance(ti.get("message"), str)):
+            return "send", ti["message"]
+        if b.get("type") == "text" and isinstance(b.get("text"), str):
+            return "text", _message_id(rec)
+    return None
+
+
+def _message_id(rec):
+    mid = rec["message"].get("id") if isinstance(rec.get("message"), dict) else None
+    return mid if isinstance(mid, str) else None
+
+
+def _texts(rec, sib):
+    return [b["text"] for b in _blocks(rec, sib)
+            if b.get("type") == "text" and isinstance(b.get("text"), str)]
+
+
+class _DialogAnswered(Exception):
+    """The walk passed an AskUserQuestion whose answer it saw earlier (newer)."""
+
+
+def _checked(walk, results, sib):
+    """The walk, raising _DialogAnswered at an AskUserQuestion answered in `results`."""
+    for rec in walk:
+        if _answers_dialog(rec, results, sib):
+            raise _DialogAnswered
+        yield rec
+
+
+def _last_message(walk, sib):
+    """The agent's last user-visible message, continuing the walk from the owner's
+    record: a send_to_user `message`, or the text blocks of every agent record sharing
+    the latest text block's message id. Tool calls, tool results and other senders'
+    records in between are skipped; an earlier owner record or dialog answer ends the
+    search."""
+    older, parts, mid = set(), [], None
+    for rec in walk:
+        if _note_results(rec, older, sib):
             continue
-        text = owner_text(rec, sib)
-        if text is None:
+        if _answers_dialog(rec, older, sib) or owner_text(rec, sib) is not None:
+            break
+        if rec.get("type") != "assistant" or not _genuine(rec, sib):
             continue
-        return parse_auths(text)
+        if mid is not None:
+            if _message_id(rec) != mid:
+                break
+            parts[:0] = _texts(rec, sib)
+            continue
+        shown = _visible(rec, sib)
+        if shown is None:
+            continue
+        kind, value = shown
+        if kind == "send":
+            return value
+        parts, mid = _texts(rec, sib), value
+        if mid is None:
+            break
+    return "\n".join(parts)
+
+
+def merge_line_refs(message):
+    """(repo or None, pr) for each ref on the lines of `message` that hold the word
+    `merge`: #N, owner/name#N or https://github.com/owner/name/pull/N."""
+    out = []
+    for ln in message.lower().splitlines():
+        if RE_MERGE_LINE.search(ln):
+            for m in RE_MESSAGE_REF.finditer(ln):
+                if m.group("url_pr"):
+                    out.append((f"{m.group('owner')}/{m.group('name')}", int(m.group("url_pr"))))
+                else:
+                    out.append((m.group("repo"), int(m.group("pr"))))
+    return out
+
+
+def owner_auths(transcript_path, sib):
+    """Authorizations from the owner's latest interaction (none when there is none).
+
+    The latest interaction is the owner's latest genuine message or an AskUserQuestion
+    answer, whichever is newer. A dialog answer authorizes nothing, so it revokes: a
+    model can author one through `t3_pending_request respond` with fields identical to
+    the owner's. Results of other tools are skipped, whatever keys they carry. A bare
+    approval binds to the refs on the `merge` lines of the agent's last user-visible
+    message before the owner's message."""
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return []
+    results = set()                 # tool_use ids answered after the walk's position
+    walk = _checked(_records_backward(transcript_path, sib), results, sib)
+    try:
+        for rec in walk:
+            if _note_results(rec, results, sib):
+                continue
+            text = owner_text(rec, sib)
+            if text is None:
+                continue
+            auths = parse_auths(text)
+            bare = [a for a in auths if a.pr is None]
+            refs = merge_line_refs(_last_message(walk, sib)) if bare else []
+            while results and next(walk, None) is not None:
+                pass                # a newer result may answer an older AskUserQuestion
+            return ([a for a in auths if a.pr is not None]
+                    + [Auth(repo, pr, b.when_green) for b in bare for repo, pr in refs])
+    except _DialogAnswered:
+        pass
     return []
 
 
@@ -464,8 +637,10 @@ def problem(ref, auths):
     if not same:
         return (f"owner has not authorized merging #{ref.pr} in this thread; ask them "
                 f"to reply on a line of its own `merge #{ref.pr}` or `merge #{ref.pr} when "
-                f"green` (also `merge #A, then merge #B`, `merge #A & #B`), sent as its own "
-                f"message after the agent's turn ends")
+                f"green` (also `merge #A, then merge #B`, `merge #A & #B`), or a bare "
+                f"`merge` after a message whose `Ready to merge: #{ref.pr}` line names it, "
+                f"typed as its own message after the agent's turn ends (a dialog answer "
+                f"never approves)")
     fits = [a for a in same if a.repo is None or a.repo == ref.repo.lower()]
     if not fits:
         named = ", ".join(sorted({a.repo for a in same}))

@@ -301,9 +301,10 @@ not count, and neither do task notifications or T3 wake-ups.
 
 ### PR merges (`merge-gate.py`)
 
-A PR merge happens only when the owner authorizes it in the thread, so agents can merge
-by themselves once CI is green, and never otherwise. There is no shell parser: Bash may
-merge in ONE exact form, and every other Bash command that mentions a merge is denied.
+A PR merge happens only when the owner authorizes it in the thread, and never otherwise.
+A plain approval lets the agent merge at once; `when green` lets it merge only once CI is
+green. There is no shell parser: Bash may merge in ONE exact form, and every other Bash
+command that mentions a merge is denied.
 
 **The one Bash form.** The whole command, with leading and trailing blanks stripped, must
 fully match this, with single spaces and no other characters (no quotes, `$`, `;`, `&`
@@ -353,7 +354,8 @@ owner. It is not a sandbox. Out of scope: text assembled at runtime (`p=mer; gh 
 ${p}ge`, brace expansions that build both `gh` and `merge`), scripts on disk run by name,
 `gh` aliases made earlier, `curl` and other HTTP clients, and pushes to the default branch.
 
-**Authorization** comes from the owner's LATEST genuine message in the transcript. Whether
+**Authorization** comes from the owner's LATEST interaction in the transcript: a genuine
+message, or a dialog answer, which authorizes nothing (below). Whether
 a record is the owner is decided from its fields (`origin.kind`, `turnOrigin`,
 `promptSource`, the meta/sidechain flags, tool-result blocks); text prefixes are an extra
 exclusion only where the fields cannot tell (T3 writes an owner-typed message, a message
@@ -373,15 +375,42 @@ revoke, or `merge #N when green` would end as soon as a CI-finished notice arriv
 A line of the message authorizes when the whole line, case-insensitive, with trailing
 blanks ignored and no leading whitespace, is
 
-    merge <refs>[ when green][.!]
+    [please ]merge [pr |pull request ]<refs>[ when green][.!]
 
 `<refs>` is one or more of `#N` or `owner/name#N` (`N` in ASCII digits `0-9`), separated
 by spaces and the connectors `,` `and` `&` `+` `then` (`merge #74`, `Merge #74 and #75.`,
+`merge pr #74`, `please merge PR #74`, `merge pull request #74`,
 `merge o/r#74, o/r#75 when green`, `merge #118 & #46`, `merge #118 and then #46`). `merge`
 may repeat before later refs (`merge #118, then merge #46`). `when green` binds every ref
 of its own `merge` clause: `merge #118 then #46 when green` gates both, `merge #118 when
 green, then merge #46` gates only #118, and a clause after `when green` must restart with
-`merge`. Any unknown word voids the whole line (`merge #118 after lunch maybe`).
+`merge`. Any unknown word voids the whole line (`merge #118 after lunch maybe`,
+`merge pr #74 now`, `merge pull #74`, `merge #74 and deploy`).
+
+**Bare approval.** A line of its own that is `merge`, `merge it`, `merge pr`, `merge prs`,
+`merge them`, `merge all`, `merge the prs` or `merge pull request`, each optionally after
+`please` and before `when green`, names no PR. It approves every PR ref on the lines that
+hold the word `merge` (not `merged`) in the agent's last user-visible message before the
+owner's: `#N`, `owner/name#N` or `https://github.com/owner/name/pull/N` (the last two
+carry their repo). That message is the agent's latest text, every text block of that
+message id, or its latest `mcp__t3-code__send_to_user` message, whichever is newer; tool
+calls and tool results after it are skipped. So after an agent message ending
+`Ready to merge: #93, #95`, the owner's `merge` approves #93 and #95. Refs on other lines,
+in earlier messages, or behind an earlier owner message or dialog answer approve nothing,
+and a last message with no such line approves nothing. Model text only picks which PRs
+the owner's bare approval covers; it never approves on its own. A line with a ref uses
+only its own refs.
+
+**Dialog answers only revoke.** An AskUserQuestion answer (a tool result whose
+`tool_use_id` is an `AskUserQuestion` call) is an owner interaction that authorizes
+nothing, whatever the label or free text, so it revokes an earlier typed approval. Reason:
+a probe on 2026-12-15 had a model answer another thread's dialog through
+`t3_pending_request respond`, and the answer record had the same fields as an
+owner-clicked one (type user, not sidechain, entrypoint t3-code, `permissionDecision`
+accept / `user_temporary`). The gate cannot tell them apart, so a dialog cannot approve
+a merge. The results of other tools are skipped as before, even when they carry
+`questions` and `answers` keys.
+
 A message sent while the agent's turn is running never counts (the harness records it
 without a sender, so it could be another agent's report): the owner resends it after the
 turn ends. Adjacent refs with no separator (`merge #118#46`) authorize nothing. Nothing else authorizes: `looks good`, `don't merge #74`, `merge #74 please`,
