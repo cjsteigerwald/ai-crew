@@ -1821,6 +1821,17 @@ sx_not "AC-5" scenarios.md "$SX_SCN" 'update `requirements.md`; then log it;' # 
 sx_not "AC-5" scenarios.md "$SX_SCN" 'log it; reopen AC-1'"'"'s rows' # old Scenario 9 order
 echo "ok: stall-exemption asserts ran (#82)"
 
+echo "== pstack-intake close-out asks for a typed merge (#94) =="
+# close.md step 11: the merge offer is a `Ready to merge: #N` line the owner answers by typing.
+TM_CLO="$(bdocs_join "$(sed -n '/^## 11\./,/^## 12\./p' "$ROOT/skills/pstack-intake/stages/close.md")")"
+tm_has() { printf '%s\n' "$TM_CLO" | grep -qF -- "$1" || fail "#94 AC-8: close.md step 11 missing '$1'"; }
+tm_not() { if printf '%s\n' "$TM_CLO" | grep -qF -- "$1"; then fail "#94 AC-8: close.md step 11 must not say '$1'"; fi; }
+tm_has 'end the close-out message with a line of its own `Ready to merge: #<n>`'
+tm_has 'tell the owner to type `merge` (or `merge #<n>`) as its own message'
+tm_has 'A dialog answer never approves a merge'
+tm_not 'once it is ready and CI is green, merge it (live yes'
+echo "ok: close-out typed-merge asserts ran (#94)"
+
 echo "== Result =="
 if [ "$FAIL" -ne 0 ]; then
   echo "FAILED"
