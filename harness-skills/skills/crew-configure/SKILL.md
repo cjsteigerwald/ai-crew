@@ -33,6 +33,7 @@ this plugin.
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list org_allowlist acme,example-org
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list marketplaces cjs-plugins:~/repos/ai-crew,other:~/repos/other
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list intake_interrogate_seats 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6-astra reasoningEffort=medium'
+   "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list claude_md_skip crew-gates
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" unset lanes.scout
    ```
    `crew-configure` already does everything an ad hoc jq recipe would get
@@ -77,6 +78,7 @@ this plugin.
 | `org_allowlist` | array of string | `[]` |
 | `marketplaces` | array of `{name, repo}` | `[{"name":"cjs-plugins","repo":"~/repos/ai-crew"}]` |
 | `intake_interrogate_seats` | array of string | unset (key absent: `pstack-intake` uses the t3-pstack sheet's `interrogate reviewers` line). Each entry is a model-sheet seat, `<providerInstanceId>/<modelId> <optionId>=<value>...`; set 2 or more distinct values with `set-list` (duplicates are refused). |
+| `claude_md_skip` | array of string | unset (key absent: `ai-crew reconcile` renders every plugin's CLAUDE.md block). Plugin names whose CLAUDE.md block `reconcile`, `status`, `update` and `verify` leave alone, even an existing marker block; `reconcile` prints `claude-md: block <plugin> skipped (opt-out)`. `set-list` splits on commas, trims, drops blanks, allows one name and refuses an all-blank value (use `unset`). The env var `AI_CREW_CLAUDE_MD_SKIP` (comma list) overrides the key when set, even when empty (empty skips nothing). A name that matches no installed plugin is ignored. |
 | `lanes.scout` | string | `claude-crew:claude-scout` |
 | `lanes.reader` | string | `claude-crew:claude-reader` |
 | `lanes.implementer_haiku` | string | `claude-crew:claude-implementer-haiku` |
@@ -86,7 +88,7 @@ this plugin.
 | `lanes.verifier` | string | `fresh-verifier` |
 | `lanes.adversary` | string | `codex-adversary` |
 
-`org_allowlist`, `marketplaces` and `intake_interrogate_seats` are arrays and can only be written with
+`org_allowlist`, `marketplaces`, `intake_interrogate_seats` and `claude_md_skip` are arrays and can only be written with
 `set-list` — `crew-configure` refuses `set org_allowlist=...` and tells you
 so. `set-list` also refuses any value containing a newline, for every array key. See `lib/crew-config.example.json` for the full defaults as one
 document.

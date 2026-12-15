@@ -391,6 +391,37 @@ printf '%s\n' 'printf "%s\n" "$BASH_VERSION" >> "$PROBE_LOG"; unset BASH_ENV' > 
 BASH_ENV="$TMP/probe.sh" PROBE_LOG="$PROBE_LOG" run_cc set research_root=/tmp/probe >/dev/null 2>&1
 assert_eq "crew-configure ran under the suite's own bash" "$BASH_VERSION" "$(sort -u "$PROBE_LOG")"
 
+# --- case: claude_md_skip (comma split, trim, drop blanks, one name allowed) -
+CFG="$TMP/skip.json"
+run_cc set-list claude_md_skip crew-gates >/dev/null 2>&1
+assert_eq "claude_md_skip: one name" '["crew-gates"]' "$(jq -c .claude_md_skip "$CFG" 2>/dev/null)"
+run_cc set-list claude_md_skip ' a , ,b ' >/dev/null 2>&1
+assert_eq "claude_md_skip: trimmed, blanks dropped" '["a","b"]' "$(jq -c .claude_md_skip "$CFG" 2>/dev/null)"
+OUT="$(run_cc set-list claude_md_skip ' , ' 2>&1)"
+rc=$?
+assert_eq "claude_md_skip: all-blank exit code" "2" "$rc"
+if echo "$OUT" | grep -q "unset claude_md_skip"; then
+  pass "claude_md_skip: all-blank refusal points to unset"
+else
+  fail "claude_md_skip: all-blank refusal wrong (got: $OUT)"
+fi
+assert_eq "claude_md_skip: all-blank left the key unchanged" '["a","b"]' "$(jq -c .claude_md_skip "$CFG" 2>/dev/null)"
+if run_cc show 2>&1 | grep -q '"claude_md_skip"'; then
+  pass "claude_md_skip: show lists it"
+else
+  fail "claude_md_skip: show does not list it"
+fi
+OUT="$(run_cc set claude_md_skip=x 2>&1)"
+rc=$?
+assert_eq "claude_md_skip: set exit code" "2" "$rc"
+if echo "$OUT" | grep -q "use: .*set-list"; then
+  pass "claude_md_skip: set points to set-list"
+else
+  fail "claude_md_skip: set message wrong (got: $OUT)"
+fi
+run_cc unset claude_md_skip >/dev/null 2>&1
+assert_eq "claude_md_skip: unset removes it" "false" "$(jq 'has("claude_md_skip")' "$CFG" 2>/dev/null)"
+
 if [ "$FAILED" -ne 0 ]; then
   echo "One or more tests FAILED"
   exit 1

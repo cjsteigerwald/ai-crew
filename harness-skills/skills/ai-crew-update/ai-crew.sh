@@ -223,6 +223,76 @@ known_names() {
     else empty end' "$AI_CREW_KNOWN" 2>/dev/null || true
 }
 
+# init_claude_md_skip: resolves the CLAUDE.md opt-out ONCE per command into
+# CLAUDE_MD_SKIP (newline-separated plugin names); md_skipped is the only
+# reader. AI_CREW_CLAUDE_MD_SKIP, when set (even empty), overrides the crew
+# config key claude_md_skip: comma list, entries trimmed, blanks dropped. The
+# key is validated whenever a parseable config has it, even when the env var
+# wins, so a malformed value stops the command before any install or write. A
+# missing, unparseable or keyless config means no skip. A name that matches no
+# installed plugin is harmless: md_skipped is only asked about plugins that
+# declare a fragment.
+CLAUDE_MD_SKIP=""
+CLAUDE_MD_SKIP_READY=0
+# One definition of "trim" for the key entries and the env value, so both
+# resolve a name identically in any locale.
+JQ_TRIM='def trim: gsub("^\\s+|\\s+$"; "");'
+init_claude_md_skip() {
+  local rc=0 out
+  CLAUDE_MD_SKIP=""
+  if [ -f "$AI_CREW_CREW_CONFIG" ]; then
+    # Slurp the whole file so trailing garbage or several values read as
+    # unparseable, like any other config reader. The first output line is
+    # "ok" or "malformed"; the names follow "ok". No output means no skip:
+    # unparseable, not exactly one object, or no claude_md_skip key.
+    out="$(jq -rs "$JQ_TRIM"'
+      if length != 1 or (.[0] | type) != "object"
+         or (.[0] | has("claude_md_skip") | not) then empty
+      elif (.[0].claude_md_skip | type == "array" and all(.[]; type == "string"
+            and (contains("\n") | not) and (trim | length > 0)))
+      then "ok", (.[0].claude_md_skip[] | trim)
+      else "malformed" end' "$AI_CREW_CREW_CONFIG" 2>/dev/null)" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      case $out in
+        malformed) die "$AI_CREW_CREW_CONFIG: claude_md_skip must be an array of non-blank plugin names, none containing a newline" ;;
+        ok) out="" ;;
+        ok$'\n'*) out="${out#ok$'\n'}" ;;
+        *) out="" ;;
+      esac
+      CLAUDE_MD_SKIP="$out"
+    fi
+  fi
+  if [ -n "${AI_CREW_CLAUDE_MD_SKIP+x}" ]; then
+    command -v jq >/dev/null 2>&1 || die "jq not installed — cannot read AI_CREW_CLAUDE_MD_SKIP"
+    case $AI_CREW_CLAUDE_MD_SKIP in
+      *$'\n'*) die "AI_CREW_CLAUDE_MD_SKIP must be a comma list of plugin names on one line" ;;
+    esac
+    CLAUDE_MD_SKIP="$(jq -rn --arg v "$AI_CREW_CLAUDE_MD_SKIP" "$JQ_TRIM"'
+      $v | split(",") | map(trim | select(length > 0)) | .[]')"
+  fi
+  CLAUDE_MD_SKIP="$CLAUDE_MD_SKIP"$'\n'
+  CLAUDE_MD_SKIP_READY=1
+  return 0
+}
+md_skipped() {
+  [ "$CLAUDE_MD_SKIP_READY" -eq 1 ] || die "internal: md_skipped called before init_claude_md_skip"
+  [ -n "$1" ] || return 1
+  case $'\n'"$CLAUDE_MD_SKIP" in
+    *$'\n'"$1"$'\n'*) return 0 ;;
+  esac
+  return 1
+}
+# md_frag_for <i>: sets MD_FRAG to plugin <i>'s CLAUDE.md fragment path.
+# Returns 0 when it applies, 1 when the plugin ships no fragment, 2 when the
+# plugin is opted out (the caller decides whether to say so).
+MD_FRAG=""
+md_frag_for() {
+  MD_FRAG="${FP_ROOTS[$1]}/$CLAUDE_MD_FRAGMENT"
+  [ -f "$MD_FRAG" ] || return 1
+  if md_skipped "${FP_NAMES[$1]}"; then return 2; fi
+  return 0
+}
+
 # init_marketplaces: fills MKT_NAMES[]/MKT_REPOS[]/MKT_CLONES[]/MKT_RECEIPTS[]/
 # MKT_SNAPSHOTS[]. Dies on an unusable source rather than silently falling back:
 # a config file that exists but is malformed is an ERROR, not "use the default".
@@ -1255,7 +1325,7 @@ EOF
 # writes nothing and takes no backup. A dry run writes nothing at all — no
 # backup, no target file.
 cmd_reconcile() {
-  local dry=$1 d frags hooks prov merged new i mdfrag prev cur bak bad sin
+  local dry=$1 d frags hooks prov merged new i rc prev cur bak bad sin
   local fp_settings fp_md md_final="" md_any=0 lock took_lock=0
   command -v jq >/dev/null 2>&1 || die "jq not installed — cannot reconcile"
   tmpd; d=$TMPD
@@ -1313,11 +1383,15 @@ cmd_reconcile() {
   # plugins contribute a block.
   prev="$AI_CREW_CLAUDE_MD"
   for i in ${FP_KEYS[@]+"${!FP_KEYS[@]}"}; do
-    mdfrag="${FP_ROOTS[$i]}/$CLAUDE_MD_FRAGMENT"
-    [ -f "$mdfrag" ] || continue
+    rc=0; md_frag_for "$i" || rc=$?
+    [ "$rc" -ne 1 ] || continue
+    if [ "$rc" -eq 2 ]; then
+      echo "claude-md: block ${FP_NAMES[$i]} skipped (opt-out)"
+      continue
+    fi
     md_any=1
     cur="$d/claude-md.$i"
-    md_render "$prev" "$mdfrag" "${FP_NAMES[$i]}" "$cur"
+    md_render "$prev" "$MD_FRAG" "${FP_NAMES[$i]}" "$cur"
     if [ -f "$prev" ] && cmp -s "$cur" "$prev"; then
       echo "claude-md: block ${FP_NAMES[$i]} unchanged"
     elif [ "$dry" -eq 1 ]; then
@@ -1385,7 +1459,7 @@ cmd_reconcile() {
 # the fragment/hook indexes and the rendered CLAUDE.md candidates are staged in
 # $TMPD, so it needs a writable TMPDIR like every other subcommand.
 recon_scan() {
-  local d frags hooks prov out line i mdfrag mdout sfile
+  local d frags hooks prov out line i mdout sfile
   RECON_HOOK=(); RECON_WARN=(); RECON_SOFT=()
   command -v jq >/dev/null 2>&1 || die "jq not installed — cannot check reconcile state"
   frag_plugins
@@ -1416,10 +1490,9 @@ recon_scan() {
     esac
   done <<<"$out"
   for i in ${FP_KEYS[@]+"${!FP_KEYS[@]}"}; do
-    mdfrag="${FP_ROOTS[$i]}/$CLAUDE_MD_FRAGMENT"
-    [ -f "$mdfrag" ] || continue
+    md_frag_for "$i" || continue
     mdout="$d/scan-md.$i"
-    md_render "$AI_CREW_CLAUDE_MD" "$mdfrag" "${FP_NAMES[$i]}" "$mdout"
+    md_render "$AI_CREW_CLAUDE_MD" "$MD_FRAG" "${FP_NAMES[$i]}" "$mdout"
     if [ ! -f "$AI_CREW_CLAUDE_MD" ] || ! cmp -s "$mdout" "$AI_CREW_CLAUDE_MD"; then
       RECON_SOFT+=("soft: claude-md block ${FP_NAMES[$i]} is out of date — run reconcile")
     fi
@@ -2073,16 +2146,16 @@ cmd_verify() {
 [ $# -ge 1 ] || usage
 sub=$1; shift
 case $sub in
-  status) [ $# -eq 0 ] || usage; init_marketplaces; cmd_status ;;
+  status) [ $# -eq 0 ] || usage; init_claude_md_skip; init_marketplaces; cmd_status ;;
   gate) [ $# -eq 0 ] || usage; init_marketplaces; cmd_gate ;;
   bind) [ $# -eq 0 ] || usage; init_marketplaces; cmd_bind ;;
   snapshot) [ $# -eq 0 ] || usage; init_marketplaces; cmd_snapshot ;;
-  update) [ $# -eq 0 ] || usage; init_marketplaces; cmd_update ;;
-  verify) [ $# -eq 0 ] || usage; init_marketplaces; cmd_verify ;;
+  update) [ $# -eq 0 ] || usage; init_claude_md_skip; init_marketplaces; cmd_update ;;
+  verify) [ $# -eq 0 ] || usage; init_claude_md_skip; init_marketplaces; cmd_verify ;;
   reconcile)
     case ${1:-} in
-      "") [ $# -eq 0 ] || usage; cmd_reconcile 0 ;;
-      --dry-run) [ $# -eq 1 ] || usage; cmd_reconcile 1 ;;
+      "") [ $# -eq 0 ] || usage; init_claude_md_skip; cmd_reconcile 0 ;;
+      --dry-run) [ $# -eq 1 ] || usage; init_claude_md_skip; cmd_reconcile 1 ;;
       --accept-ambiguous) shift; [ $# -ge 1 ] || usage; cmd_accept_ambiguous "$@" ;;
       --record-migrated) shift; [ $# -ge 1 ] || usage; cmd_record_migrated "$@" ;;
       *) usage ;;
