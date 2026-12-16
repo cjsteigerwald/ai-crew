@@ -405,6 +405,34 @@ class OfferTest(GateCase):
                     self.assertEqual(self.allowed_prs([ask, *between, *offer, owner("merge")],
                                                       prs=(93,)), [])
 
+    def test_an_ask_answered_after_the_offer_voids_it_whenever_it_was_called(self):
+        # M16 (fable D6): the Ask is older than the offer, its answer newer
+        recs = [tool_use("AskUserQuestion", "q1", questions=[]), said("Ready to merge: #93"),
+                result("q1", "a", dialog_shaped("Wait")), owner("merge")]
+        self.assertEqual(self.allowed_prs(recs, prs=(93,)), [])
+
+    def test_an_older_plain_string_record_of_the_offers_message_is_read(self):
+        # M5 (fable S7b): its fence or `<` voids the offer
+        for older in ("```\nfenced", "<b>x</b>"):
+            with self.subTest(older=older):
+                recs = [{"type": "assistant",
+                         "message": {"id": "m1", "role": "assistant", "content": older}},
+                        said("Ready to merge: #93", mid="m1"), owner("merge")]
+                self.assertEqual(self.allowed_prs(recs, prs=(93,)), [])
+
+    def test_a_non_genuine_dialog_answer_between_the_offer_and_the_owner_voids_it(self):
+        # opus I1 (K2-off-offer): the Ask is a sidechain record, so A-11 does not see it;
+        # its answer, in a non-genuine record, is filed and voids the offer
+        for flag in ("isMeta", "isSidechain", "isCompactSummary"):
+            ask = dict(tool_use("AskUserQuestion", "q1", mid="m2", questions=[]),
+                       isSidechain=True)
+            answer = result("q1", "Wait", dialog_shaped("Wait"))
+            answer[flag] = True
+            with self.subTest(flag=flag):
+                self.assertEqual(self.allowed_prs(
+                    [said("Ready to merge: #93", mid="m1"), ask, answer, owner("merge")],
+                    prs=(93,)), [])
+
     def test_a11_an_ask_call_between_the_offer_and_the_owner_voids_it(self):
         # A-11: any genuine agent record between them, whatever its message id
         for offer in ([said("Ready to merge: #93", mid="m1")],
