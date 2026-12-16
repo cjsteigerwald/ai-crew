@@ -372,34 +372,61 @@ send `merge #N` in a message that does not start with a tag. Known limit: an own
 copied from a PR-watch notice is read as a notice and does not revoke. Notices must not
 revoke, or `merge #N when green` would end as soon as a CI-finished notice arrives.
 
-A line of the message authorizes when the whole line, case-insensitive, with trailing
+This section is the one description of the approval grammar; the hook's docstrings point
+here. A line of the message authorizes when the whole line, case-insensitive, with trailing
 blanks ignored and no leading whitespace, is
 
     [please ]merge [pr |pull request ]<refs>[ when green][.!]
 
-`<refs>` is one or more of `#N` or `owner/name#N` (`N` in ASCII digits `0-9`), separated
-by spaces and the connectors `,` `and` `&` `+` `then` (`merge #74`, `Merge #74 and #75.`,
-`merge pr #74`, `please merge PR #74`, `merge pull request #74`,
-`merge o/r#74, o/r#75 when green`, `merge #118 & #46`, `merge #118 and then #46`). `merge`
-may repeat before later refs (`merge #118, then merge #46`). `when green` binds every ref
-of its own `merge` clause: `merge #118 then #46 when green` gates both, `merge #118 when
-green, then merge #46` gates only #118, and a clause after `when green` must restart with
-`merge`. Any unknown word voids the whole line (`merge #118 after lunch maybe`,
-`merge pr #74 now`, `merge pull #74`, `merge #74 and deploy`).
+`<refs>` is one or more of `#N` or `owner/name#N` (`N` is 1 to 9 ASCII digits `0-9`),
+separated by spaces and the connectors `,` `and` `&` `+` `then` (`merge #74`,
+`Merge #74 and #75.`, `merge pr #74`, `please merge PR #74`, `merge pull request #74`,
+`merge o/r#74, o/r#75 when green`, `merge #118 & #46`, `merge #118 and then #46`). A ref
+is a word of its own: glued to a word, `#` or `/` on either side it is no ref, so
+`merge PR#74`, `merge #74abc` and `merge #118#46` authorize nothing. `merge` may repeat
+before later refs (`merge #118, then merge #46`). `when green` binds every ref of its own
+`merge` clause: `merge #118 then #46 when green` gates both, `merge #118 when green, then
+merge #46` gates only #118, and a clause after `when green` must restart with `merge`. Any
+unknown word voids the whole line (`merge #118 after lunch maybe`, `merge pr #74 now`,
+`merge pull #74`, `merge #74 and deploy`).
 
 **Bare approval.** A line of its own that is `merge`, `merge it`, `merge pr`, `merge prs`,
 `merge them`, `merge all`, `merge the prs` or `merge pull request`, each optionally after
-`please` and before `when green`, names no PR. It approves every PR ref on the lines that
-hold the word `merge` (not `merged`) in the agent's last user-visible message before the
-owner's: `#N`, `owner/name#N` or `https://github.com/owner/name/pull/N` (the last two
-carry their repo). That message is the agent's latest text, every text block of that
-message id, or its latest `mcp__t3-code__send_to_user` message, whichever is newer; tool
-calls and tool results after it are skipped. So after an agent message ending
-`Ready to merge: #93, #95`, the owner's `merge` approves #93 and #95. Refs on other lines,
-in earlier messages, or behind an earlier owner message or dialog answer approve nothing,
-and a last message with no such line approves nothing. Model text only picks which PRs
-the owner's bare approval covers; it never approves on its own. A line with a ref uses
-only its own refs.
+`please` and before `when green`, names no PR. It approves the refs on the **Ready lines**
+of the agent's offer, and nothing else. The offer is the agent's last user-visible message
+before the owner's: its latest non-blank text (every text block of that message id, each
+block its own paragraph) or its latest `mcp__t3-code__send_to_user` message, whichever is
+newer; tool calls and tool results after it are skipped, and the search stops at an earlier
+owner message. A Ready line, in the offer's visible text:
+
+- starts at column 0 with exactly `Ready to merge:` (case-sensitive; no bullet, bold,
+  backticks, blockquote or indent),
+- is the offer's first line or follows a blank line (so it is its own paragraph, not the
+  tail of a soft line break),
+- holds after the colon nothing but refs and separators, with an optional final `.`:
+
+      Ready to merge: <ref>( <sep> <ref>)*[.]
+      <ref> = #N | owner/name#N | https://github.com/owner/name/pull/N     (N: 1-9 digits)
+      <sep> = `,` | `, and` | ` and `                                       (spaces or tabs)
+
+  The last two ref forms carry their repo. Anything else on the line (a word, `PR`,
+  parentheses, brackets or a link, `~~`, `?`, a URL with a longer path such as
+  `/pull/96/merge`, `#96abc`) voids the whole line: it binds nothing.
+
+Visible text: complete `<!-- ... -->` comments are removed and an unclosed `<!--` drops the
+rest of the message; the text is split on `\n` only (U+2028 and form feeds do not start a
+line); lines inside ``` or `~~~` fences never count. So after an agent message whose last
+paragraph is `Ready to merge: #93, #95`, the owner's `merge` approves #93 and #95. These
+approve nothing: refs on any other line (`Do not merge #96`, `Should we merge #96?`, a
+merge-conflict note), in comments or link targets or link-definition lines, in earlier
+messages, an offer with no Ready line, and a Ready line that is decorated
+(`**Ready to merge:** #95`, `- Ready to merge: #95`, `` `Ready to merge: #95` ``), lower
+case (`ready to merge: #95`) or carries `PR` (`Ready to merge: PR #95`). Those fail closed
+on purpose: the pstack-intake close-out writes the line plain, and widening the match would
+reopen hidden-text cases. An AskUserQuestion answered after the offer, or inside it, leaves
+the bare approval nothing to bind (a typed `merge #N` still counts). Model text only picks
+which PRs the owner's bare approval covers; it never approves on its own. A line with a
+ref uses only its own refs.
 
 **Dialog answers only revoke.** An AskUserQuestion answer (a tool result whose
 `tool_use_id` is an `AskUserQuestion` call) is an owner interaction that authorizes
@@ -413,12 +440,13 @@ a merge. The results of other tools are skipped as before, even when they carry
 
 A message sent while the agent's turn is running never counts (the harness records it
 without a sender, so it could be another agent's report): the owner resends it after the
-turn ends. Adjacent refs with no separator (`merge #118#46`) authorize nothing. Nothing else authorizes: `looks good`, `don't merge #74`, `merge #74 please`,
+turn ends. Nothing else authorizes: `looks good`, `don't merge #74`, `merge #74 please`,
 `merge #７４`. If the message contains any fence marker line (a line starting with ``` or
 `~~~`) it authorizes nothing; a line starting with `>` or with whitespace (an indented
 example) never authorizes.
 
-**Decision.** No authorization for the PR number: deny. An authorization naming a repo
+**Decision.** No authorization for the PR number: deny, with a reason that names the typed
+forms and the plain `Ready to merge: #N` line a bare `merge` needs. An authorization naming a repo
 must equal the merge's repo (case-insensitive). With `when green` (and no plain
 authorization for the same PR) the gate runs `gh pr checks N -R OWNER/REPO --required
 --json name,bucket` (all checks when none are required) in the merge directory: at least

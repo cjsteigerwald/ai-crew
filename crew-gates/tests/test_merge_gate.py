@@ -717,8 +717,12 @@ class MergeGateTest(unittest.TestCase):
                 self.assertIsNotNone(reason)
                 self.assertNotIn("internal error", reason)
                 self.assertIn("has not authorized", reason)
-        self.assertEqual(self.allowed_prs([owner("merge #123456789")], prs=(123456789,)),
-                         [123456789])
+        # 9 digits is the longest ref (the Bash form itself allows 7, so use the T3 tool)
+        big = {"number": 123456789, "repository": "o/r"}
+        for recs in ([owner("merge #123456789")],
+                     [said("Ready to merge: #123456789"), owner("merge")]):
+            with self.subTest(recs=recs[-1]["message"]["content"]):
+                self.assertPasses(self.hook(T3_MERGE, big, recs))
 
     def test_an_empty_trailing_text_block_does_not_hide_the_ready_line(self):
         # F-S2
