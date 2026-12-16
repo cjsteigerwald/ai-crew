@@ -614,12 +614,13 @@ def _offer(walk):
 def _offer_message(walk, rec):
     """The offer whose newest record is `rec`, or None when its message holds an
     AskUserQuestion call (A-8). The offer is every text of the consecutive genuine agent
-    records sharing `rec`'s message id, each its own paragraph (A-4).
+    records sharing `rec`'s message id, each its own paragraph (A-4). The send_to_user
+    caller in `_offer` uses only the None result (the A-8 Ask check) and discards the text.
 
-    The older records of that message are looked for past records of any other kind (tool
-    results, system or non-genuine records) up to the first genuine agent record of
-    another message: an Ask call in any of them voids the offer, but text after such a gap
-    is not collected. The results in records read here are not filed: they are older than
+    The older records of that message are looked for past any record that is not a genuine
+    agent record (tool results, system or non-genuine records, owner messages included) up
+    to the first genuine agent record of another message: an Ask call in any of them voids
+    the offer, but text after such a gap is not collected. The results in records read here are not filed: they are older than
     the offer, so an Ask they answer was answered before it."""
     collected = _record_texts(rec, walk.sib)
     mid, consecutive = _message_id(rec), True
