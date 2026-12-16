@@ -433,6 +433,24 @@ class OfferTest(GateCase):
                     [said("Ready to merge: #93", mid="m1"), ask, answer, owner("merge")],
                     prs=(93,)), [])
 
+    def test_a_non_genuine_agent_record_does_not_stop_the_same_message_ask_scan(self):
+        # G1 (mutant B5): the scan reads past it, so the older Ask in m1 still voids the offer
+        ask = tool_use("AskUserQuestion", "q1", mid="m1", questions=[])
+        for name, between in (
+                ("sidechain, same id", dict(said("Side.", mid="m1"), isSidechain=True)),
+                ("sidechain, other id", dict(said("Side.", mid="other"), isSidechain=True)),
+                ("isMeta", dict(said("Meta.", mid="m1"), isMeta=True))):
+            with self.subTest(between=name):
+                recs = [ask, between, said("Ready to merge: #93", mid="m1"), owner("merge")]
+                self.assertEqual(self.allowed_prs(recs, prs=(93,)), [])
+
+    def test_a_ready_line_ending_in_other_whitespace_binds_nothing(self):
+        # G2 (mutant R2): A-3 lets only spaces and tabs trail the Ready line
+        for char in ("\x0b", "\f", "\u00a0", "\u2028", "\x1c"):
+            with self.subTest(char=repr(char)):
+                recs = [said("Ready to merge: #93" + char), owner("merge")]
+                self.assertEqual(self.allowed_prs(recs, prs=(93,)), [])
+
     def test_a11_an_ask_call_between_the_offer_and_the_owner_voids_it(self):
         # A-11: any genuine agent record between them, whatever its message id
         for offer in ([said("Ready to merge: #93", mid="m1")],
