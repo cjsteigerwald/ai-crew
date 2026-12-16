@@ -121,6 +121,36 @@ class OwnerApprovalTest(GateCase):
                 with self.subTest(text=text, ready_line=len(recs) == 2):
                     self.assertDenied(self.bash("gh pr merge 93 -R o/r", recs), "#93")
 
+    # --- owner lines split on `\n` only; a bare approval stands alone (A-10) -----------------
+
+    def test_a_bare_approval_binds_only_as_the_whole_message(self):
+        ready = said("Ready to merge: #93, #96")
+        for text in ("merge\nbut not #96 yet", "merge it\nexcept #96",
+                     "hold on, I have a question first\nmerge", "merge\n> quoted",
+                     "merge\n\nthanks", "ok\nmerge"):
+            with self.subTest(text=text):
+                self.assertEqual(self.allowed_prs([ready, owner(text)], prs=(93, 96)), [])
+        for text in ("merge", "\nmerge\n\n", "merge\r\n", "  \nmerge"):
+            with self.subTest(text=text):
+                self.assertEqual(self.allowed_prs([ready, owner(text)], prs=(93, 96)),
+                                 [93, 96])
+        # a typed ref still counts; only the bare line is void
+        self.assertEqual(self.allowed_prs([ready, owner("merge #93\nmerge")], prs=(93, 96)),
+                         [93])
+
+    def test_owner_lines_split_on_newline_only(self):
+        # R2-S1 (/tmp/aic94-r2-sonnet/scratch/t1.py) and the fable probe's owner separators
+        for sep in ("\u2028", "\x0b", "\x0c", "\x85", "\x1c", "\u2029"):
+            with self.subTest(sep=repr(sep)):
+                self.assertEqual(self.allowed_prs(
+                    [said("hi"), owner("merge #93" + sep + "and then deploy it")],
+                    prs=(93,)), [])
+        for text in ("don't\x0bmerge #93", "do not merge #93", "never\x1cmerge",
+                     "don't\x85merge"):
+            with self.subTest(text=repr(text)):
+                self.assertEqual(self.allowed_prs([said("Ready to merge: #93"), owner(text)],
+                                                  prs=(93,)), [])
+        self.assertEqual(self.allowed_prs([owner("merge #93\r\n")], prs=(93,)), [93])
 
     # --- who is the owner -----------------------------------------------------------------
 

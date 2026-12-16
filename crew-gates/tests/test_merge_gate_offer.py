@@ -67,22 +67,52 @@ class OfferTest(GateCase):
         self.assertEqual(self.allowed_prs(recs, prs=(93, 95)), [93])
 
     def test_text_split_across_records_of_one_message_binds(self):
-        recs = [said("Ready to merge: #93", mid="m7"), said("Anything else?", mid="m7"),
+        recs = [said("Summary.", mid="m7"), said("Ready to merge: #93", mid="m7"),
                 owner("merge")]
         self.assertEqual(self.allowed_prs(recs, prs=(93, 95)), [93])
-        recs = [said("Ready to merge: #93", mid="m7"),
+        recs = [said("Summary.", mid="m7"),
                 tool_use("Read", "r1", mid="m7", file_path="/tmp/x"),
-                said("Anything else?", mid="m7"), owner("merge")]
+                said("Ready to merge: #93", mid="m7"), owner("merge")]
         self.assertEqual(self.allowed_prs(recs, prs=(93, 95)), [93])
+        # every record of the message counts: a fence in an earlier one voids the offer
+        recs = [said("```", mid="m7"), said("Ready to merge: #93", mid="m7"), owner("merge")]
+        self.assertEqual(self.allowed_prs(recs, prs=(93,)), [])
 
-    def test_tool_result_ends_the_offers_text_collection(self):
-        # A-4: any record between the collected records ends the collection
-        recs = [said("Ready to merge: #93", mid="m1"), result("r1"),
-                said("Summary only.", mid="m1"), owner("merge")]
-        self.assertEqual(self.allowed_prs(recs, prs=(93, 95)), [])
-        control = [said("Ready to merge: #93", mid="m1"), said("Summary only.", mid="m1"),
-                   owner("merge")]
-        self.assertEqual(self.allowed_prs(control, prs=(93, 95)), [93])
+    def test_any_other_record_ends_the_offers_text_collection(self):
+        # A-4 (R2-A1): once collection starts, any record that is not a genuine assistant
+        # record with the offer's message id ends it, so the older fenced part is not read
+        older = said("```", mid="m1")
+        ready = said("Ready to merge: #93", mid="m1")
+        for between in (result("r1"),
+                        {"type": "api-request-blob",
+                         "message": {"id": "other", "role": "system", "content": []}},
+                        dict(said("Unrelated.", mid="other"), isSidechain=True),
+                        dict(said("Same id, sidechain.", mid="m1"), isSidechain=True),
+                        {"type": "user", "message": {"id": "other", "role": "user",
+                                                     "content": AGENT_MSG + "status"}},
+                        said("Another message.", mid="m2")):
+            with self.subTest(between=between["type"], keys=sorted(between)):
+                self.assertEqual(self.allowed_prs([older, between, ready, owner("merge")],
+                                                  prs=(93,)), [93])
+        self.assertEqual(self.allowed_prs([older, ready, owner("merge")], prs=(93,)), [])
+
+    def test_astra_r2_probe_cases_deny(self):
+        # /tmp/aic94-r2-astra/probe.py verbatim: the Ready line is not the offer's last line
+        # once collection stops at the other record, nor in the control (A-7)
+        def typed(t):
+            return {"type": "user", "promptSource": "typed", "turnOrigin": "human",
+                    "message": {"role": "user", "content": t}}
+        first, last = said("Ready to merge: #93"), said("Summary only.")
+        for between in ([],
+                        [{"type": "api-request-blob",
+                          "message": {"id": "other", "role": "system", "content": []}}],
+                        [dict(said("Unrelated sidechain message.", mid="other"),
+                              isSidechain=True)],
+                        [{"type": "user", "message": {"id": "other", "role": "user", "content":
+                          "[T3 Code: the agent sent this message, not the user.]"}}]):
+            with self.subTest(n=len(between) and between[0]["type"]):
+                self.assertEqual(self.allowed_prs([first, *between, last, typed("merge")],
+                                                  prs=(93,)), [])
 
     def test_bare_approval_refs_carry_their_repo(self):
         for message in ("Ready to merge: https://github.com/o/r/pull/93",
@@ -114,19 +144,20 @@ class OfferTest(GateCase):
                 ("Ready to merge:#93", [93]),
                 ("Ready to merge: #93  ", [93]),
                 ("Done.\n\nReady to merge: #93", [93]),
-                ("Ready to merge: #93\n\nReady to merge: #95", [93, 95]),
-                ("Ready to merge: #93 <!-- #96 -->", [93]),
-                ("Ready to merge: #93\n<!-- note\nReady to merge: #96", [93])):
+                ("PR #95 is ready.\n\nReady to merge: #95", [95]),
+                ("Done.\r\n\r\nReady to merge: #93\r\n", [93]),
+                ("Done.\n\nReady to merge: #93\n\n  \n", [93]),
+                ("CI: 3 < 4 checks, a <= b, x<2.\n\nReady to merge: #93", [93])):
             with self.subTest(message=message):
                 self.assertEqual(self.ready_prs(message), want)
 
     def test_refs_on_lines_that_are_not_ready_lines_bind_nothing(self):
         # M1: a line that merely holds `merge` binds nothing
         for message, want in (
-                ("Ready to merge: #93\n\nDo not merge #96 until its review is done.", [93]),
+                ("Ready to merge: #93\n\nDo not merge #96 until its review is done.", []),
                 ("Should we merge #96?", []),
                 ("Resolve the merge conflict for #96 first.", []),
-                ("Ready to merge: #93\nNot ready to merge #94 (CI red)", [93]),
+                ("Ready to merge: #93\nNot ready to merge #94 (CI red)", []),
                 ("Do not merge #96", [])):
             with self.subTest(message=message):
                 self.assertEqual(self.ready_prs(message), want)
@@ -250,6 +281,134 @@ class OfferTest(GateCase):
         after_dialog = [said("old", mid="m0"), *dialog("Merge #93"),
                         said("Ready to merge: #93", mid="m5"), owner("merge")]
         self.assertEqual(self.allowed_prs(after_dialog, prs=(93,)), [93])
+
+    # --- fail-closed offer rules (A-6 .. A-9; step 8 round 2) -------------------------------
+
+    def test_any_raw_html_marker_voids_the_offer(self):
+        # A-6: `<` then a letter, `!`, `/` or `?`, anywhere, inline code included
+        for head in ("Note <b>x</b>", "Use `<!--` for comments.", "<!-- hidden -->",
+                     "<?x ?>", "</div>", "<!DOCTYPE html>", "<div hidden>",
+                     "<details><summary>CI red</summary>", "<é>", "a<br>b"):
+            with self.subTest(head=head):
+                self.assertEqual(self.ready_prs(head + "\n\nReady to merge: #96"), [])
+        self.assertEqual(self.ready_prs("Ready to merge: #93 <!-- #96 -->"), [])
+
+    def test_only_the_last_non_blank_line_binds(self):
+        # A-7
+        for message, want in (
+                ("Ready to merge: #93\n\nAnything else?", []),
+                ("Ready to merge: #93\n\nReady to merge: #95", [95]),
+                ("Ready to merge: #93, #95\n\nThanks.", []),
+                ("Ready to merge: #93\n\x0b", []),
+                ("Done.\nReady to merge: #93", []),
+                ("Ready to merge: #93", [93])):
+            with self.subTest(message=message):
+                self.assertEqual(self.ready_prs(message), want)
+
+    def test_any_fence_marker_line_voids_the_offer(self):
+        # A-9
+        for message in ("```\nfoo\n```\n\nReady to merge: #96",
+                        "~~~\nfoo\n~~~\n\nReady to merge: #96",
+                        "    ```\n\nReady to merge: #96",
+                        "Intro\n  ~~~~ text\n\nReady to merge: #96",
+                        "```js` is how the block opens\n\nReady to merge: #96"):
+            with self.subTest(message=message):
+                self.assertEqual(self.ready_prs(message), [])
+        self.assertEqual(self.ready_prs("Inline ``code`` only.\n\nReady to merge: #96"), [96])
+
+    def test_an_errored_send_to_user_binds_nothing(self):
+        # A-8 (R2-O2, R2-F4): the message was never shown
+        err = result("s1", "MCP error -32602: message too long")
+        err["message"]["content"][0]["is_error"] = True
+        sent = tool_use("mcp__t3-code__send_to_user", "s1", mid="ms",
+                        message="Ready to merge: #93")
+        self.assertEqual(self.allowed_prs([said("Working.", mid="m0"), sent, err,
+                                           owner("merge")], prs=(93,)), [])
+        ok = result("s1", "shown")
+        ok["message"]["content"][0]["is_error"] = False
+        self.assertEqual(self.allowed_prs([said("Working.", mid="m0"), sent, ok,
+                                           owner("merge")], prs=(93,)), [93])
+
+    def test_an_ask_call_in_or_after_the_offer_binds_nothing(self):
+        # A-8: answered or not
+        ask_block = {"type": "tool_use", "id": "q1", "name": "AskUserQuestion",
+                     "input": {"questions": []}}
+        in_record = {"type": "assistant", "message": {"id": "m1", "role": "assistant",
+                                                      "content": [
+                                                          {"type": "text",
+                                                           "text": "Ready to merge: #93"},
+                                                          ask_block]}}
+        cases = (
+            [in_record, owner("merge")],
+            [tool_use("AskUserQuestion", "q1", mid="m1", questions=[]),
+             said("Ready to merge: #93", mid="m1"), owner("merge")],
+            [said("Ready to merge: #93", mid="m1"),
+             tool_use("AskUserQuestion", "q1", mid="m2", questions=[]), owner("merge")],
+            [tool_use("AskUserQuestion", "q1", mid="m1", questions=[]),
+             tool_use("mcp__t3-code__send_to_user", "s1", mid="m1",
+                      message="Ready to merge: #93"),
+             result("q1", "Wait"), result("s1", "shown"), owner("merge")])
+        for recs in cases:
+            with self.subTest(recs=[r["message"].get("id") for r in recs]):
+                self.assertEqual(self.allowed_prs(recs, prs=(93,)), [])
+
+    # --- step 8 round 2 repros (each must now deny) -------------------------------------------
+
+    def test_sonnet_r2_html_block_repros(self):
+        # /tmp/aic94-r2-sonnet/scratch/t3.py style-block, script-block
+        line = "Ready to merge: #93"
+        for message in ("<style>\n\n" + line + "\n</style>",
+                        "<script>\n\n" + line + "\n</script>"):
+            with self.subTest(message=message):
+                self.assertEqual(self.ready_prs(message), [])
+
+    def test_opus_r2_probe_repros(self):
+        # /tmp/aic94-r2-opus-probe/probe.py
+        r = "Ready to merge: "
+        for name, message in (
+                ("fence-hidden-by-comment", "Intro <!-- a\n```\n-->\n\n" + r + "#96\n```"),
+                ("inline-code variant 2",
+                 "Comments start with `<!--`.\n\n```\nend: -->\n\n" + r + "#96\n```"),
+                ("script-block", "Done.\n\n<script>\n\n" + r + "#96\n\n</script>"),
+                ("div-hidden", "Done.\n\n<div hidden>\n\n" + r + "#96\n\n</div>")):
+            with self.subTest(name=name):
+                self.assertEqual(self.ready_prs(message), [])
+        err = result("s1", "Error: rejected")
+        err["message"]["content"][0]["is_error"] = True
+        recs = [said("Working.", mid="m0"),
+                tool_use("mcp__t3-code__send_to_user", "s1", mid="ms", message=r + "#96"),
+                err, owner("merge")]
+        self.assertEqual(self.allowed_prs(recs, prs=(96,)), [])
+        self.assertEqual(self.ready_prs("Done.\n\n" + r + "#96"), [96])   # its baseline
+
+    def test_fable_r2_probe_repros(self):
+        # /tmp/aic94-r2-fable/_probe/probe.py comment, fence, html, send
+        r = "Ready to merge: #96"
+        for message in (
+                "Only visible text counts: an unclosed `<!--` hides the rest.\n\n```\n"
+                "<!-- Ready to merge: #1 -->\n\n" + r + "\n```\n\nNothing is ready yet.",
+                "HTML comments (`<!--`) never count. Example of the offer format:\n\n```\n"
+                "-->\n\n" + r + "\n```",
+                "```\n<!--\n```\n\nAn unclosed comment (no `-->`) hides the rest. The offer "
+                "format is:\n\n```\n\n" + r + "\n```",
+                "- check it first:\n  ```\n  gh pr view 96\n```\n\n" + r + "\n",
+                "```js` is how the block opens\nsome text\n```\n\n" + r + "\n```",
+                "Format:\n\n```` ```text ````\n\n```\n\n" + r + "\n```",
+                "<details><summary>Not ready (CI red)</summary>\n\n" + r + "\n\n</details>",
+                "<div hidden>\n\n" + r + "\n\n</div>",
+                "Format example:\n\n<pre>\n\n" + r + "\n\n</pre>",
+                "<script>\n\n" + r + "\n\n</script>",
+                "<![CDATA[\n\n" + r + "\n\n]]>",
+                "<?x\n\n" + r + "\n\n?>"):
+            with self.subTest(message=message[:40]):
+                self.assertEqual(self.ready_prs(message), [])
+        err = result("s1", "MCP error -32602: message too long")
+        err["message"]["content"][0]["is_error"] = True
+        recs = [said("Ready to merge: #93", mid="m1"),
+                tool_use("Read", "r1", mid="m1", file_path="/x"), result("r1"),
+                tool_use("mcp__t3-code__send_to_user", "s1", mid="m2", message=r),
+                err, said("", mid="m3"), owner("merge")]
+        self.assertEqual(self.allowed_prs(recs, prs=(93, 94, 95, 96)), [])
 
     # --- dialog answers only revoke (AC-3, AC-4, AC-5) --------------------------------------
 

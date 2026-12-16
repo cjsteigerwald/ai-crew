@@ -390,43 +390,52 @@ merge #46` gates only #118, and a clause after `when green` must restart with `m
 unknown word voids the whole line (`merge #118 after lunch maybe`, `merge pr #74 now`,
 `merge pull #74`, `merge #74 and deploy`).
 
-**Bare approval.** A line of its own that is `merge`, `merge it`, `merge pr`, `merge prs`,
-`merge them`, `merge all`, `merge the prs` or `merge pull request`, each optionally after
-`please` and before `when green`, names no PR. It approves the refs on the **Ready lines**
-of the agent's offer, and nothing else. The offer is the agent's last user-visible message
-before the owner's: its latest non-blank text (every text block of that message id, each
-block its own paragraph) or its latest `mcp__t3-code__send_to_user` message, whichever is
-newer; tool calls and tool results after it are skipped, and the search stops at an earlier
-owner message. A Ready line, in the offer's visible text:
+**Bare approval.** `merge`, `merge it`, `merge pr`, `merge prs`, `merge them`, `merge all`,
+`merge the prs` or `merge pull request`, each optionally after `please` and before
+`when green`, names no PR. It counts only when it is the owner's whole message (exactly one
+non-blank line), and it approves the refs on the **Ready line** of the agent's offer, and
+nothing else. The offer is the agent's last user-visible message before the owner's: its
+latest non-blank text (the text blocks of the consecutive agent records sharing that
+message id, each block its own paragraph; any other record in between ends the offer) or
+its latest `mcp__t3-code__send_to_user` message, whichever is newer. Tool calls and tool
+results after it are skipped; the search stops at an earlier owner message.
 
-- starts at column 0 with exactly `Ready to merge:` (case-sensitive; no bullet, bold,
-  backticks, blockquote or indent),
-- is the offer's first line or follows a blank line (so it is its own paragraph, not the
-  tail of a soft line break),
-- holds after the colon nothing but refs and separators, with an optional final `.`:
+The offer binds nothing, fail closed, when any of these holds:
 
-      Ready to merge: <ref>( <sep> <ref>)*[.]
-      <ref> = #N | owner/name#N | https://github.com/owner/name/pull/N     (N: 1-9 digits)
-      <sep> = `,` | `, and` | ` and `                                       (spaces or tabs)
+- it contains `<` followed by a letter, `!`, `/` or `?` (raw HTML, a comment, a
+  declaration or a processing instruction, anywhere, inline code included);
+- it has a fence marker line (a line starting with ``` or `~~~` after optional
+  whitespace);
+- its last non-blank line is not a Ready line, or that line follows a non-blank line;
+- it is a `send_to_user` call whose result is an error, or one of its records, or a
+  record between it and the owner's message, calls AskUserQuestion (answered or not), or
+  an AskUserQuestion is answered after it.
 
-  The last two ref forms carry their repo. Anything else on the line (a word, `PR`,
-  parentheses, brackets or a link, `~~`, `?`, a URL with a longer path such as
-  `/pull/96/merge`, `#96abc`) voids the whole line: it binds nothing.
+A Ready line starts at column 0 with exactly `Ready to merge:` (case-sensitive; no bullet,
+bold, backticks, blockquote or indent) and holds after the colon nothing but refs and
+separators, with an optional final `.`:
 
-Visible text: complete `<!-- ... -->` comments are removed and an unclosed `<!--` drops the
-rest of the message; the text is split on `\n` only (U+2028 and form feeds do not start a
-line); lines inside ``` or `~~~` fences never count. So after an agent message whose last
-paragraph is `Ready to merge: #93, #95`, the owner's `merge` approves #93 and #95. These
-approve nothing: refs on any other line (`Do not merge #96`, `Should we merge #96?`, a
-merge-conflict note), in comments or link targets or link-definition lines, in earlier
-messages, an offer with no Ready line, and a Ready line that is decorated
-(`**Ready to merge:** #95`, `- Ready to merge: #95`, `` `Ready to merge: #95` ``), lower
-case (`ready to merge: #95`) or carries `PR` (`Ready to merge: PR #95`). Those fail closed
-on purpose: the pstack-intake close-out writes the line plain, and widening the match would
-reopen hidden-text cases. An AskUserQuestion answered after the offer, or inside it, leaves
-the bare approval nothing to bind (a typed `merge #N` still counts). Model text only picks
-which PRs the owner's bare approval covers; it never approves on its own. A line with a
-ref uses only its own refs.
+    Ready to merge: <ref>( <sep> <ref>)*[.]
+    <ref> = #N | owner/name#N | https://github.com/owner/name/pull/N     (N: 1-9 digits)
+    <sep> = `,` | `, and` | ` and `                                       (spaces or tabs)
+
+The last two ref forms carry their repo. Anything else on the line (a word, `PR`,
+parentheses, brackets or a link, `~~`, `?`, a URL with a longer path such as
+`/pull/96/merge`, `#96abc`) voids it. Text is split on `\n` only, a trailing `\r`
+dropped: U+2028 and form feeds do not start a line, on the owner's side too. So after an
+agent message ending
+
+    PR #95 is ready.
+
+    Ready to merge: #95
+
+the owner's `merge` approves #95. Refs anywhere else in the offer, in earlier messages, a
+second Ready line above the last one, and decorated or lower-case labels approve nothing:
+the pstack-intake close-out writes a short final message with no code fence and no HTML
+whose last line is the plain Ready line, and widening the match would reopen hidden-text
+cases. Model text only picks which PRs the owner's bare approval covers; it never approves
+on its own. A line with a ref uses only its own refs (`merge #93` on one line and `merge`
+on another approves #93 alone).
 
 **Dialog answers only revoke.** An AskUserQuestion answer (a tool result whose
 `tool_use_id` is an `AskUserQuestion` call) is an owner interaction that authorizes
@@ -445,8 +454,8 @@ turn ends. Nothing else authorizes: `looks good`, `don't merge #74`, `merge #74 
 `~~~`) it authorizes nothing; a line starting with `>` or with whitespace (an indented
 example) never authorizes.
 
-**Decision.** No authorization for the PR number: deny, with a reason that names the typed
-forms and the plain `Ready to merge: #N` line a bare `merge` needs. An authorization naming a repo
+**Decision.** No authorization for the PR number: deny, with a reason that tells the owner
+to type `merge #N` and points here for the other forms. An authorization naming a repo
 must equal the merge's repo (case-insensitive). With `when green` (and no plain
 authorization for the same PR) the gate runs `gh pr checks N -R OWNER/REPO --required
 --json name,bucket` (all checks when none are required) in the merge directory: at least
