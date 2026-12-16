@@ -446,8 +446,9 @@ the body lists `AC-2: failed (<command> -> <output line>)`. Step 11 is blocked: 
 to a fix round (step 7, **Delivery (fix round)**), or the owner drops or defers it, which is a
 requirements change (**Freshness rules**: `requirements.md`, Status Draft, re-approval). After
 the fix lands, steps 8 and 9 rerun; once the verify row at the new head records both AC
-`verified`, step 10 turns the line into `Closes owner/repo#12` and step 11 offers ready and
-ends with `Ready to merge: #<n>`, asking the owner to type `merge`. A post-merge AC-3 would
+`verified`, step 10 turns the line into `Closes owner/repo#12` and step 11 offers ready; once
+that is answered, its last message ends with the plain line `Ready to merge: #<n>`, asking
+the owner to type `merge`. A post-merge AC-3 would
 stay `unverified` with its reason and not block the merge offer.
 **Run log:** `step 9 | verify | head <sha5> | 1/2 verified; AC-2 failed`,
 `step 11 | blocked: AC-2 failed | head <sha5> |`,
