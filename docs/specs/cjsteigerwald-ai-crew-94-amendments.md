@@ -1,0 +1,7 @@
+# cjsteigerwald-ai-crew-94 amendments
+
+A-1: S1 +PR refs are 1-9 ASCII digits on both the owner side and Ready lines, so an overlong ref is a clean non-match: fixes round-1 finding F-S1 (5000-digit ref gave an internal-error deny); fail closed (owner standing rule "decide and report", applied by runner 3, 2026-12-16)
+A-2: S1 +the offer is the latest assistant record with a non-blank text block; blank or whitespace-only text blocks are skipped: fixes round-1 finding F-S2 (an empty trailing text block hid the Ready line) (owner standing rule "decide and report", applied by runner 3, 2026-12-16)
+A-3: S1 +Ready-line separators are `,`, `, and` or ` and ` with spaces or tabs only (no `\s`, so no U+2028, form feed or `#93and#95`): narrower than design note 2's `\s*(,|and|, and)\s*`; fail closed (owner standing rule "decide and report", applied by runner 3, 2026-12-16)
+A-4: S1 +the offer's text blocks are collected only from consecutive assistant records sharing the offer's message.id; any record with another message id ends the collection: narrower than design note 2 (refs can only be lost, never added); fail closed (owner standing rule "decide and report", applied by runner 3, 2026-12-16)
+A-5: S1 +when the latest user-visible message is a send_to_user call, the offer is its `input.message` alone, without sibling text blocks: narrower than design note 2; fail closed (owner standing rule "decide and report", applied by runner 3, 2026-12-16)
