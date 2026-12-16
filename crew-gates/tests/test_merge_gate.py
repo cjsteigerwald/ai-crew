@@ -584,6 +584,15 @@ class MergeGateTest(unittest.TestCase):
                 said("Anything else?", mid="m7"), owner("merge")]
         self.assertEqual(self.allowed_prs(recs, prs=(93, 95)), [93])
 
+    def test_tool_result_ends_the_offers_text_collection(self):
+        # A-4: any record between the collected records ends the collection
+        recs = [said("Ready to merge: #93", mid="m1"), result("r1"),
+                said("Summary only.", mid="m1"), owner("merge")]
+        self.assertEqual(self.allowed_prs(recs, prs=(93, 95)), [])
+        control = [said("Ready to merge: #93", mid="m1"), said("Summary only.", mid="m1"),
+                   owner("merge")]
+        self.assertEqual(self.allowed_prs(control, prs=(93, 95)), [93])
+
     def test_bare_approval_refs_carry_their_repo(self):
         for message in ("Ready to merge: https://github.com/o/r/pull/93",
                         "Ready to merge: o/r#93",

@@ -477,7 +477,8 @@ def owner_auths(transcript_path, sib):
     One backward walk finds the owner's latest genuine message. For a bare approval it
     goes on to the offer: the agent's last user-visible message before it (a
     send_to_user `message`, or the text blocks of every agent record sharing the latest
-    non-blank text block's message id), stopping at an earlier owner message. One table
+    non-blank text block's message id), stopping at an earlier owner message or at a
+    tool result once the text collection has started. One table
     maps each genuine tool result's tool_use id to where the result lies; when the walk
     reaches the call, an AskUserQuestion answered after the owner's message revokes
     everything, and one answered after or inside the offer leaves a bare approval
@@ -500,6 +501,8 @@ def owner_auths(transcript_path, sib):
                 answered.update((b["tool_use_id"], where) for b in blocks
                                 if b.get("type") == "tool_result"
                                 and isinstance(b.get("tool_use_id"), str))
+            if seeking and parts:
+                offer = "\n\n".join(parts)   # a record between the offer's records ends it
             continue
         if kind == "assistant":
             asks = set()
