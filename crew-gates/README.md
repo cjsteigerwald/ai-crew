@@ -410,8 +410,9 @@ The offer binds nothing, fail closed, when any of these holds:
   whitespace);
 - its last non-blank line is not a Ready line, or that line follows a non-blank line;
 - it is a `send_to_user` call whose result is an error;
-- a record of its message (any of the consecutive agent records sharing its message id,
-  whichever block is the offer) calls AskUserQuestion, answered or not;
+- a genuine agent record sharing its message id calls AskUserQuestion, answered or not,
+  whichever block is the offer: the search for them goes on past tool results, system
+  and non-genuine records, and stops at the first genuine agent record of another message;
 - any genuine agent record between it and the owner's message calls AskUserQuestion,
   answered or not, whatever its message id;
 - an AskUserQuestion is answered after it.
