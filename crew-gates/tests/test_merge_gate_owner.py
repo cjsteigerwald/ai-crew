@@ -110,6 +110,7 @@ class OwnerApprovalTest(GateCase):
                      "merge pull request number 93", "merge number #93", "Merge 93.",
                      "please merge 93", "yes, merge 93", "ok merge 93",
                      "go ahead and merge 93", "merge 93 and 95", "merge 93, then merge 95",
+                     "merge 93, 95", "merge 95 & 93",
                      "merge o/r#93"):
             with self.subTest(text=text):
                 recs = [owner(text)]
@@ -134,6 +135,18 @@ class OwnerApprovalTest(GateCase):
                                             [self.READY, owner(text)]))
                 self.assertDenied(self.bash("gh pr merge 93 -R o/r", [owner(text)]), "#93")
 
+    def test_bare_synonym_when_green_checks_ci(self):
+        for text in ("do the merge when green", "yes, do the merge when green",
+                     "ok merge when green"):
+            with self.subTest(text=text):
+                recs = [self.READY, owner(text)]
+                self.assertDenied(self.bash("gh pr merge 93 -R o/r", recs,
+                                            gh_env={"FAKE_REQUIRED": checks(a="pending")}),
+                                  "CI not green")
+                self.assertPasses(self.bash("gh pr merge 93 -R o/r", recs,
+                                            gh_env={"FAKE_REQUIRED": checks(a="pass")}))
+                self.assertDenied(self.bash("gh pr merge 93 -R o/r", [owner(text)]), "#93")
+
     def test_a_dialog_answer_naming_a_number_never_authorizes(self):
         for answer in ("merge 93", "Merge number 93", "do the merge"):
             with self.subTest(answer=answer):
@@ -156,7 +169,9 @@ class OwnerApprovalTest(GateCase):
                      "merge the #93", "merged", "merge pr pr #93", "merge 93 now",
                      "gonna merge 93", "merge number", "merge 1234567890",
                      "do the merge #93", "do the merge of 93", "merge 93 pr",
-                     "merge number number 93", "yes yes merge 93"):
+                     "merge number number 93", "yes yes merge 93", "merge 0",
+                     "merge 093", "merge 9,3", "merge 9+3", "merge 1,093",
+                     "yes\nmerge", "yes merge number"):
             for recs in ([owner(text)], [self.READY, owner(text)]):
                 with self.subTest(text=text, ready_line=len(recs) == 2):
                     self.assertDenied(self.bash("gh pr merge 93 -R o/r", recs), "#93")

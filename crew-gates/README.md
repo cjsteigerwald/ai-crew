@@ -386,7 +386,9 @@ blanks ignored and no leading whitespace, is
 `merge o/r#74, o/r#75 when green`, `merge #118 & #46`, `merge #118 and then #46`). A ref
 is a word of its own: glued to a word, `#`, `/` or `.` on either side it is no ref, so
 `merge PR#74`, `merge pr74`, `merge #74abc`, `merge 74.5`, `merge 1234567890` and
-`merge #118#46` authorize nothing. `merge` may repeat
+`merge #118#46` authorize nothing. A bare `N` has no leading `0` and is not glued by
+`,` `+` `&` to another number: `merge 1,000`, `merge 95+1` and `merge 074` authorize
+nothing (`merge 95, 96` does). `merge` may repeat
 before later refs (`merge #118, then merge #46`). `when green` binds every ref of its own
 `merge` clause: `merge #118 then #46 when green` gates both, `merge #118 when green, then
 merge #46` gates only #118, and a clause after `when green` must restart with `merge`. Any
@@ -468,7 +470,7 @@ turn ends. Nothing else authorizes: `looks good`, `don't merge #74`, `merge #74 
 example) never authorizes.
 
 **Decision.** No authorization for the PR number: deny, with a reason that tells the owner
-to type `merge #N` and points here for the other forms. An authorization naming a repo
+to type `merge N` and points here for the other forms. An authorization naming a repo
 must equal the merge's repo (case-insensitive). With `when green` (and no plain
 authorization for the same PR) the gate runs `gh pr checks N -R OWNER/REPO --required
 --json name,bucket` (all checks when none are required) in the merge directory: at least

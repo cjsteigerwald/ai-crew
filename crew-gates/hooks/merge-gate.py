@@ -301,9 +301,12 @@ def classify_t3(ti, cwd):
 # `95.5` are not refs) and holds at most 9 digits. The `#` is optional on an owner line:
 # `merge 95` names #95 just as `merge #95` does: _auth_tokens rewrites a bare number that
 # matched here (group `num`) to `#95`. Digits that fail the lookarounds (`pr95`,
-# `1234567890`) fall to `\S` one character at a time and are never refs.
+# `1234567890`) fall to `\S` one character at a time and are never refs. A bare number
+# has no leading 0 and is not joined to another number by a glued `,` `+` `&`
+# (`1,000`, `95+1` name nothing).
 RE_AUTH_TOKEN = re.compile(
-    rf"(?<![\w#/.])(?:{_unnamed(_SHORT_REF)}|(?P<num>{_PR}))(?![#\w/.])"
+    rf"(?<![\w#/.])(?:{_unnamed(_SHORT_REF)}(?![#\w/.])"
+    r"|(?<![0-9][,+&])(?P<num>[1-9][0-9]{0,8})(?![#\w/.]|[,+&][0-9]))"
     r"|[a-z]+|[,&+]|\S")
 AUTH_CONNECTORS = frozenset((",", "and", "&", "+", "then"))
 # Skipped right after each `merge` that refs follow; the longest match wins.
@@ -344,8 +347,9 @@ def _line_auths(line):
     """[Auth, ...] or [Bare] for one plain line, or [] when any word is unknown. The
     grammar is in README.md § "PR merges"."""
     s = RE_LEAD_WORDS.sub("", re.sub(r"[.!]$", "", line.strip().lower()))
-    if s in BARE_SYNONYMS:
-        s = "merge"
+    for synonym in BARE_SYNONYMS:
+        if s == synonym or s == synonym + " when green":
+            s = "merge" + s[len(synonym):]
     tokens = ["#" + m.group("num") if m.group("num") else m.group(0)
               for m in RE_AUTH_TOKEN.finditer(s)]
     if not re.match(r"merge(?:\s|$)", s) or not tokens or tokens[0] != "merge":
