@@ -418,11 +418,12 @@ def _record_text(rec, sib):
     """The text of a plain-string or non-empty block record, or None for any other
     content and for a record with any tool_result block (id or not: fail closed)."""
     content = sib.dg._content(rec)
-    if isinstance(content, list) and (not content or any(map(_is_result, _blocks(rec, sib)))):
+    if isinstance(content, str):
+        return content
+    blocks = _blocks(rec, sib)
+    if not isinstance(content, list) or not content or any(map(_is_result, blocks)):
         return None
-    if not isinstance(content, (str, list)):
-        return None
-    return "\n".join(_record_texts(rec, sib))
+    return "\n".join(_texts(blocks))
 
 
 def owner_text(rec, sib):
@@ -602,24 +603,25 @@ def _offer(walk):
         for b in reversed(blocks):
             sent = _sent_message(b)
             if sent is not None:
-                return None if b.get("id") in walk.errored else _offer_message(walk, rec, sent)
+                if b.get("id") in walk.errored or _offer_message(walk, rec) is None:
+                    return None
+                return sent
             if _has_text(b):
                 return _offer_message(walk, rec)
     return None
 
 
-def _offer_message(walk, rec, sent=None):
+def _offer_message(walk, rec):
     """The offer whose newest record is `rec`, or None when its message holds an
-    AskUserQuestion call (A-8). The offer is `sent` (a send_to_user message) alone when
-    given, else every text of the consecutive genuine agent records sharing `rec`'s
-    message id, each its own paragraph (A-4).
+    AskUserQuestion call (A-8). The offer is every text of the consecutive genuine agent
+    records sharing `rec`'s message id, each its own paragraph (A-4).
 
     The older records of that message are looked for past records of any other kind (tool
     results, system or non-genuine records) up to the first genuine agent record of
     another message: an Ask call in any of them voids the offer, but text after such a gap
     is not collected. The results in records read here are not filed: they are older than
     the offer, so an Ask they answer was answered before it."""
-    collected = [] if sent is not None else _record_texts(rec, walk.sib)
+    collected = _record_texts(rec, walk.sib)
     mid, consecutive = _message_id(rec), True
     while mid is not None:
         older = next(walk, None)
@@ -635,7 +637,7 @@ def _offer_message(walk, rec, sent=None):
             return None
         if consecutive:
             collected[:0] = _record_texts(rec, walk.sib)
-    return sent if sent is not None else "\n\n".join(collected)
+    return "\n\n".join(collected)
 
 
 def owner_auths(transcript_path, sib):
