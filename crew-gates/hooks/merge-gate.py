@@ -30,7 +30,7 @@ not supported: `-R` takes owner/repo only and the CI check uses gh's default hos
 
 The T3 tool needs an integer `number`, an explicit `repository` (owner/repo) and no `stack`.
 
-Authorization comes from the owner's LATEST genuine message in the transcript. Whether a
+Authorization comes from the owner's LATEST genuine message or dialog answer. Whether a
 record is the owner is decided from its fields (`origin.kind`, `turnOrigin`,
 `promptSource`, the meta/sidechain flags, tool-result blocks); text prefixes are an extra
 exclusion only where the fields cannot tell (T3 writes an owner-typed message, a message
@@ -42,18 +42,12 @@ output, pasted content, a slash command with arguments) authorizes nothing but r
 whatever its fields say. Known limit:
 an owner message that begins with text copied from a PR-watch notice is read as a notice
 and does not revoke; notices must not revoke, or `when green` would end when CI finishes.
-A message with any fence marker line (starting with ``` or ~~~) authorizes nothing; lines
-starting with `>` or with whitespace never authorize. A plain line authorizes when the
-whole line (trailing blanks ignored), case-insensitive, with ASCII digits, is
 
-    merge <refs>[ when green][.!]        <refs> = #N or owner/name#N, separated by
-                                          spaces, `,` `and` `&` `+` `then`
-
-and `merge` may repeat before later refs: `merge #118, then merge #46`, `merge #118 and
-then #46`, `merge #118 & #46`. `when green` binds every ref of its own `merge` clause, so
-`merge #118 then #46 when green` is green-gated for both and `merge #118 when green, then
-merge #46` gates only #118. A clause after `when green` must restart with `merge`. Any
-unknown word voids the whole line.
+The approval grammar (typed refs, `when green`, bare approvals and the offer whose last
+line, `Ready to merge: ...`, a bare approval binds to) is described once, in README.md
+§ "PR merges"; the functions below point there. An AskUserQuestion answer authorizes
+nothing, so it revokes: a model can answer a dialog through `t3_pending_request respond`
+with fields identical to the owner's. Results of other tools are skipped.
 
 A message sent while the agent's turn is running never counts: the harness records it
 without a sender, so it could be another agent's report. The owner resends it after the
@@ -125,7 +119,35 @@ RE_GH = re.compile(r"\bgh\b")
 RE_MERGE_WORD = re.compile(r"\bmerge")
 MERGE_MARKERS = ("graphql", "mergepullrequest", "enablepullrequestautomerge", "automerge")
 
-RE_AUTH_REF = re.compile(rf"(?:({_NAME}/{_NAME}))?#([0-9]+)")
+# The one PR ref pattern. The number is 1-9 ASCII digits, so a huge number is a clean
+# non-match rather than an int() error. Owner lines take the short form; a Ready line also
+# takes a github.com pull URL. Read refs through ref_of(), by group name.
+_PR = r"[0-9]{1,9}"
+_SHORT_REF = rf"(?:(?P<repo>{_NAME}/{_NAME}))?#(?P<pr>{_PR})"
+_URL_REF = rf"https://github\.com/(?P<url_repo>{_NAME}/{_NAME})/pull/(?P<url_pr>{_PR})"
+
+
+def _unnamed(pattern):
+    """`pattern` with its named groups made plain, so it can repeat inside another one."""
+    return re.sub(r"\(\?P<\w+>", "(?:", pattern)
+
+
+RE_AUTH_REF = re.compile(_SHORT_REF)
+RE_READY_REF = re.compile(rf"{_URL_REF}|{_SHORT_REF}")
+
+ASK_TOOL = "AskUserQuestion"
+SEND_TO_USER_TOOL = "mcp__t3-code__send_to_user"
+# The agent's offer a bare approval binds to (README.md § "PR merges", Bare approval).
+# Matched against the line with its trailing blanks stripped. Each blank run is followed by
+# a fixed token (`,`, `and`, `.`, a ref), so no two runs can split the same blanks and the
+# match runs in linear time (S3-1).
+_READY_SEP = r"[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+"
+_ANY_REF = _unnamed(RE_READY_REF.pattern)
+RE_READY_LINE = re.compile(
+    rf"Ready to merge:[ \t]*(?:{_ANY_REF})(?:(?:{_READY_SEP})(?:{_ANY_REF}))*(?:[ \t]*\.)?")
+# Any raw HTML, comment, declaration or processing-instruction marker.
+RE_HTML_MARKER = re.compile(r"<(?:[^\W\d_]|[!/?])")
+FENCE_MARKERS = ("```", "~~~")
 
 # `promptSource` values the harness sets on a message a person typed.
 HUMAN_PROMPT_SOURCES = frozenset(("typed", "suggestion_accepted"))
@@ -148,6 +170,12 @@ class MergeRef:
 class Auth:
     repo: Optional[str]            # lower-cased "owner/name" or None
     pr: int
+    when_green: bool
+
+
+@dataclass
+class Bare:
+    """An owner approval that names no PR; owner_auths binds it to the agent's offer."""
     when_green: bool
 
 
@@ -269,33 +297,75 @@ def classify_t3(ti, cwd):
 # --- Authorization ----------------------------------------------------------------------
 
 
+# A ref token is not glued to a word, `#`, `/` or `.` on either side (`pr#93`, `#93abc`,
+# `95.5` are not refs) and holds at most 9 digits. The `#` is optional on an owner line:
+# `merge 95` names #95 just as `merge #95` does: _auth_tokens rewrites a bare number that
+# matched here (group `num`) to `#95`. Digits that fail the lookarounds (`pr95`,
+# `1234567890`) fall to `\S` one character at a time and are never refs. A bare number
+# has no leading 0 and is not joined to another number by a glued `,` `+` `&`
+# (`1,000`, `95+1` name nothing).
 RE_AUTH_TOKEN = re.compile(
-    rf"(?:{_NAME}/{_NAME})?#[0-9]+(?![#\w/])|[a-z]+|[,&+]|\S")
+    rf"(?<![\w#/.])(?:{_unnamed(_SHORT_REF)}(?![#\w/.])"
+    r"|(?<![0-9][,+&])(?P<num>[1-9][0-9]{0,8})(?![#\w/.]|[,+&][0-9]))"
+    r"|[a-z]+|[,&+]|\S")
 AUTH_CONNECTORS = frozenset((",", "and", "&", "+", "then"))
+# Skipped right after each `merge` that refs follow; the longest match wins.
+REF_FILLERS = (("pull", "request", "number"), ("pull", "request"), ("pr", "number"),
+               ("pr",), ("number",))
+# What may follow a bare `merge` (no ref) on a line of its own.
+BARE_OBJECTS = frozenset(((), ("it",), ("prs",), ("them",), ("all",), ("the", "prs"),
+                          ("pull", "request"), ("pr",)))
+# One leading word dropped from an owner line before the grammar applies:
+# `please merge 95`, `yes, merge #95`, `ok merge`, `go ahead and merge`.
+RE_LEAD_WORDS = re.compile(r"^(?:please|yes|ok|okay|go ahead(?: and)?)\b[\s,]*")
+# Whole-line synonyms of a bare `merge`.
+BARE_SYNONYMS = frozenset(("do the merge",))
+
+
+def ref_of(m):
+    """(lower-cased repo or None, pr) of a RE_AUTH_REF or RE_READY_REF match."""
+    names = m.groupdict()
+    repo = names.get("url_repo") or names.get("repo")
+    return (repo.lower() if repo else None), int(names.get("url_pr") or names["pr"])
+
+
+def _lines(text):
+    """`text` split on `\\n` only (never splitlines(): U+2028, form feeds and the like do
+    not start a line), each line's trailing `\\r` stripped."""
+    return [ln.rstrip("\r") for ln in text.split("\n")]
+
+
+def _blank(line):
+    return not line.strip(" \t")
+
+
+def _has_fence(lines):
+    return any(ln.lstrip().startswith(FENCE_MARKERS) for ln in lines)
 
 
 def _line_auths(line):
-    """Authorizations on one plain line, or [] when any word is unknown.
-
-    Grammar (lower-cased, one trailing `.` or `!` ignored):
-
-        merge <refs> [when green] ( <connectors> merge <refs> [when green] )*
-
-    <refs> = ref ( <connectors>* ref )*; a ref is #N or owner/name#N; connectors are
-    `,` `and` `&` `+` `then` in any run, so spaces alone also separate. `when green` binds
-    every ref of its own `merge` clause. A repeated `merge` starts a new clause, and a
-    clause after `when green` must start with `merge`. Anything else voids the line."""
-    s = re.sub(r"[.!]$", "", line.strip().lower())
-    tokens = RE_AUTH_TOKEN.findall(s)
-    if not re.match(r"merge\s", s) or not tokens or tokens[0] != "merge":
+    """[Auth, ...] or [Bare] for one plain line, or [] when any word is unknown. The
+    grammar is in README.md § "PR merges"."""
+    s = RE_LEAD_WORDS.sub("", re.sub(r"[.!]$", "", line.strip().lower()))
+    for synonym in BARE_SYNONYMS:
+        if s == synonym or s == synonym + " when green":
+            s = "merge" + s[len(synonym):]
+    tokens = ["#" + m.group("num") if m.group("num") else m.group(0)
+              for m in RE_AUTH_TOKEN.finditer(s)]
+    if not re.match(r"merge(?:\s|$)", s) or not tokens or tokens[0] != "merge":
         return []
+    rest = tokens[1:]
+    green = rest[-2:] == ["when", "green"]
+    if tuple(rest[:-2] if green else rest) in BARE_OBJECTS:
+        return [Bare(green)]
     out, i, n = [], 1, len(tokens)
     while True:
+        i += next((len(f) for f in REF_FILLERS if tuple(tokens[i:i + len(f)]) == f), 0)
         refs, end = [], i
         while i < n:
             r = RE_AUTH_REF.fullmatch(tokens[i])
             if r:
-                refs.append((r.group(1), int(r.group(2))))
+                refs.append(ref_of(r))
                 i += 1
                 end = i
             elif refs and tokens[i] in AUTH_CONNECTORS:
@@ -318,30 +388,60 @@ def _line_auths(line):
 
 
 def parse_auths(text):
-    """Authorizations on the plain lines of a message. A message with any fence marker line
-    (starting with ``` or ~~~) authorizes nothing; a line starting with `>` or with
-    whitespace (an indented example) never does."""
-    lines = text.splitlines()
-    if any(ln.strip().startswith(("```", "~~~")) for ln in lines):
+    """Auth and Bare values on the plain lines of an owner message; the rules are in
+    README.md § "PR merges"."""
+    lines = _lines(text)
+    if _has_fence(lines):
         return []
     out = []
     for ln in lines:
         if ln and not ln[0].isspace() and not ln.startswith(">"):
             out.extend(_line_auths(ln))
+    if sum(not _blank(ln) for ln in lines) > 1:
+        out = [a for a in out if not isinstance(a, Bare)]   # a bare approval stands alone
     return out
 
 
-def _record_text(rec, dg):
-    content = dg._content(rec)
+def _blocks(rec, sib):
+    content = sib.dg._content(rec)
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _is_text(block):
+    return block.get("type") == "text" and isinstance(block.get("text"), str)
+
+
+def _is_result(block):
+    return block.get("type") == "tool_result"
+
+
+def _texts(blocks):
+    return [b["text"] for b in blocks if _is_text(b)]
+
+
+def _record_texts(rec, sib):
+    """The texts of one record: its plain-string content (none when empty), else the
+    text of each of its text blocks."""
+    content = sib.dg._content(rec)
+    if isinstance(content, str):
+        return [content] if content else []
+    return _texts(_blocks(rec, sib))
+
+
+def _genuine(rec, sib):
+    return not any(rec.get(f) for f in sib.cg.NOT_GENUINE_FLAGS)
+
+
+def _record_text(rec, sib):
+    """The text of a plain-string or non-empty block record, or None for any other
+    content and for a record with any tool_result block (id or not: fail closed)."""
+    content = sib.dg._content(rec)
     if isinstance(content, str):
         return content
-    if isinstance(content, list) and content:
-        blocks = [b for b in content if isinstance(b, dict)]
-        if any(b.get("type") == "tool_result" for b in blocks):
-            return None
-        return "\n".join(b.get("text") for b in blocks
-                         if b.get("type") == "text" and isinstance(b.get("text"), str))
-    return None
+    blocks = _blocks(rec, sib)
+    if not isinstance(content, list) or not content or any(map(_is_result, blocks)):
+        return None
+    return "\n".join(_texts(blocks))
 
 
 def owner_text(rec, sib):
@@ -360,7 +460,7 @@ def owner_text(rec, sib):
     (`<bash-stdout>`, `<pasted_content>`, `<command-message>`, ...) returns "" whatever
     its fields: it authorizes nothing but revokes. `!` command output carries turnOrigin
     "human", so this check cannot sit behind the human-origin fields."""
-    if rec.get("type") != "user" or any(rec.get(f) for f in sib.cg.NOT_GENUINE_FLAGS):
+    if rec.get("type") != "user" or not _genuine(rec, sib):
         return None
     origin = rec.get("origin")
     kind = origin.get("kind") if isinstance(origin, dict) else None
@@ -369,14 +469,14 @@ def owner_text(rec, sib):
         return None
     if source is not None and source not in HUMAN_PROMPT_SOURCES and source != "sdk":
         return None
-    text = _record_text(rec, sib.dg)
+    text = _record_text(rec, sib)
     if text is None:
         return None
     head = text.lstrip()
     if not (kind == "human" or turn_origin == "human" or source in HUMAN_PROMPT_SOURCES):
         if head.startswith(T3_NOTE_PREFIX) or head.startswith(tuple(sib.dg.HARNESS_PREFIXES)):
             return None
-        first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        first = next((ln.strip() for ln in _lines(text) if ln.strip()), "")
         wake = tuple(p for p in sib.cg.T3_WAKE_PREFIXES
                      if not p.startswith("Update on pull request #"))
         if first.startswith(wake) or RE_PR_WATCH_NOTICE.match(first):
@@ -386,22 +486,200 @@ def owner_text(rec, sib):
     return text
 
 
-def owner_auths(transcript_path, sib):
-    """Authorizations in the owner's latest genuine message (none when there is none)."""
-    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
-        return []
-    for line in sib.lm._lines_backward(transcript_path):
+def _records_backward(path, sib):
+    for line in sib.lm._lines_backward(path):
         try:
             rec = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(rec, dict):
+        if isinstance(rec, dict):
+            yield rec
+
+
+def _message_id(rec):
+    mid = rec["message"].get("id") if isinstance(rec.get("message"), dict) else None
+    return mid if isinstance(mid, str) else None
+
+
+def _sent_message(block):
+    """The `message` of a send_to_user tool call, else None."""
+    ti = block.get("input")
+    if (block.get("type") == "tool_use" and block.get("name") == SEND_TO_USER_TOOL
+            and isinstance(ti, dict) and isinstance(ti.get("message"), str)):
+        return ti["message"]
+    return None
+
+
+def ready_refs(message):
+    """(repo or None, pr) for each ref on the Ready line that ends the offer `message`, or
+    [] when the offer binds nothing. The rules are in README.md § "PR merges", Bare
+    approval."""
+    lines = _lines(message)
+    if RE_HTML_MARKER.search(message) or _has_fence(lines):
+        return []
+    filled = [i for i, ln in enumerate(lines) if not _blank(ln)]
+    if not filled:
+        return []
+    last = filled[-1]
+    if len(filled) > 1 and filled[-2] == last - 1:
+        return []                                  # not its own paragraph
+    line = lines[last].rstrip(" \t")
+    if not RE_READY_LINE.fullmatch(line):
+        return []
+    return [ref_of(m) for m in RE_READY_REF.finditer(line)]
+
+
+def _results(blocks):
+    """The tool_result blocks the walk can match to a call: those with a string id."""
+    return [b for b in blocks if _is_result(b) and isinstance(b.get("tool_use_id"), str)]
+
+
+def _asks(blocks):
+    return any(b.get("type") == "tool_use" and b.get("name") == ASK_TOOL for b in blocks)
+
+
+def _has_text(block):
+    return _is_text(block) and bool(block["text"].strip())
+
+
+# Where a genuine tool result lies: newer than the owner's message, or between the offer
+# and the owner's message.
+NEWER_THAN_OWNER = "owner"
+NEWER_THAN_OFFER = "offer"
+
+
+class _Walk:
+    """The transcript read backward once; owner_auths' phases share it. A phase files the
+    tool results it passes under a place; when the walk later reaches the call a filed
+    result answers, an AskUserQuestion call adds that place to `asked`. Records that
+    _offer_message reads past the offer are never filed (it says why); the walk still
+    matches the calls in them."""
+
+    def __init__(self, path, sib):
+        self.sib, self._recs = sib, _records_backward(path, sib)
+        self.pending = {}         # tool_use id -> place of its result
+        self.errored = set()      # tool_use ids whose result is an error
+        self.asked = set()        # places holding an AskUserQuestion answer
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        rec = next(self._recs)
+        blocks = _blocks(rec, self.sib)
+        if rec.get("type") == "assistant":
+            for b in blocks:
+                uid = b.get("id")
+                if b.get("type") == "tool_use" and isinstance(uid, str) and uid in self.pending:
+                    place = self.pending.pop(uid)
+                    if b.get("name") == ASK_TOOL:
+                        self.asked.add(place)
+        return rec, blocks
+
+    def file(self, blocks, place):
+        """Files the tool results of any record, genuine or not: a filed result can only
+        revoke or void (an AskUserQuestion answer, an errored send_to_user), never approve,
+        so filing more is fail closed."""
+        for b in _results(blocks):
+            self.pending[b["tool_use_id"]] = place
+            if b.get("is_error") is True:
+                self.errored.add(b["tool_use_id"])
+
+    def settle(self, places):
+        """Read on until no result filed under `places` waits for its call."""
+        while not places.isdisjoint(self.pending.values()):
+            if next(self, None) is None:
+                return
+
+
+def _owner_message(walk):
+    """parse_auths of the owner's latest genuine message, or None when there is none."""
+    for rec, blocks in walk:
+        walk.file(blocks, NEWER_THAN_OWNER)
+        text = owner_text(rec, walk.sib)
+        if text is not None:
+            return parse_auths(text)
+    return None
+
+
+def _offer(walk):
+    """The text of the agent's offer before the owner's message, or None when there is
+    none or it binds nothing (README.md § "PR merges", Bare approval)."""
+    for rec, blocks in walk:
+        walk.file(blocks, NEWER_THAN_OFFER)
+        if rec.get("type") != "assistant":
+            if owner_text(rec, walk.sib) is not None:
+                return None                    # an earlier owner message: no offer since
             continue
-        text = owner_text(rec, sib)
-        if text is None:
+        if not _genuine(rec, walk.sib):
             continue
-        return parse_auths(text)
-    return []
+        if _asks(blocks):
+            return None                        # A-8 / A-11
+        content = walk.sib.dg._content(rec)
+        if isinstance(content, str) and content:
+            return _offer_message(walk, rec)            # a plain-string message (K1)
+        for b in reversed(blocks):
+            sent = _sent_message(b)
+            if sent is not None:
+                if b.get("id") in walk.errored or _offer_message(walk, rec) is None:
+                    return None
+                return sent
+            if _has_text(b):
+                return _offer_message(walk, rec)
+    return None
+
+
+def _offer_message(walk, rec):
+    """The offer whose newest record is `rec`, or None when its message holds an
+    AskUserQuestion call (A-8). The offer is every text of the consecutive genuine agent
+    records sharing `rec`'s message id, each its own paragraph (A-4). The send_to_user
+    caller in `_offer` uses only the None result (the A-8 Ask check) and discards the text.
+
+    The older records of that message are looked for past any record that is not a genuine
+    agent record (tool results, system or non-genuine records, owner messages included) up
+    to the first genuine agent record of another message: an Ask call in any of them voids
+    the offer, but text after such a gap is not collected. The results in records read here are not filed: they are older than
+    the offer, so an Ask they answer was answered before it."""
+    collected = _record_texts(rec, walk.sib)
+    mid, consecutive = _message_id(rec), True
+    while mid is not None:
+        older = next(walk, None)
+        if older is None:
+            break
+        rec, blocks = older
+        if rec.get("type") != "assistant" or not _genuine(rec, walk.sib):
+            consecutive = False
+            continue
+        if _message_id(rec) != mid:
+            break
+        if _asks(blocks):
+            return None
+        if consecutive:
+            collected[:0] = _record_texts(rec, walk.sib)
+    return "\n\n".join(collected)
+
+
+def owner_auths(transcript_path, sib):
+    """Authorizations from the owner's latest interaction (none when there is none).
+
+    Phases over one backward walk: the owner's latest genuine message; for a bare approval,
+    the agent's offer before it; then the calls of the tool results passed on the way, so
+    an AskUserQuestion answered after the owner's message revokes everything and one
+    answered after the offer voids it. README.md § "PR merges" has the rules."""
+    if not isinstance(transcript_path, str) or not os.path.isfile(transcript_path):
+        return []
+    walk = _Walk(transcript_path, sib)
+    found = _owner_message(walk)
+    if found is None:
+        return []
+    bare = [a for a in found if isinstance(a, Bare)]
+    offer = _offer(walk) if bare else None
+    walk.settle({NEWER_THAN_OWNER} | ({NEWER_THAN_OFFER} if offer else set()))
+    if NEWER_THAN_OWNER in walk.asked:
+        return []
+    refs = ready_refs(offer) if offer and NEWER_THAN_OFFER not in walk.asked else []
+    return ([a for a in found if isinstance(a, Auth)]
+            + [Auth(repo, pr, b.when_green) for b in bare for repo, pr in refs])
 
 
 # --- Decision ---------------------------------------------------------------------------
@@ -462,10 +740,10 @@ def problem(ref, auths):
     """Why this merge is not authorized, or None."""
     same = [a for a in auths if a.pr == ref.pr]
     if not same:
-        return (f"owner has not authorized merging #{ref.pr} in this thread; ask them "
-                f"to reply on a line of its own `merge #{ref.pr}` or `merge #{ref.pr} when "
-                f"green` (also `merge #A, then merge #B`, `merge #A & #B`), sent as its own "
-                f"message after the agent's turn ends")
+        return (f"owner has not authorized merging #{ref.pr} in this thread; ask them to "
+                f"type `merge {ref.pr}` (or `merge {ref.pr} when green`) as its own "
+                f"message after your turn ends. The other forms, and the `Ready to merge:` "
+                f"line a bare `merge` binds to, are in crew-gates README.md § \"PR merges\".")
     fits = [a for a in same if a.repo is None or a.repo == ref.repo.lower()]
     if not fits:
         named = ", ".join(sorted({a.repo for a in same}))

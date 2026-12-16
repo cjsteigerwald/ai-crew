@@ -18,15 +18,28 @@ rules**). This is the one gate for marking ready, transitioning Jira and closing
 for merging together with the merge condition below.
 
 Then offer these in ONE multi-select question (**Controls**), each option skippable: mark the
-PR ready; once it is ready and CI is green, merge it (live yes; only when step 3 recorded that
-this session merges, and every active AC is `verified` or post-merge); a Jira transition; a
-final ticket comment with the PR link. GitHub issues named on `Closes` lines (step 10, for a
-Jira item its GitHub parent and sub-issues) close when the PR merges, so do not close them by
-hand. Repeat every active AC not verified, with its result. Set `run-state.md`'s Status
-Delivered (all active AC verified) or Partial.
+PR ready; a Jira transition; a final ticket comment with the PR link. GitHub issues named on
+`Closes` lines (step 10, for a Jira item its GitHub parent and sub-issues) close when the PR
+merges, so do not close them by hand. Repeat every active AC not verified, with its result.
+Set `run-state.md`'s Status Delivered (all active AC verified) or Partial.
 End with a one-line offer of `t3-pstack:reflect`; its backlog filing stays under the Delegate
-contract: ask before any write. A successful merge through the merge offer goes straight into
-step 12, in the same turn, once Status is set.
+contract: ask before any write.
+
+**Merge offer.** The merge is never an option in that question. A dialog answer never
+approves a merge: crew-gates' merge-gate treats it as revoking, since a model can answer a
+dialog with the owner's fields. Only when step 3 recorded that this session merges, and
+every active AC is `verified` or post-merge, end the turn with a short final message, sent
+after the **Controls** question is answered: it holds no code fence and no HTML (no `<`
+at all), tells the owner to type `merge` alone as its own message (or `merge #<n>`, with
+`when green` added to wait for CI), and its last line is `Ready to merge: #<n>` as its own
+plain line: a blank line before it, no bullet, bold or backticks, and only PR refs after
+the colon (several joined with `, `). merge-gate binds a bare `merge` to that last line
+only; a fence, any `<`, a later line, a dialog in or after that message, or more text in
+the owner's `merge` message leaves it nothing to bind. That typed message is the live
+yes. When it
+arrives, and once the PR is ready and CI is green, merge with
+`gh pr merge <n> -R <owner>/<repo>`; a successful merge goes straight into step 12, in the
+same turn, once Status is set.
 
 ## 12. After merge
 

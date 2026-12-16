@@ -27,8 +27,8 @@ else
 fi
 echo
 
-echo "== test_merge_gate.py =="
-mg_out="$(python3 -m unittest discover -s "$HERE" -p 'test_merge_gate.py' 2>&1)"
+echo "== test_merge_gate*.py =="
+mg_out="$(python3 -m unittest discover -s "$HERE" -p 'test_merge_gate*.py' 2>&1)"
 rc=$?
 printf '%s\n' "$mg_out" | tail -3
 if [ "$rc" != 0 ] || printf '%s' "$mg_out" | grep -q 'skipped='; then

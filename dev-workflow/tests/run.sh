@@ -984,13 +984,13 @@ prb_chk "AC-7" "$prb_row" 'pr-body.md'
 prb_chk "AC-7" "$prb_row" 'Adapted from mattpocock/skills (MIT'
 prb_ac_done "AC-7 README opening-pull-requests row mentions the template and the adaptation credit"
 
-# AC-8: version 0.2.29 in the plugin manifest and the dev-workflow marketplace entry.
+# AC-8: version 0.2.30 in the plugin manifest and the dev-workflow marketplace entry.
 if python3 - "$ROOT/.claude-plugin/plugin.json" "$ROOT/../.claude-plugin/marketplace.json" <<'PY'
 import json, sys
 plugin = json.load(open(sys.argv[1]))
 market = json.load(open(sys.argv[2]))
 entry = [p for p in market["plugins"] if p.get("name") == "dev-workflow"]
-ok = plugin.get("version") == "0.2.29" and len(entry) == 1 and entry[0].get("version") == "0.2.29"
+ok = plugin.get("version") == "0.2.30" and len(entry) == 1 and entry[0].get("version") == "0.2.30"
 if not ok:
     print("plugin.json=%s marketplace=%s" % (plugin.get("version"), [e.get("version") for e in entry]))
 sys.exit(0 if ok else 1)
@@ -998,9 +998,9 @@ PY
 then
   :
 else
-  pfail "AC-8: dev-workflow version is not 0.2.29 in both plugin.json and marketplace.json"
+  pfail "AC-8: dev-workflow version is not 0.2.30 in both plugin.json and marketplace.json"
 fi
-prb_ac_done "AC-8 dev-workflow is 0.2.29 in plugin.json and marketplace.json"
+prb_ac_done "AC-8 dev-workflow is 0.2.30 in plugin.json and marketplace.json"
 
 echo "== setting-up-project-boards agent docs =="
 # Static structure checks only (NFR-4). Local counters, same convention as the PR-body section.
@@ -1820,6 +1820,27 @@ fi
 sx_not "AC-5" scenarios.md "$SX_SCN" 'update `requirements.md`; then log it;' # old Scenario 9 order/referent
 sx_not "AC-5" scenarios.md "$SX_SCN" 'log it; reopen AC-1'"'"'s rows' # old Scenario 9 order
 echo "ok: stall-exemption asserts ran (#82)"
+
+echo "== pstack-intake close-out asks for a typed merge (#94) =="
+# close.md step 11: the merge offer is a `Ready to merge: #N` line the owner answers by typing.
+TM_CLO="$(bdocs_join "$(sed -n '/^## 11\./,/^## 12\./p' "$ROOT/skills/pstack-intake/stages/close.md")")"
+tm_has() { printf '%s\n' "$TM_CLO" | grep -qF -- "$1" || fail "#94 AC-8: close.md step 11 missing '$1'"; }
+tm_not() { if printf '%s\n' "$TM_CLO" | grep -qF -- "$1"; then fail "#94 AC-8: close.md step 11 must not say '$1'"; fi; }
+tm_has 'end the turn with a short final message, sent after the **Controls** question is answered'
+tm_has 'it holds no code fence and no HTML (no `<` at all)'
+tm_has 'its last line is `Ready to merge: #<n>` as its own plain line'
+tm_has 'a blank line before it, no bullet, bold or backticks, and only PR refs after the colon'
+tm_not 'end the close-out message with a line of its own `Ready to merge: #<n>`'
+tm_not 'in the turn'"'"'s LAST message, after the **Controls** question is answered'
+tm_has 'tells the owner to type `merge` alone as its own message'
+tm_not 'tell the owner to type `merge` (or `merge #<n>`) as its own message'
+# scenarios.md quotes the close-out shape.
+TM_SCN="$(bdocs_join "$(cat "$ROOT/skills/pstack-intake/scenarios.md")")"
+printf '%s\n' "$TM_SCN" | grep -qF -- 'its short final message (no code fence, no HTML) ends with the plain line `Ready to merge: #<n>` after a blank line, asking the owner to type `merge` alone' \
+  || fail "#94 AC-8: scenarios.md must quote the short final message close-out"
+tm_has 'A dialog answer never approves a merge'
+tm_not 'once it is ready and CI is green, merge it (live yes'
+echo "ok: close-out typed-merge asserts ran (#94)"
 
 echo "== Result =="
 if [ "$FAIL" -ne 0 ]; then
