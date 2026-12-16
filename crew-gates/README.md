@@ -395,10 +395,12 @@ unknown word voids the whole line (`merge #118 after lunch maybe`, `merge pr #74
 `when green`, names no PR. It counts only when it is the owner's whole message (exactly one
 non-blank line), and it approves the refs on the **Ready line** of the agent's offer, and
 nothing else. The offer is the agent's last user-visible message before the owner's: its
-latest non-blank text (the text blocks of the consecutive agent records sharing that
-message id, each block its own paragraph; any other record in between ends the offer) or
-its latest `mcp__t3-code__send_to_user` message, whichever is newer. Tool calls and tool
-results after it are skipped; the search stops at an earlier owner message.
+latest non-blank text (the text blocks, or plain-string content, of the consecutive agent
+records sharing that message id, each its own paragraph; any other record in between ends
+the offer) or its latest `mcp__t3-code__send_to_user` message, whichever is newer. An
+agent record whose content is a non-empty plain string, not a block list, is such text.
+Tool calls and tool results after it are skipped; the search stops at an earlier owner
+message.
 
 The offer binds nothing, fail closed, when any of these holds:
 
@@ -407,9 +409,12 @@ The offer binds nothing, fail closed, when any of these holds:
 - it has a fence marker line (a line starting with ``` or `~~~` after optional
   whitespace);
 - its last non-blank line is not a Ready line, or that line follows a non-blank line;
-- it is a `send_to_user` call whose result is an error, or one of its records, or a
-  record between it and the owner's message, calls AskUserQuestion (answered or not), or
-  an AskUserQuestion is answered after it.
+- it is a `send_to_user` call whose result is an error;
+- a record of its message (any of the consecutive agent records sharing its message id,
+  whichever block is the offer) calls AskUserQuestion, answered or not;
+- any genuine agent record between it and the owner's message calls AskUserQuestion,
+  answered or not, whatever its message id;
+- an AskUserQuestion is answered after it.
 
 A Ready line starts at column 0 with exactly `Ready to merge:` (case-sensitive; no bullet,
 bold, backticks, blockquote or indent) and holds after the colon nothing but refs and
@@ -444,7 +449,10 @@ a probe on 2026-12-15 had a model answer another thread's dialog through
 `t3_pending_request respond`, and the answer record had the same fields as an
 owner-clicked one (type user, not sidechain, entrypoint t3-code, `permissionDecision`
 accept / `user_temporary`). The gate cannot tell them apart, so a dialog cannot approve
-a merge. The results of other tools are skipped as before, even when they carry
+a merge. An answer revokes wherever it lies, in a genuine record or not (meta, sidechain,
+compact summary), once the AskUserQuestion call it answers is found: revoking only removes
+authorizations, so counting more answers is fail closed. Such records still never
+approve. The results of other tools are skipped as before, even when they carry
 `questions` and `answers` keys.
 
 A message sent while the agent's turn is running never counts (the harness records it
