@@ -275,6 +275,21 @@ class OwnerApprovalTest(GateCase):
             {"type": "tool_result", "content": "x"}, {"type": "text", "text": "merge #93"}]}}
         self.assertEqual(self.allowed_prs([rec], prs=(93,)), [])
 
+    def test_an_empty_owner_message_revokes_and_an_empty_block_list_is_not_one(self):
+        # r5 G3 (M6/T3, M8/T2): an empty string IS an owner message (it revokes and is no
+        # bare approval); an empty block list is no owner message at all
+        ready = said("Ready to merge: #93")
+        with self.subTest(case="typed ref then empty string"):
+            self.assertEqual(self.allowed_prs([owner("merge #93"), owner("")], prs=(93,)), [])
+        with self.subTest(case="offer, bare merge, then empty string"):
+            self.assertEqual(
+                self.allowed_prs([ready, owner("merge"), owner("")], prs=(93,)), [])
+        empty_blocks = {"type": "user", "userType": "external",
+                        "message": {"role": "user", "content": []}}
+        with self.subTest(case="typed ref then empty block list"):
+            self.assertEqual(
+                self.allowed_prs([owner("merge #93"), empty_blocks], prs=(93,)), [93])
+
     def test_a_dialog_answer_whose_call_is_a_non_genuine_record_still_revokes(self):
         # M13 (fable D8): the walk matches calls in every agent record, genuine or not
         ask = dict(tool_use("AskUserQuestion", "q1", questions=[]), isSidechain=True)
