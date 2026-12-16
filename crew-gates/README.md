@@ -399,8 +399,8 @@ latest non-blank text (the text blocks, or plain-string content, of the consecut
 records sharing that message id, each its own paragraph; any other record in between ends
 the offer) or its latest `mcp__t3-code__send_to_user` message, whichever is newer. An
 agent record whose content is a non-empty plain string, not a block list, is such text.
-Tool calls and tool results after it are skipped; the search stops at an earlier owner
-message.
+Tool calls and tool results after it are skipped; the search for the offer stops at an
+earlier owner message.
 
 The offer binds nothing, fail closed, when any of these holds:
 
@@ -411,8 +411,9 @@ The offer binds nothing, fail closed, when any of these holds:
 - its last non-blank line is not a Ready line, or that line follows a non-blank line;
 - it is a `send_to_user` call whose result is an error;
 - a genuine agent record sharing its message id calls AskUserQuestion, answered or not,
-  whichever block is the offer: the search for them goes on past tool results, system
-  and non-genuine records, and stops at the first genuine agent record of another message;
+  whichever block is the offer: the search for them goes on past any record that is not a
+  genuine agent record (owner messages included) and stops at the first genuine agent
+  record of another message;
 - any genuine agent record between it and the owner's message calls AskUserQuestion,
   answered or not, whatever its message id;
 - an AskUserQuestion is answered after it.
