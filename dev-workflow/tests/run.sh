@@ -1826,7 +1826,10 @@ echo "== pstack-intake close-out asks for a typed merge (#94) =="
 TM_CLO="$(bdocs_join "$(sed -n '/^## 11\./,/^## 12\./p' "$ROOT/skills/pstack-intake/stages/close.md")")"
 tm_has() { printf '%s\n' "$TM_CLO" | grep -qF -- "$1" || fail "#94 AC-8: close.md step 11 missing '$1'"; }
 tm_not() { if printf '%s\n' "$TM_CLO" | grep -qF -- "$1"; then fail "#94 AC-8: close.md step 11 must not say '$1'"; fi; }
-tm_has 'end the close-out message with a line of its own `Ready to merge: #<n>`'
+tm_has 'in the turn'"'"'s LAST message, after the **Controls** question is answered'
+tm_has '`Ready to merge: #<n>` as its own plain line'
+tm_has 'a blank line before it, no bullet, bold or backticks, and only PR refs after the colon'
+tm_not 'end the close-out message with a line of its own `Ready to merge: #<n>`'
 tm_has 'tell the owner to type `merge` (or `merge #<n>`) as its own message'
 tm_has 'A dialog answer never approves a merge'
 tm_not 'once it is ready and CI is green, merge it (live yes'
