@@ -376,14 +376,17 @@ This section is the one description of the approval grammar; the hook's docstrin
 here. A line of the message authorizes when the whole line, case-insensitive, with trailing
 blanks ignored and no leading whitespace, is
 
-    [please ]merge [pr |pull request ]<refs>[ when green][.!]
+    [<lead> ]merge [pr |pull request ][number ]<refs>[ when green][.!]
+    <lead> = please | yes | ok | okay | go ahead | go ahead and     (one, optional comma)
 
-`<refs>` is one or more of `#N` or `owner/name#N` (`N` is 1 to 9 ASCII digits `0-9`),
-separated by spaces and the connectors `,` `and` `&` `+` `then` (`merge #74`,
-`Merge #74 and #75.`, `merge pr #74`, `please merge PR #74`, `merge pull request #74`,
+`<refs>` is one or more of `N`, `#N` or `owner/name#N` (`N` is 1 to 9 ASCII digits
+`0-9`; the `#` is optional), separated by spaces and the connectors `,` `and` `&` `+`
+`then` (`merge 74`, `Merge number 74`, `merge #74`, `Merge #74 and #75.`, `merge pr 74`,
+`please merge PR #74`, `merge pull request number 74`, `yes, merge 74`,
 `merge o/r#74, o/r#75 when green`, `merge #118 & #46`, `merge #118 and then #46`). A ref
-is a word of its own: glued to a word, `#` or `/` on either side it is no ref, so
-`merge PR#74`, `merge #74abc` and `merge #118#46` authorize nothing. `merge` may repeat
+is a word of its own: glued to a word, `#`, `/` or `.` on either side it is no ref, so
+`merge PR#74`, `merge pr74`, `merge #74abc`, `merge 74.5`, `merge 1234567890` and
+`merge #118#46` authorize nothing. `merge` may repeat
 before later refs (`merge #118, then merge #46`). `when green` binds every ref of its own
 `merge` clause: `merge #118 then #46 when green` gates both, `merge #118 when green, then
 merge #46` gates only #118, and a clause after `when green` must restart with `merge`. Any
@@ -391,8 +394,8 @@ unknown word voids the whole line (`merge #118 after lunch maybe`, `merge pr #74
 `merge pull #74`, `merge #74 and deploy`).
 
 **Bare approval.** `merge`, `merge it`, `merge pr`, `merge prs`, `merge them`, `merge all`,
-`merge the prs` or `merge pull request`, each optionally after `please` and before
-`when green`, names no PR. It counts only when it is the owner's whole message (exactly one
+`merge the prs`, `merge pull request` or `do the merge`, each optionally after one
+`<lead>` word (`ok merge`, `yes, merge`) and before `when green`, names no PR. It counts only when it is the owner's whole message (exactly one
 non-blank line), and it approves the refs on the **Ready line** of the agent's offer, and
 nothing else. The offer is the agent's last user-visible message before the owner's: its
 latest non-blank text (the text blocks, or plain-string content, of the consecutive agent

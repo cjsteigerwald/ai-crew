@@ -58,7 +58,8 @@ class OwnerApprovalTest(GateCase):
     def test_prose_never_authorizes(self):
         for text in ("don't merge #74", "merge #74 please",
                      "I think we should merge #74", "do not merge #74.",
-                     "merge #74 once green", "merge", "merge #", "merge 74",
+                     "merge #74 once green", "merge", "merge #", "merge 74abc",
+                     "merge pr74", "merge 74.5", "merge 0074x", "merge 74#",
                      "merge #74 #", "merge #74 and", "looks good", "go ahead"):
             with self.subTest(text=text):
                 self.assertDenied(self.bash("gh pr merge 74 -R o/r", [owner(text)]), "#74")
@@ -104,6 +105,42 @@ class OwnerApprovalTest(GateCase):
                 self.assertDenied(self.bash("gh pr merge 94 -R o/r", recs), "#94")
         self.assertEqual(self.gh_calls(), [])
 
+    def test_a_pr_number_without_hash_authorizes(self):
+        for text in ("merge 93", "Merge number 93", "MERGE PR 93", "merge pr number 93",
+                     "merge pull request number 93", "merge number #93", "Merge 93.",
+                     "please merge 93", "yes, merge 93", "ok merge 93",
+                     "go ahead and merge 93", "merge 93 and 95", "merge 93, then merge 95",
+                     "merge o/r#93"):
+            with self.subTest(text=text):
+                recs = [owner(text)]
+                self.assertPasses(self.bash("gh pr merge 93 -R o/r", recs,
+                                            gh_env={"FAKE_REQUIRED": checks(a="fail")}))
+                self.assertDenied(self.bash("gh pr merge 94 -R o/r", recs), "#94")
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_a_pr_number_without_hash_when_green_checks_ci(self):
+        recs = [owner("merge 93 when green")]
+        self.assertDenied(self.bash("gh pr merge 93 -R o/r", recs,
+                                    gh_env={"FAKE_REQUIRED": checks(a="pending")}),
+                          "CI not green")
+        self.assertPasses(self.bash("gh pr merge 93 -R o/r", recs,
+                                    gh_env={"FAKE_REQUIRED": checks(a="pass")}))
+
+    def test_bare_synonyms_bind_to_the_ready_line_only(self):
+        for text in ("do the merge", "Do the merge.", "ok merge", "yes, merge",
+                     "go ahead and merge", "please merge it"):
+            with self.subTest(text=text):
+                self.assertPasses(self.bash("gh pr merge 93 -R o/r",
+                                            [self.READY, owner(text)]))
+                self.assertDenied(self.bash("gh pr merge 93 -R o/r", [owner(text)]), "#93")
+
+    def test_a_dialog_answer_naming_a_number_never_authorizes(self):
+        for answer in ("merge 93", "Merge number 93", "do the merge"):
+            with self.subTest(answer=answer):
+                self.assertDenied(self.bash("gh pr merge 93 -R o/r", dialog(answer)), "#93")
+                self.assertDenied(self.bash("gh pr merge 93 -R o/r",
+                                            [owner("merge 93")] + dialog(answer)), "#93")
+
     def test_natural_typed_form_when_green_checks_ci(self):
         recs = [owner("merge pr #93 when green")]
         self.assertDenied(self.bash("gh pr merge 93 -R o/r", recs,
@@ -116,7 +153,10 @@ class OwnerApprovalTest(GateCase):
         for text in ("merge pr #93 now", "merge pull #93", "merge #93 and deploy",
                      "don't merge", "don't merge #93", "merge prs #93", "merge it #93",
                      "merge #93 pr", "please", "pr #93", "please please merge #93",
-                     "merge the #93", "merged", "merge pr pr #93"):
+                     "merge the #93", "merged", "merge pr pr #93", "merge 93 now",
+                     "gonna merge 93", "merge number", "merge 1234567890",
+                     "do the merge #93", "do the merge of 93", "merge 93 pr",
+                     "merge number number 93", "yes yes merge 93"):
             for recs in ([owner(text)], [self.READY, owner(text)]):
                 with self.subTest(text=text, ready_line=len(recs) == 2):
                     self.assertDenied(self.bash("gh pr merge 93 -R o/r", recs), "#93")

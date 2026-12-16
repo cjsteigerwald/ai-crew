@@ -297,15 +297,26 @@ def classify_t3(ti, cwd):
 # --- Authorization ----------------------------------------------------------------------
 
 
-# A ref token is not glued to a word, `#` or `/` on either side (`pr#93`, `#93abc` are
-# not refs) and holds at most 9 digits.
-RE_AUTH_TOKEN = re.compile(rf"(?<![\w#/]){_unnamed(_SHORT_REF)}(?![#\w/])|[a-z]+|[,&+]|\S")
+# A ref token is not glued to a word, `#`, `/` or `.` on either side (`pr#93`, `#93abc`,
+# `95.5` are not refs) and holds at most 9 digits. The `#` is optional on an owner line:
+# `merge 95` names #95 just as `merge #95` does: _auth_tokens rewrites a bare number that
+# matched here (group `num`) to `#95`. Digits that fail the lookarounds (`pr95`,
+# `1234567890`) fall to `\S` one character at a time and are never refs.
+RE_AUTH_TOKEN = re.compile(
+    rf"(?<![\w#/.])(?:{_unnamed(_SHORT_REF)}|(?P<num>{_PR}))(?![#\w/.])"
+    r"|[a-z]+|[,&+]|\S")
 AUTH_CONNECTORS = frozenset((",", "and", "&", "+", "then"))
-# Skipped right after each `merge` that refs follow.
-REF_FILLERS = (("pull", "request"), ("pr",))
+# Skipped right after each `merge` that refs follow; the longest match wins.
+REF_FILLERS = (("pull", "request", "number"), ("pull", "request"), ("pr", "number"),
+               ("pr",), ("number",))
 # What may follow a bare `merge` (no ref) on a line of its own.
-BARE_OBJECTS = frozenset(((), ("it",), ("prs",), ("them",), ("all",), ("the", "prs"))
-                         + REF_FILLERS)
+BARE_OBJECTS = frozenset(((), ("it",), ("prs",), ("them",), ("all",), ("the", "prs"),
+                          ("pull", "request"), ("pr",)))
+# One leading word dropped from an owner line before the grammar applies:
+# `please merge 95`, `yes, merge #95`, `ok merge`, `go ahead and merge`.
+RE_LEAD_WORDS = re.compile(r"^(?:please|yes|ok|okay|go ahead(?: and)?)\b[\s,]*")
+# Whole-line synonyms of a bare `merge`.
+BARE_SYNONYMS = frozenset(("do the merge",))
 
 
 def ref_of(m):
@@ -332,8 +343,11 @@ def _has_fence(lines):
 def _line_auths(line):
     """[Auth, ...] or [Bare] for one plain line, or [] when any word is unknown. The
     grammar is in README.md § "PR merges"."""
-    s = re.sub(r"^please\s+", "", re.sub(r"[.!]$", "", line.strip().lower()))
-    tokens = RE_AUTH_TOKEN.findall(s)
+    s = RE_LEAD_WORDS.sub("", re.sub(r"[.!]$", "", line.strip().lower()))
+    if s in BARE_SYNONYMS:
+        s = "merge"
+    tokens = ["#" + m.group("num") if m.group("num") else m.group(0)
+              for m in RE_AUTH_TOKEN.finditer(s)]
     if not re.match(r"merge(?:\s|$)", s) or not tokens or tokens[0] != "merge":
         return []
     rest = tokens[1:]
@@ -723,7 +737,7 @@ def problem(ref, auths):
     same = [a for a in auths if a.pr == ref.pr]
     if not same:
         return (f"owner has not authorized merging #{ref.pr} in this thread; ask them to "
-                f"type `merge #{ref.pr}` (or `merge #{ref.pr} when green`) as its own "
+                f"type `merge {ref.pr}` (or `merge {ref.pr} when green`) as its own "
                 f"message after your turn ends. The other forms, and the `Ready to merge:` "
                 f"line a bare `merge` binds to, are in crew-gates README.md § \"PR merges\".")
     fits = [a for a in same if a.repo is None or a.repo == ref.repo.lower()]

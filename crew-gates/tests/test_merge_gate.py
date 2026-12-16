@@ -33,7 +33,7 @@ class BashAndT3FormTest(GateCase):
 
     def test_canonical_form_without_authorization_is_denied(self):
         cmd = "gh pr merge 74 -R o/r"
-        self.assertDenied(self.bash(cmd, []), "#74", "merge #74")
+        self.assertDenied(self.bash(cmd, []), "#74", "merge 74")
         self.assertDenied(self.bash(cmd, None), "#74")
         self.assertDenied(self.bash(cmd, [owner("merge #75")]), "#74")
         self.assertDenied(self.bash(cmd, [owner("merge x/y#74")]), "x/y", "o/r")
