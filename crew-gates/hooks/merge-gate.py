@@ -537,12 +537,14 @@ class _Walk:
                         self.asked.add(place)
         return rec, blocks
 
-    def file(self, rec, blocks, place):
-        if rec.get("type") == "user" and _genuine(rec, self.sib):
-            for b in _results(blocks):
-                self.pending[b["tool_use_id"]] = place
-                if b.get("is_error") is True:
-                    self.errored.add(b["tool_use_id"])
+    def file(self, blocks, place):
+        """Files the tool results of any record, genuine or not: a filed result can only
+        revoke or void (an AskUserQuestion answer, an errored send_to_user), never approve,
+        so filing more is fail closed."""
+        for b in _results(blocks):
+            self.pending[b["tool_use_id"]] = place
+            if b.get("is_error") is True:
+                self.errored.add(b["tool_use_id"])
 
     def settle(self, places):
         """Read on until no result filed under `places` waits for its call."""
@@ -554,7 +556,7 @@ class _Walk:
 def _owner_message(walk):
     """parse_auths of the owner's latest genuine message, or None when there is none."""
     for rec, blocks in walk:
-        walk.file(rec, blocks, NEWER_THAN_OWNER)
+        walk.file(blocks, NEWER_THAN_OWNER)
         text = owner_text(rec, walk.sib)
         if text is not None:
             return parse_auths(text)
@@ -565,7 +567,7 @@ def _offer(walk):
     """The text of the agent's offer before the owner's message, or None when there is
     none or it binds nothing (README.md § "PR merges", Bare approval)."""
     for rec, blocks in walk:
-        walk.file(rec, blocks, NEWER_THAN_OFFER)
+        walk.file(blocks, NEWER_THAN_OFFER)
         if rec.get("type") != "assistant":
             if owner_text(rec, walk.sib) is not None:
                 return None                    # an earlier owner message: no offer since
@@ -573,21 +575,35 @@ def _offer(walk):
         if not _genuine(rec, walk.sib):
             continue
         if _asks(blocks):
-            return None
+            return None                        # A-8 / A-11
+        content = walk.sib.dg._content(rec)
+        if isinstance(content, str) and content:
+            return _offer_message(walk, rec, [content])     # a plain-string message (K1)
         for b in reversed(blocks):
             sent = _sent_message(b)
             if sent is not None:
-                return None if b.get("id") in walk.errored else sent
+                if b.get("id") in walk.errored or _offer_message(walk, rec, None) is None:
+                    return None
+                return sent
             if _has_text(b):
-                return _offer_text(walk, rec, blocks)
+                return _offer_message(walk, rec, _texts(blocks))
     return None
 
 
-def _offer_text(walk, rec, blocks):
-    """Every text block of the consecutive genuine agent records that share the message id
-    of `rec`, the offer's newest text record; any other record ends the offer. None when
-    one of them calls AskUserQuestion."""
-    mid, texts = _message_id(rec), _texts(blocks)
+def _agent_texts(rec, blocks, sib):
+    """The text of one agent record: its plain-string content, else its text blocks."""
+    content = sib.dg._content(rec)
+    return [content] if isinstance(content, str) and content else _texts(blocks)
+
+
+def _offer_message(walk, rec, texts):
+    """Reads the older consecutive genuine agent records that share the message id of
+    `rec`, the offer's newest record; any other record ends the message. Returns None when
+    one of them calls AskUserQuestion (A-8). Otherwise, with `texts` (the newest record's
+    text) given, every text of the message, each its own paragraph; with `texts` None (a
+    send_to_user offer, whose text is its call's message), True."""
+    mid = _message_id(rec)
+    collected = list(texts or [])
     while mid is not None:
         older = next(walk, None)
         if older is None:
@@ -598,8 +614,8 @@ def _offer_text(walk, rec, blocks):
             break
         if _asks(blocks):
             return None
-        texts[:0] = _texts(blocks)
-    return "\n\n".join(texts)
+        collected[:0] = _agent_texts(rec, blocks, walk.sib)
+    return True if texts is None else "\n\n".join(collected)
 
 
 def owner_auths(transcript_path, sib):

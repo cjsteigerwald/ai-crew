@@ -352,6 +352,57 @@ class OfferTest(GateCase):
             with self.subTest(recs=[r["message"].get("id") for r in recs]):
                 self.assertEqual(self.allowed_prs(recs, prs=(93,)), [])
 
+    def test_an_ask_call_in_any_record_of_a_send_to_user_offers_message_binds_nothing(self):
+        # A-8: the Ask is in an earlier record of the offer's message, unanswered
+        ask = tool_use("AskUserQuestion", "q1", mid="m1", questions=[])
+        sent = tool_use("mcp__t3-code__send_to_user", "s1", mid="m1",
+                        message="Ready to merge: #93")
+        self.assertEqual(self.allowed_prs([ask, sent, result("s1", "shown"), owner("merge")],
+                                          prs=(93,)), [])
+        # reverse order: the Ask is in a later record of the same message (A-11 covers it)
+        self.assertEqual(self.allowed_prs([sent, result("s1", "shown"), ask, owner("merge")],
+                                          prs=(93,)), [])
+        # an Ask in an earlier, different message does not void it
+        other = tool_use("AskUserQuestion", "q0", mid="m0", questions=[])
+        self.assertEqual(self.allowed_prs([other, result("q0", "Wait"), sent,
+                                           result("s1", "shown"), owner("merge")],
+                                          prs=(93,)), [93])
+
+    def test_a11_an_ask_call_between_the_offer_and_the_owner_voids_it(self):
+        # A-11: any genuine agent record between them, whatever its message id
+        for offer in ([said("Ready to merge: #93", mid="m1")],
+                      send_to_user("Ready to merge: #93", mid="m1")):
+            for ask_mid in ("m2", "m1", None):
+                ask = tool_use("AskUserQuestion", "q1", mid=ask_mid, questions=[])
+                with self.subTest(offer=offer[0]["message"]["content"][0]["type"],
+                                  ask_mid=ask_mid):
+                    self.assertEqual(self.allowed_prs(
+                        [*offer, tool_use("Read", "r1", mid="m3", file_path="/x"),
+                         result("r1"), ask, owner("merge")], prs=(93,)), [])
+
+    def test_string_content_agent_record_is_the_offer(self):
+        # K1: a plain-string agent message is user-visible text; the older offer never binds
+        def plain(text, mid="m2"):
+            return {"type": "assistant",
+                    "message": {"id": mid, "role": "assistant", "content": text}}
+        recs = [said("Ready to merge: #96", mid="m1"),
+                plain("Correction: #96 is NOT ready."), owner("merge")]
+        self.assertEqual(self.allowed_prs(recs, prs=(93, 96)), [])
+        # judged by the same rules as any text
+        self.assertEqual(self.allowed_prs([said("Working.", mid="m1"),
+                                           plain("Done.\n\nReady to merge: #96"),
+                                           owner("merge")], prs=(96,)), [96])
+        self.assertEqual(self.allowed_prs([plain("<b>x</b>\n\nReady to merge: #96"),
+                                           owner("merge")], prs=(96,)), [])
+
+    def test_real_close_out_shape_binds(self):
+        recs = [said("PR #95 is ready.\n\nReady to merge: #95", mid="m1"), owner("merge")]
+        self.assertEqual(self.allowed_prs(recs, prs=(93, 95)), [95])
+        recs = [said("Working.", mid="m0"),
+                *send_to_user("PR #95 is ready.\n\nReady to merge: #95", mid="m1"),
+                owner("merge")]
+        self.assertEqual(self.allowed_prs(recs, prs=(93, 95)), [95])
+
     # --- step 8 round 2 repros (each must now deny) -------------------------------------------
 
     def test_sonnet_r2_html_block_repros(self):
@@ -426,6 +477,26 @@ class OfferTest(GateCase):
                 self.assertDenied(self.bash("gh pr merge 93 -R o/r",
                                             [self.READY, owner("merge"), *dialog(answer)]),
                                   "#93")
+
+    def test_dialog_answer_on_a_non_genuine_record_still_revokes(self):
+        # K2: revocation only removes authorizations, so any answer the walk reads counts
+        for flag in ("isMeta", "isSidechain", "isCompactSummary"):
+            ask = tool_use("AskUserQuestion", "q1", mid="m2", questions=[])
+            answer = result("q1", "Wait")
+            answer[flag] = True
+            with self.subTest(flag=flag):
+                self.assertEqual(self.allowed_prs([owner("merge #93"), ask, answer],
+                                                  prs=(93,)), [])
+                # it also voids an offer it follows
+                self.assertEqual(self.allowed_prs(
+                    [said("Ready to merge: #93", mid="m1"), ask, answer, owner("merge")],
+                    prs=(93,)), [])
+        # a non-genuine record still never approves, and another tool's result is skipped
+        shaped = result("b1", "Merge #93", dialog_shaped("Merge #93"))
+        shaped["isMeta"] = True
+        self.assertEqual(self.allowed_prs([owner("merge #93"),
+                                           tool_use("Bash", "b1", command="cat x"), shaped],
+                                          prs=(93,)), [93])
 
     def test_later_plain_owner_message_revokes_a_typed_approval(self):
         self.assertDenied(self.bash("gh pr merge 93 -R o/r",
