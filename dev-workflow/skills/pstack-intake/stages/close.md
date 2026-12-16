@@ -28,13 +28,15 @@ contract: ask before any write.
 **Merge offer.** The merge is never an option in that question. A dialog answer never
 approves a merge: crew-gates' merge-gate treats it as revoking, since a model can answer a
 dialog with the owner's fields. Only when step 3 recorded that this session merges, and
-every active AC is `verified` or post-merge, put the offer in the turn's LAST message, after
-the **Controls** question is answered: tell the owner to type `merge` (or `merge #<n>`) as
-its own message, with `when green` added to wait for CI, and end with
-`Ready to merge: #<n>` as its own plain line: a blank line before it, no bullet, bold or
-backticks, and only PR refs after the colon (several joined with `, `). merge-gate binds a
-bare `merge` to that exact line only, and a dialog answered after it leaves the `merge`
-nothing to bind. That typed message is the live yes. When it
+every active AC is `verified` or post-merge, end the turn with a short final message, sent
+after the **Controls** question is answered: it holds no code fence and no HTML (no `<`
+at all), tells the owner to type `merge` alone as its own message (or `merge #<n>`, with
+`when green` added to wait for CI), and its last line is `Ready to merge: #<n>` as its own
+plain line: a blank line before it, no bullet, bold or backticks, and only PR refs after
+the colon (several joined with `, `). merge-gate binds a bare `merge` to that last line
+only; a fence, any `<`, a later line, a dialog in or after that message, or more text in
+the owner's `merge` message leaves it nothing to bind. That typed message is the live
+yes. When it
 arrives, and once the PR is ready and CI is green, merge with
 `gh pr merge <n> -R <owner>/<repo>`; a successful merge goes straight into step 12, in the
 same turn, once Status is set.

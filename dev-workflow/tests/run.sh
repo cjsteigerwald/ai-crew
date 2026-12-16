@@ -1826,11 +1826,18 @@ echo "== pstack-intake close-out asks for a typed merge (#94) =="
 TM_CLO="$(bdocs_join "$(sed -n '/^## 11\./,/^## 12\./p' "$ROOT/skills/pstack-intake/stages/close.md")")"
 tm_has() { printf '%s\n' "$TM_CLO" | grep -qF -- "$1" || fail "#94 AC-8: close.md step 11 missing '$1'"; }
 tm_not() { if printf '%s\n' "$TM_CLO" | grep -qF -- "$1"; then fail "#94 AC-8: close.md step 11 must not say '$1'"; fi; }
-tm_has 'in the turn'"'"'s LAST message, after the **Controls** question is answered'
-tm_has '`Ready to merge: #<n>` as its own plain line'
+tm_has 'end the turn with a short final message, sent after the **Controls** question is answered'
+tm_has 'it holds no code fence and no HTML (no `<` at all)'
+tm_has 'its last line is `Ready to merge: #<n>` as its own plain line'
 tm_has 'a blank line before it, no bullet, bold or backticks, and only PR refs after the colon'
 tm_not 'end the close-out message with a line of its own `Ready to merge: #<n>`'
-tm_has 'tell the owner to type `merge` (or `merge #<n>`) as its own message'
+tm_not 'in the turn'"'"'s LAST message, after the **Controls** question is answered'
+tm_has 'tells the owner to type `merge` alone as its own message'
+tm_not 'tell the owner to type `merge` (or `merge #<n>`) as its own message'
+# scenarios.md quotes the close-out shape.
+TM_SCN="$(bdocs_join "$(cat "$ROOT/skills/pstack-intake/scenarios.md")")"
+printf '%s\n' "$TM_SCN" | grep -qF -- 'its short final message (no code fence, no HTML) ends with the plain line `Ready to merge: #<n>` after a blank line, asking the owner to type `merge` alone' \
+  || fail "#94 AC-8: scenarios.md must quote the short final message close-out"
 tm_has 'A dialog answer never approves a merge'
 tm_not 'once it is ready and CI is green, merge it (live yes'
 echo "ok: close-out typed-merge asserts ran (#94)"
