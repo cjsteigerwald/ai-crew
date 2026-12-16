@@ -1,6 +1,8 @@
 """merge-gate.py: a bare approval binds the plain Ready line of the agent's offer;
 dialog answers only revoke; non-genuine records never approve.
 Fixtures: merge_gate_records.py."""
+import importlib.util
+import time
 import unittest
 
 from merge_gate_records import *  # noqa: F401,F403  (builders, GateCase)
@@ -284,6 +286,23 @@ class OfferTest(GateCase):
 
     # --- fail-closed offer rules (A-6 .. A-9; step 8 round 2) -------------------------------
 
+    def test_a_long_whitespace_run_on_a_ready_line_is_read_in_linear_time(self):
+        # S3-1: 200,000 spaces took 63 s; the hook has no timeout
+        spec = importlib.util.spec_from_file_location("merge_gate_under_test", HOOK)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        spaces = " " * 200000
+        for tail, want in (("x", []), ("#2", []), ("and #2", [(None, 1), (None, 2)]),
+                           ("", [(None, 1)]), (".", [(None, 1)]), (", x", [])):
+            with self.subTest(tail=tail):
+                start = time.monotonic()
+                got = gate.ready_refs("a\n\nReady to merge: #1" + spaces + tail)
+                self.assertLess(time.monotonic() - start, 2.0)
+                self.assertEqual(got, want)
+        start = time.monotonic()
+        self.assertEqual(gate.ready_refs("a\n\nReady to merge:" + spaces + "x"), [])
+        self.assertLess(time.monotonic() - start, 2.0)
+
     def test_any_raw_html_marker_voids_the_offer(self):
         # A-6: `<` then a letter, `!`, `/` or `?`, anywhere, inline code included
         for head in ("Note <b>x</b>", "Use `<!--` for comments.", "<!-- hidden -->",
@@ -367,6 +386,24 @@ class OfferTest(GateCase):
         self.assertEqual(self.allowed_prs([other, result("q0", "Wait"), sent,
                                            result("s1", "shown"), owner("merge")],
                                           prs=(93,)), [93])
+
+    def test_an_ask_call_in_a_non_consecutive_record_of_the_offers_message_voids_it(self):
+        # L1 / F1 (fable I1-I5): records of another kind sit between the Ask's record and
+        # the offer's record of the same message; answered or not, the offer binds nothing
+        R = "Review done.\n\nReady to merge: #93"
+        answer = result("q1", "answered", dialog_shaped("Wait"))
+        system = {"type": "system", "subtype": "info", "content": "x"}
+        bash = [tool_use("Bash", "b1", mid="m1", command="true"), result("b1")]
+        for name, mid, offer in (
+                ("send", "m1", [tool_use("mcp__t3-code__send_to_user", "s1", mid="m1",
+                                         message=R), result("s1", "shown")]),
+                ("text", "m1", [said(R, mid="m1")])):
+            ask = tool_use("AskUserQuestion", "q1", mid=mid, questions=[])
+            for shape, between in (("answered", [answer]), ("unanswered, Bash between", bash),
+                                   ("system record between", [system])):
+                with self.subTest(offer=name, shape=shape):
+                    self.assertEqual(self.allowed_prs([ask, *between, *offer, owner("merge")],
+                                                      prs=(93,)), [])
 
     def test_a11_an_ask_call_between_the_offer_and_the_owner_voids_it(self):
         # A-11: any genuine agent record between them, whatever its message id

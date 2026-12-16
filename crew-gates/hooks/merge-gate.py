@@ -138,10 +138,13 @@ RE_READY_REF = re.compile(rf"{_URL_REF}|{_SHORT_REF}")
 ASK_TOOL = "AskUserQuestion"
 SEND_TO_USER_TOOL = "mcp__t3-code__send_to_user"
 # The agent's offer a bare approval binds to (README.md § "PR merges", Bare approval).
+# Matched against the line with its trailing blanks stripped. Each blank run is followed by
+# a fixed token (`,`, `and`, `.`, a ref), so no two runs can split the same blanks and the
+# match runs in linear time (S3-1).
 _READY_SEP = r"[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+"
 _ANY_REF = _unnamed(RE_READY_REF.pattern)
 RE_READY_LINE = re.compile(
-    rf"Ready to merge:[ \t]*(?:{_ANY_REF})(?:(?:{_READY_SEP})(?:{_ANY_REF}))*[ \t]*\.?[ \t]*")
+    rf"Ready to merge:[ \t]*(?:{_ANY_REF})(?:(?:{_READY_SEP})(?:{_ANY_REF}))*(?:[ \t]*\.)?")
 # Any raw HTML, comment, declaration or processing-instruction marker.
 RE_HTML_MARKER = re.compile(r"<(?:[^\W\d_]|[!/?])")
 FENCE_MARKERS = ("```", "~~~")
@@ -386,9 +389,25 @@ def _blocks(rec, sib):
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
+def _is_text(block):
+    return block.get("type") == "text" and isinstance(block.get("text"), str)
+
+
+def _is_result(block):
+    return block.get("type") == "tool_result"
+
+
 def _texts(blocks):
-    return [b["text"] for b in blocks
-            if b.get("type") == "text" and isinstance(b.get("text"), str)]
+    return [b["text"] for b in blocks if _is_text(b)]
+
+
+def _record_texts(rec, sib):
+    """The texts of one record: its plain-string content (none when empty), else the
+    text of each of its text blocks."""
+    content = sib.dg._content(rec)
+    if isinstance(content, str):
+        return [content] if content else []
+    return _texts(_blocks(rec, sib))
 
 
 def _genuine(rec, sib):
@@ -396,15 +415,14 @@ def _genuine(rec, sib):
 
 
 def _record_text(rec, sib):
+    """The text of a plain-string or non-empty block record, or None for any other
+    content and for a record with any tool_result block (id or not: fail closed)."""
     content = sib.dg._content(rec)
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list) and content:
-        blocks = _blocks(rec, sib)
-        if any(b.get("type") == "tool_result" for b in blocks):
-            return None
-        return "\n".join(_texts(blocks))
-    return None
+    if isinstance(content, list) and (not content or any(map(_is_result, _blocks(rec, sib)))):
+        return None
+    if not isinstance(content, (str, list)):
+        return None
+    return "\n".join(_record_texts(rec, sib))
 
 
 def owner_text(rec, sib):
@@ -486,14 +504,15 @@ def ready_refs(message):
     last = filled[-1]
     if len(filled) > 1 and filled[-2] == last - 1:
         return []                                  # not its own paragraph
-    if not RE_READY_LINE.fullmatch(lines[last]):
+    line = lines[last].rstrip(" \t")
+    if not RE_READY_LINE.fullmatch(line):
         return []
-    return [ref_of(m) for m in RE_READY_REF.finditer(lines[last])]
+    return [ref_of(m) for m in RE_READY_REF.finditer(line)]
 
 
 def _results(blocks):
-    return [b for b in blocks
-            if b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str)]
+    """The tool_result blocks the walk can match to a call: those with a string id."""
+    return [b for b in blocks if _is_result(b) and isinstance(b.get("tool_use_id"), str)]
 
 
 def _asks(blocks):
@@ -501,8 +520,7 @@ def _asks(blocks):
 
 
 def _has_text(block):
-    return (block.get("type") == "text" and isinstance(block.get("text"), str)
-            and bool(block["text"].strip()))
+    return _is_text(block) and bool(block["text"].strip())
 
 
 # Where a genuine tool result lies: newer than the owner's message, or between the offer
@@ -514,7 +532,9 @@ NEWER_THAN_OFFER = "offer"
 class _Walk:
     """The transcript read backward once; owner_auths' phases share it. A phase files the
     tool results it passes under a place; when the walk later reaches the call a filed
-    result answers, an AskUserQuestion call adds that place to `asked`."""
+    result answers, an AskUserQuestion call adds that place to `asked`. Records that
+    _offer_message reads past the offer are never filed (it says why); the walk still
+    matches the calls in them."""
 
     def __init__(self, path, sib):
         self.sib, self._recs = sib, _records_backward(path, sib)
@@ -578,44 +598,44 @@ def _offer(walk):
             return None                        # A-8 / A-11
         content = walk.sib.dg._content(rec)
         if isinstance(content, str) and content:
-            return _offer_message(walk, rec, [content])     # a plain-string message (K1)
+            return _offer_message(walk, rec)            # a plain-string message (K1)
         for b in reversed(blocks):
             sent = _sent_message(b)
             if sent is not None:
-                if b.get("id") in walk.errored or _offer_message(walk, rec, None) is None:
-                    return None
-                return sent
+                return None if b.get("id") in walk.errored else _offer_message(walk, rec, sent)
             if _has_text(b):
-                return _offer_message(walk, rec, _texts(blocks))
+                return _offer_message(walk, rec)
     return None
 
 
-def _agent_texts(rec, blocks, sib):
-    """The text of one agent record: its plain-string content, else its text blocks."""
-    content = sib.dg._content(rec)
-    return [content] if isinstance(content, str) and content else _texts(blocks)
+def _offer_message(walk, rec, sent=None):
+    """The offer whose newest record is `rec`, or None when its message holds an
+    AskUserQuestion call (A-8). The offer is `sent` (a send_to_user message) alone when
+    given, else every text of the consecutive genuine agent records sharing `rec`'s
+    message id, each its own paragraph (A-4).
 
-
-def _offer_message(walk, rec, texts):
-    """Reads the older consecutive genuine agent records that share the message id of
-    `rec`, the offer's newest record; any other record ends the message. Returns None when
-    one of them calls AskUserQuestion (A-8). Otherwise, with `texts` (the newest record's
-    text) given, every text of the message, each its own paragraph; with `texts` None (a
-    send_to_user offer, whose text is its call's message), True."""
-    mid = _message_id(rec)
-    collected = list(texts or [])
+    The older records of that message are looked for past records of any other kind (tool
+    results, system or non-genuine records) up to the first genuine agent record of
+    another message: an Ask call in any of them voids the offer, but text after such a gap
+    is not collected. The results in records read here are not filed: they are older than
+    the offer, so an Ask they answer was answered before it."""
+    collected = [] if sent is not None else _record_texts(rec, walk.sib)
+    mid, consecutive = _message_id(rec), True
     while mid is not None:
         older = next(walk, None)
         if older is None:
             break
         rec, blocks = older
-        if (rec.get("type") != "assistant" or not _genuine(rec, walk.sib)
-                or _message_id(rec) != mid):
+        if rec.get("type") != "assistant" or not _genuine(rec, walk.sib):
+            consecutive = False
+            continue
+        if _message_id(rec) != mid:
             break
         if _asks(blocks):
             return None
-        collected[:0] = _agent_texts(rec, blocks, walk.sib)
-    return True if texts is None else "\n\n".join(collected)
+        if consecutive:
+            collected[:0] = _record_texts(rec, walk.sib)
+    return sent if sent is not None else "\n\n".join(collected)
 
 
 def owner_auths(transcript_path, sib):
