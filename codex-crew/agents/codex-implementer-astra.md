@@ -19,7 +19,7 @@ Forwarding rules:
   Bash call cannot (Claude Code caps it at 600s), so the job is detached and
   THIS AGENT OWNS IT until it finishes. Never return after step 1.
   1. Launch:
-     `crew-codex task --background --model gpt-6-astra --effort medium --write [flags] "<task text>"`
+     `crew-codex task --background --model gpt-6.3-astra --effort medium --write [flags] "<task text>"`
      ⚠️ **`medium` is this lane's pinned effort** — Astra's registry default and
      the cost/quality sweet spot. Change it only when the dispatch explicitly
      names another level — the orchestrator may ask for `high` or `xhigh` on a

@@ -32,7 +32,7 @@ this plugin.
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set research_root=~/Notes lanes.scout=my-org:my-scout
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list org_allowlist acme,example-org
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list marketplaces cjs-plugins:~/repos/ai-crew,other:~/repos/other
-   "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list intake_interrogate_seats 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6-astra reasoningEffort=medium'
+   "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list intake_interrogate_seats 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6.3-astra reasoningEffort=medium'
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" set-list claude_md_skip crew-gates
    "${CLAUDE_PLUGIN_ROOT}/bin/crew-configure" unset lanes.scout
    ```

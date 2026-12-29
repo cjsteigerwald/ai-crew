@@ -50,7 +50,7 @@ SENTINEL = 'AIDEA_SESSION_PROJECT_V1\n'
 PLUGIN = 'sessionproject'
 BOUND = ('registered', 'already_selected')
 CALL_SECONDS = 15
-DEFAULT_MODEL = 'gpt-6-astra'
+DEFAULT_MODEL = 'gpt-6.3-astra'
 PROVIDER_ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 CONFIG_KEY = 'codex_default_project'
 # A bearer token is one printable, space-free run. Anything else (a diagnostic

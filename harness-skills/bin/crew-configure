@@ -15,7 +15,7 @@
 # only be written with set-list, never set. marketplaces entries are
 # "name:repo" pairs (set-list marketplaces cjs-plugins:~/repos/ai-crew,other:~/repos/other).
 # intake_interrogate_seats entries are model-sheet-format seats, e.g.
-# 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6-astra reasoningEffort=medium':
+# 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6.3-astra reasoningEffort=medium':
 # a comma always splits, whitespace around each value is trimmed, spaces
 # inside a value are kept, blank values are dropped, a list with fewer
 # than 2 non-blank values is refused, and so is a list with a duplicate entry
