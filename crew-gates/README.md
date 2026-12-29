@@ -2,9 +2,10 @@
 
 PreToolUse gates that make an orchestrator delegate to cheaper lanes instead of doing
 everything itself, plus a UserPromptSubmit hook that keeps the routing policy in front
-of the model every turn. Four of the five PreToolUse/UserPromptSubmit hooks fail open (a
-broken gate must never brick a session); `merge-gate.py` fails closed for a call that is
-a PR merge, and open for every other call. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
+of the model every turn, and `context-budget-gate.py`, which makes a session hand off
+before its context outgrows the model's budget. Every hook except `merge-gate.py` fails
+open (a broken gate must never brick a session); `merge-gate.py` fails closed for a call
+that is a PR merge, and open for every other call. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
 never fire inside a subagent or a T3 `delegate_task` child (see § T3 sessions), while
 `lane-model-gate.py` and `routing-table.py` apply to
 the main session's Agent dispatches and prompts. `coordinator-gate.py` also never fires
@@ -19,6 +20,7 @@ inside a subagent, and is inert unless the session loaded `coordinate-threads`.
 | `lane-model-gate.py` | PreToolUse, `Agent\|Task` and T3's `delegate_task\|t3_thread_launch\|create_threads` | Denies dispatching the frontier-tier model to any lane except the configured verifier lane, and denies `model: opus` without an `escalate:` reason. On the T3 tools, Fable must be explicit: denies a child that would inherit a frontier-tier parent model without naming it. |
 | `coordinator-gate.py` | PreToolUse, `Edit\|MultiEdit\|Write\|NotebookEdit\|Read\|Grep\|Glob\|Bash` | In a coordinator session, keeps the main session out of repo content: denies reading, searching or changing repos, cloud CLIs and CI logs, so workers do that. |
 | `merge-gate.py` | PreToolUse, `Bash` and T3's `pull_request_merge` | Bash may merge only as `gh pr merge N -R owner/repo [flags]`, and any PR merge (that form or the T3 tool) needs the owner's latest genuine message to authorize that PR (`merge #N`, optionally `when green`); every other Bash command that mentions a merge is denied. |
+| `context-budget-gate.py` | UserPromptSubmit, PreToolUse and PostToolUse, every tool | Past the model's trigger, warns the session to finish its pass and hand off; at the model's ceiling, denies every tool except the handoff set. |
 | `routing-table.py` | UserPromptSubmit | Injects a compact routing table (lane names, disqualifiers, evidence rules) into context every turn, so the policy doesn't rely on a large doc the model has to remember to read. T3 threads get a T3 variant and `delegate_task` children a leaf notice (see § T3 sessions). |
 
 ### Classification tokens (`delegation-gate.py`)
@@ -542,6 +544,44 @@ must be explicit**:
 No `escalate:` line is required on the T3 tools, and the verifier exemption does not
 apply to them.
 
+### Context budget (`context-budget-gate.py`)
+
+The context is the newest main-chain assistant record's `input_tokens +
+cache_read_input_tokens + cache_creation_input_tokens + output_tokens`, read backward from
+the tail of the transcript (sidechain and `<synthetic>` records skipped). Its
+`message.model` picks the budget by substring, so gateway and Bedrock prefixes match:
+
+| Model id contains | Trigger | Ceiling |
+|---|---|---|
+| `haiku-5` | 100,000 | 100,000 |
+| `4-5` (the 200K-window 4.5 models) | 130,000 | 130,000 |
+| anything else, or no model | 200,000 | 300,000 |
+
+- **Warn** (at or past the trigger): every user prompt gets a short note naming the
+  count and the trigger: finish the current pass only, start no new pass, PR or fix
+  round, then write the handoff (vault-capture § Session mode, plus resume memory) and
+  `t3_thread_launch` the continuation. Below the ceiling, PostToolUse adds the same note
+  when the context enters the band or crosses a new 10,000-token step, so a long
+  autonomous turn hears it too.
+- **Block** (at or past the ceiling): PreToolUse denies every tool except `Read`, `Grep`,
+  `Glob`, `ToolSearch`, `TodoWrite`, `AskUserQuestion`; T3's `t3_thread_launch`,
+  `t3_thread_update`, `t3_thread_configure`, `t3_thread_organize`, `t3_thread_read`,
+  `send_to_user`, `task_status`, `task_cancel`; `Write`/`Edit`/`MultiEdit` into a
+  `projects/<project>/memory/` dir of `~/.claude*` or `$CLAUDE_CONFIG_DIR`, the crew
+  config's `handoffs_dir` (default `~/repos/work/handoffs`) and `delivery_dir`, or any dir
+  in `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS` (`os.pathsep`-separated, `~` allowed: put a notes
+  vault's session folder here); and Bash that is `:` or one simple `git
+  status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`) or `sqlite3 -readonly`
+  command, with no `;`, `&`, `|`, redirect, `$(...)`, backtick or newline.
+
+A subagent's hooks receive the parent's `transcript_path`, so its own count is not
+readable there: a payload with a non-empty `agent_id`, or a `/subagents/` transcript
+path, is never warned or blocked. `agent_type` alone does not exempt (a main session
+started with a settings agent carries it). A T3 `delegate_task` child is its own session
+with its own transcript and is measured like any other. A missing transcript, or one
+with no usage yet, is a silent no-op; any other internal error prints
+`context-budget-gate: internal error, gate inactive` and lets the call through.
+
 ### T3 sessions
 
 T3 Code sets `T3CODE_THREAD_ID` in every session it starts. A `delegate_task` child's id
@@ -597,6 +637,7 @@ session:
 - `CLAUDE_READ_BUDGET=off`
 - `CLAUDE_LANE_MODEL_GATE=off`
 - `CLAUDE_COORDINATOR_GATE=off`
+- `CLAUDE_CONTEXT_BUDGET_GATE=off`
 
 ## Install
 
