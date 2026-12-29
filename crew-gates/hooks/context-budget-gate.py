@@ -36,7 +36,6 @@ import importlib.util
 import json
 import os
 import re
-import shlex
 import sys
 import time
 
@@ -76,12 +75,16 @@ GIT_DENIED_LONG = ("output", "exec", "upload-pack", "receive-pack", "config-env"
                    "force", "force-with-lease")
 # Push long options that delete or overwrite remote refs (prefixes rejected the same way).
 GIT_PUSH_DENIED_LONG = ("mirror", "delete", "prune")
-# Every git word but a commit or stash message: no quoting, expansion or glob character
-# can appear, so the shell passes it to git as written.
+# The only characters a Bash command may hold outside single quotes (besides the space
+# that separates words). bash, zsh and POSIX shlex read each of them as itself, so the
+# words shell_words() returns are the words the shell passes on.
+UNQUOTED_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                           "0123456789_@%+=:,./~^-")
+# Every git word but a commit or stash message keeps to the option, ref and path alphabet.
 RE_GIT_WORD = re.compile(r"^[\w@%+=:,./~^-]+$")
-MESSAGE_DENIED_CHARS = set("$`{}")
 RE_MESSAGE_FLAG = re.compile(r"^(-[A-Za-z]*m|--message)$")
-SHELL_OPERATOR_CHARS = set("();<>|&")
+# File names the handoff may write at the ceiling: no git metadata name ends this way.
+HANDOFF_SUFFIXES = (".md", ".json")
 RE_SESSION = re.compile(r"^[\w.-]{1,128}$")  # same as read-budget-gate.py
 STATE_MAX_AGE = 7 * 86400
 
@@ -211,23 +214,26 @@ def _under(path, root):
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
-def _memory_file(path):
-    """A file in a `memory/` dir of a project under a Claude config dir:
-    ~/.claude*/projects/<project>/memory/... or $CLAUDE_CONFIG_DIR/projects/<project>/memory/..."""
-    bases = []
+def _memory_root(path):
+    """The `projects/<project>/memory` dir of a Claude config dir (~/.claude*, or
+    $CLAUDE_CONFIG_DIR) that is or holds `path`, else None. Each base is also tried with
+    its symlinks resolved, so a realpath'd `path` matches too."""
     home = os.path.expanduser("~")
-    if _under(path, home):
-        parts = os.path.relpath(path, home).split(os.sep)
-        if parts[0].startswith(".claude"):
-            bases.append(os.path.join(home, parts[0]))
+    bases = []
+    for h in {home, os.path.realpath(home)}:
+        if _under(path, h):
+            first = os.path.relpath(path, h).split(os.sep)[0]
+            if first.startswith(".claude"):
+                bases.append(os.path.join(h, first))
     if os.environ.get("CLAUDE_CONFIG_DIR"):
-        bases.append(os.path.normpath(os.environ["CLAUDE_CONFIG_DIR"]))
+        config = os.path.normpath(os.environ["CLAUDE_CONFIG_DIR"])
+        bases += [config, os.path.realpath(config)]
     for base in bases:
         if _under(path, base):
             parts = os.path.relpath(path, base).split(os.sep)
-            if len(parts) >= 4 and parts[0] == "projects" and parts[2] == "memory":
-                return True
-    return False
+            if len(parts) >= 3 and parts[0] == "projects" and parts[2] == "memory":
+                return os.path.join(base, *parts[:3])
+    return None
 
 
 def _write_roots():
@@ -249,21 +255,39 @@ def _write_roots():
 
 
 def _write_allowed(file_path):
+    """A handoff-shaped file (HANDOFF_SUFFIXES) in a memory dir or a write root, with no
+    hidden component below that root and no `.git` component anywhere, so no git
+    metadata (HEAD, config, objects/, refs/, a .git file or dir) can be planted."""
     if not isinstance(file_path, str) or not file_path:
         return False
     path = os.path.normpath(os.path.expanduser(file_path))
     if not os.path.isabs(path):
         return False
-    return _memory_file(path) or any(_under(path, r) for r in _write_roots())
+    roots = [_memory_root(path)] + _write_roots()
+    if not path.endswith(HANDOFF_SUFFIXES) or \
+            any(p.lower() == ".git" for p in path.split(os.sep)):
+        return False
+    return any(root and _under(path, root) and not any(
+        p.startswith(".") for p in os.path.relpath(path, root).split(os.sep))
+        for root in roots)
+
+
+def _in_write_root(path):
+    """`path`, as given or with symlinks resolved, is or lies in a memory dir or a write
+    root: a place the handoff may write, so git must not run there."""
+    roots = _write_roots()
+    roots += [os.path.realpath(r) for r in roots]
+    return any(_memory_root(p) or any(_under(p, r) for r in roots)
+               for p in {os.path.normpath(path), os.path.realpath(path)})
 
 
 def _allowed_script(word):
-    path = os.path.normpath(os.path.expanduser(word))
-    if not os.path.isabs(path):
+    """`word` is, exactly, the normalized absolute path of a script listed in SCRIPTS_ENV."""
+    if not os.path.isabs(word) or os.path.normpath(word) != word:
         return False
     for s in os.environ.get(SCRIPTS_ENV, "").split(os.pathsep):
         s = os.path.expanduser(s.strip())
-        if s and os.path.isabs(s) and os.path.normpath(s) == path:
+        if s and os.path.isabs(s) and os.path.normpath(s) == word:
             return True
     return False
 
@@ -288,14 +312,14 @@ def _git_arg_denied(word, push):
 
 def _git_words_denied(words, message_ok):
     """A word that is not plain (RE_GIT_WORD), or a denied argument. With `message_ok`,
-    the word after -m/--message, or a --message= word, is free text without
-    MESSAGE_DENIED_CHARS that is not a denied argument."""
+    the word after -m/--message, or a --message= word, is free text that must not itself
+    be a denied argument."""
     push = words[0] == "push"
     message_next = False
     for w in words[1:]:
         if message_next or (message_ok and w.startswith("--message=")):
             message_next = False
-            if MESSAGE_DENIED_CHARS & set(w) or _git_arg_denied(w, push):
+            if _git_arg_denied(w, push):
                 return True
             continue
         if not RE_GIT_WORD.match(w) or _git_arg_denied(w, push):
@@ -304,38 +328,80 @@ def _git_words_denied(words, message_ok):
     return False
 
 
-def _bash_allowed(cmd):
-    """`:` alone, or ONE simple command: git status/diff/log/add/commit/push/stash
-    (optionally `git -C <dir> ...`) of plain words (_git_words_denied) with no
-    file-writing, program-running, config or remote-ref-overwriting argument, or
-    `python3 -I <script listed in SCRIPTS_ENV> <args>`. No operators, redirects,
-    substitutions or newlines; a `#` is a literal."""
-    if not isinstance(cmd, str):
+def shell_words(cmd):
+    """The words of `cmd` if bash, zsh and POSIX shlex all read it the same way, else None.
+
+    Outside single quotes only UNQUOTED_CHARS and the space between words may appear. A
+    single-quoted span is literal in all three and may hold anything but a control
+    character. Refused too: `''` (zsh's RC_QUOTES reads it as a quote character), a word
+    that starts with `=` (zsh expands `=cmd` to a path), and an unquoted `~` that bash or
+    zsh would expand other than as `~` or `~/...` at a word start, which becomes $HOME
+    here as it does in the shell."""
+    if not isinstance(cmd, str) or "''" in cmd:
+        return None
+    words, word, i = [], None, 0
+    while i < len(cmd):
+        c = cmd[i]
+        if c == " ":
+            if word is not None:
+                words.append("".join(word))
+                word = None
+            i += 1
+            continue
+        if word is None:
+            word = []
+            if c == "=":
+                return None
+            if c == "~":
+                if cmd[i + 1:i + 2] not in ("", "/", " "):
+                    return None  # ~user, ~+, ~-, ~1, ~'x'
+                word.append(os.path.expanduser("~"))
+                i += 1
+                continue
+        if c == "'":
+            end = cmd.find("'", i + 1)
+            if end < 0:
+                return None
+            span = cmd[i + 1:end]
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in span):
+                return None
+            word.append(span)
+            i = end + 1
+            continue
+        if c not in UNQUOTED_CHARS or (c == "~" and cmd[i - 1] in "=:"):
+            return None  # bash expands `~` after `=` or `:` in an assignment-shaped word
+        word.append(c)
+        i += 1
+    if word is not None:
+        words.append("".join(word))
+    return words
+
+
+def _bash_allowed(cmd, cwd):
+    """`:` alone, or ONE simple command whose words shell_words() reads: git
+    status/diff/log/add/commit/push/stash (optionally `git -C <dir> ...`), run outside
+    every memory dir and write root, with no file-writing, program-running, config or
+    remote-ref-overwriting argument (_git_words_denied), or `python3 -I <script listed
+    in SCRIPTS_ENV> <args>`."""
+    words = shell_words(cmd)
+    if not words:
         return False
-    cmd = cmd.strip()
-    if cmd == ":":
+    if words == [":"]:
         return True
-    if "\n" in cmd or "\r" in cmd or "`" in cmd or "$(" in cmd:
-        return False
-    try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        lex.commenters = ""  # bash's `#` starts a comment only at a word start
-        words = list(lex)
-    except ValueError:
-        return False
-    if any(w and set(w) <= SHELL_OPERATOR_CHARS for w in words):
-        return False
     if len(words) >= 3 and words[:2] == ["python3", "-I"]:
         return _allowed_script(words[2])
-    if words[:1] != ["git"]:
+    if words[0] != "git":
         return False
-    rest = words[1:]
+    rest, gitdir = words[1:], ""
     if len(rest) >= 2 and rest[0] == "-C":
         if not RE_GIT_WORD.match(rest[1]):
             return False
-        rest = rest[2:]
+        gitdir, rest = rest[1], rest[2:]
     if not rest or rest[0] not in GIT_SUBCOMMANDS:
+        return False
+    # A memory dir or write root can hold files the handoff wrote; git there could read
+    # planted repo metadata (core.fsmonitor runs a program).
+    if _in_write_root(os.path.join(cwd, gitdir)):
         return False
     # -m takes a message on commit and stash push/save, and on a bare `git stash [-<opt>]`,
     # which git runs as push. stash list/show hand -m to log/diff, where it takes none.
@@ -344,7 +410,7 @@ def _bash_allowed(cmd):
     return not _git_words_denied(rest, message_ok)
 
 
-def handoff_allowed(tool, tool_input):
+def handoff_allowed(tool, tool_input, cwd):
     if tool in READ_TOOLS:
         return True
     if isinstance(tool, str) and tool.startswith(T3_PREFIX):
@@ -352,7 +418,7 @@ def handoff_allowed(tool, tool_input):
     if tool in WRITE_TOOLS:
         return _write_allowed(tool_input.get("file_path"))
     if tool == "Bash":
-        return _bash_allowed(tool_input.get("command"))
+        return _bash_allowed(tool_input.get("command"), cwd)
     return False
 
 
@@ -371,8 +437,9 @@ def deny_reason(ctx, model, ceiling):
                      for k in sorted(HANDOFF, key=lambda k: k != kind))
     return (f"BLOCKED by {GATE}: context {ctx:,} tokens is at or past the {ceiling:,} "
             f"ceiling for {model or 'an unknown model'}. Only handoff tools run now: "
-            f"Read/Grep/Glob/Skill, memory and handoff writes, git status/diff/log/add/"
-            f"commit/push/stash, scripts listed in {SCRIPTS_ENV}, and T3 thread tools. "
+            f"Read/Grep/Glob/Skill, .md/.json memory and handoff writes, git status/diff/"
+            f"log/add/commit/push/stash outside those dirs, scripts listed in "
+            f"{SCRIPTS_ENV}, and T3 thread tools. "
             f"Hand off now; this looks like {SESSION_NAMES[kind]}. {paths} "
             f"Off switch: relaunch with {OFF_ENV}=off.")
 
@@ -484,7 +551,10 @@ def main():
     if event == "PreToolUse" and ctx >= ceiling:
         tool = payload.get("tool_name")
         tool_input = payload.get("tool_input")
-        if handoff_allowed(tool, tool_input if isinstance(tool_input, dict) else {}):
+        cwd = payload.get("cwd")
+        if not isinstance(cwd, str) or not os.path.isabs(cwd):
+            cwd = os.getcwd()
+        if handoff_allowed(tool, tool_input if isinstance(tool_input, dict) else {}, cwd):
             sys.exit(0)
         deny(deny_reason(ctx, model, ceiling))
     sys.exit(0)

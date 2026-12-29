@@ -4,8 +4,10 @@ at its ceiling.
 Runs the hook as a subprocess with a hook payload on stdin, exactly as Claude Code does,
 and reads its stdout. The context size comes from a fixture transcript's usage records.
 """
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -391,9 +393,7 @@ class TestHandoffAllowlist(Base):
         for cmd in ("git diff ${IFS}--output=X", "git diff $'--output=X'",
                     "git diff {--output=X,}", "git push {--force,} origin main",
                     "git diff ?-output=X", "git diff *", "git log [-]-output=X",
-                    "git -C $HOME status", "git -C {/a,/b} status",
-                    "git commit -m '$(rm -rf x)'", "git commit -m 'a `id` b'",
-                    "git commit -m 'pick {a,b}'", "git commit --message='$HOME'",
+                    "git -C $HOME status", "git -C {/a,/b} status", "git diff ?-output",
                     "git log -m '{--output=X,}'", "git commit -a ${IFS}--output=X",
                     "git stash list -m '--output=/tmp/q'"):
             self.denied("Bash", {"command": cmd})
@@ -439,6 +439,107 @@ class TestHandoffAllowlist(Base):
                     "python3 -I x.py", f"python -I {hub} a"):
             self.denied("Bash", {"command": cmd}, env_extra=env)
         self.denied("Bash", {"command": f"python3 -I {hub} a"})  # nothing listed
+
+    def test_bash_raw_command_outside_the_shared_grammar_is_denied(self):
+        # Each of these is read differently by bash/zsh and shlex, or expands in the shell.
+        hub = os.path.join(self.home, "vault", "hub.py")
+        env = {"CLAUDE_CONTEXT_BUDGET_SCRIPTS": hub}
+        for arg in ("$'x\\' '; touch /tmp/X; ' $'\\' 'y'", '"$HOME"', "${IFS}x", "$(id)",
+                    "`id`", '"double quoted"', "a\\ b", "a\\;id", "x # c", "x#c", "'a",
+                    "a'", "x!y", "''", "'a''b'", "=python3", "~root/x", "~+/x", "~-",
+                    "~'x'", "a=~/x", "a:~/x", "x\ty", "'a\nb'", "'a\x00b'", "a\u00a0b",
+                    "é", "*", "?", "[a]", "{a,b}", "x;", "x|y", "x&", "<x", ">x", "(x)"):
+            self.denied("Bash", {"command": f"python3 -I {hub} {arg}"}, env_extra=env)
+        for cmd in (f"python3 -I '{hub}/../hub.py' a", f"python3 -I {hub}/ a",
+                    f"python3 -I '~{hub[len(self.home):]}' a"):
+            self.denied("Bash", {"command": cmd}, env_extra=env)
+
+    def test_bash_single_quoted_text_is_literal(self):
+        hub = os.path.join(self.home, "vault", "hub.py")
+        env = {"CLAUDE_CONTEXT_BUDGET_SCRIPTS": hub}
+        for cmd in ("git commit -m 'fix(crew-gates): wip handoff; with semicolon'",
+                    "git stash push -m 'wip a'", "git commit -m '$(rm -rf x)'",
+                    "git commit -m 'a `id` b'", "git commit -m 'pick {a,b} *'",
+                    "git commit --message='$HOME'",
+                    "git -C ~/repo diff HEAD~1 -- a/b.py", "git -C ~ status",
+                    f"python3 -I {hub} plain-arg 'quoted arg with spaces'",
+                    f"python3 -I {hub} --vault ~/v 'H.md' '- 2026-12-29 — [[a|b]] $x'"):
+            self.allowed("Bash", {"command": cmd}, env_extra=env)
+
+    def test_bash_words_match_what_bash_and_zsh_pass(self):
+        # The gate's words are the shell's words for every command it reads.
+        gate = load_gate()
+        hub = os.path.join(os.path.expanduser("~"), "vault", "hub.py")
+        shells = [s for s in ("bash", "zsh") if shutil.which(s)]
+        self.assertIn("bash", shells)
+        for cmd in ("git commit -m 'fix(crew-gates): wip handoff; with semicolon'",
+                    "git commit -m '$(id) `id` ${IFS} {a,b} * ? [x] ! # \\ \" ~'",
+                    "git -C ~/repo diff HEAD~1 HEAD^ -- a/b.py", "git -C ~ log --format=%h@%an",
+                    "git stash push -m 'wip a'", "git commit --message='two  spaces'",
+                    f"python3 -I {hub} plain-arg 'quoted arg with spaces' x'y z'w",
+                    "  git   status  ", "git log a=b c:d e,f +g %h"):
+            words = gate.shell_words(cmd)
+            self.assertIsNotNone(words, cmd)
+            for sh in shells:
+                out = subprocess.run([sh, "-c", "set -- " + cmd + "; printf '%s\\0' \"$@\""],
+                                     capture_output=True, text=True, timeout=30,
+                                     env=dict(os.environ, HOME=os.path.expanduser("~")))
+                self.assertEqual(out.stdout.split("\0")[:-1], words, (sh, cmd, out.stderr))
+
+    def test_ceiling_writes_are_handoff_shaped(self):
+        memory = os.path.join(self.config, "projects", "-p", "memory")
+        sessions = os.path.join(self.home, "vault", "Notes", "Sessions")
+        env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": sessions}
+        for p in (os.path.join(memory, "resume.md"), os.path.join(memory, "state.json"),
+                  os.path.join(self.handoffs, "slug.md"),
+                  os.path.join(sessions, "2026-12-29 slug", "2026-12-29 slug.md")):
+            for tool in ("Write", "Edit", "MultiEdit"):
+                self.allowed(tool, {"file_path": p}, env_extra=env)
+        for root in (memory, self.handoffs, sessions):
+            for rel in ("HEAD", "config", "packed-refs", "commondir", "gitdir", "x.py",
+                        "x.md.sh", "x.MD", ".git", ".gitattributes", ".mcp.json",
+                        ".git/HEAD.md", ".git/x.json", ".GIT/x.md", ".claude/settings.json",
+                        ".hidden/x.md", "notes/objects/.keep", "notes/refs/heads/main",
+                        "notes/objects/x.md/.."):
+                self.denied("Write", {"file_path": os.path.join(root, rel)}, env_extra=env)
+        self.denied("Write", {"file_path": memory + ".md"}, env_extra=env)
+        self.denied("Write", {"file_path": memory}, env_extra=env)
+
+    def test_must1_planted_git_metadata_never_runs(self):
+        # The probe chains: plant git metadata (core.fsmonitor runs a program) in a
+        # memory dir, then run git there. Every step stops at the gate.
+        memory = os.path.join(self.home, ".claude", "projects", "-p", "memory")
+        sessions = os.path.join(self.home, "vault", "Sessions")
+        env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": sessions}
+        for root in (memory, sessions, self.handoffs):
+            for rel in (".git/HEAD", ".git/config", ".git/objects/.keep", ".git/refs/.keep",
+                        "notes/HEAD", "notes/config", "notes/objects/.keep",
+                        "notes/refs/.keep"):
+                self.denied("Write", {"file_path": os.path.join(root, rel)}, env_extra=env)
+            os.makedirs(os.path.join(root, "notes"))
+            for cmd, cwd in ((f"git -C {root} status", self.td.name),
+                             (f"git -C {root}/notes status", self.td.name),
+                             (f"git -C {root}/notes/.. diff", self.td.name),
+                             ("git status", root), ("git -C notes status", root),
+                             ("git -C . log", os.path.join(root, "notes")),
+                             ("git -C .. status", os.path.join(root, "notes"))):
+                self.denied("Bash", {"command": cmd}, env_extra=env, cwd=cwd)
+        self.denied("Bash", {"command": "git -C ~/.claude/projects/-p/memory status"})
+        link = os.path.join(self.td.name, "link")
+        os.symlink(memory, link)
+        self.denied("Bash", {"command": f"git -C {link} status"})
+        self.denied("Bash", {"command": "git status"}, cwd=link)
+        # Outside every write root git still runs.
+        for cmd, cwd in (("git status", self.td.name),
+                         (f"git -C {os.path.dirname(memory)} status", self.td.name)):
+            self.allowed("Bash", {"command": cmd}, env_extra=env, cwd=cwd)
+
+
+def load_gate():
+    spec = importlib.util.spec_from_file_location("context_budget_gate", HOOK)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 class TestExemptions(Base):

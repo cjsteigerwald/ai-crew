@@ -573,26 +573,42 @@ prefixes match:
   `Glob`, `ToolSearch`, `TodoWrite`, `AskUserQuestion`, `Skill`; T3's `t3_thread_launch`,
   `t3_thread_update`, `t3_thread_configure`, `t3_thread_organize`, `t3_thread_read`,
   `t3_thread_send`, `t3_thread_list`, `t3_thread_wait`, `send_to_user`, `task_status`,
-  `task_cancel`; `Write`/`Edit`/`MultiEdit` into a `projects/<project>/memory/` dir of
-  `~/.claude*` or `$CLAUDE_CONFIG_DIR`, the crew config's `handoffs_dir` (default
+  `task_cancel`; `Write`/`Edit`/`MultiEdit` of a `.md` or `.json` file (lowercase
+  suffix) into a `projects/<project>/memory/` dir of `~/.claude*` or
+  `$CLAUDE_CONFIG_DIR`, the crew config's `handoffs_dir` (default
   `~/repos/work/handoffs`) and `delivery_dir`, or a dir in
-  `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS`; and Bash that is `:`, one simple `git
-  status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`), or `python3 -I
-  <script> <args>` for a script listed in `CLAUDE_CONTEXT_BUDGET_SCRIPTS`. The Bash
-  command has no `;`, `&`, `|`, redirect, `$(...)`, backtick or newline (a `#` is a
-  literal, as bash reads it mid-word). Every git word must match `[\w@%+=:,./~^-]+`, so
-  no quote, `$`, brace, glob or other expansion character reaches the shell; the one
-  exception is a message on `commit`, `stash push`, `stash save` or a bare `git stash`
-  whose next word is an option or absent (the word after `-m`, `-<flags>m` or
-  `--message`, or a `--message=` word), which may hold any text but `$`, a backtick or a
-  brace, and must not itself be a denied argument. `stash list` and `stash show` get no
-  exception: git passes their `-m` to `log` and `diff`, where it takes no value. Git is
-  denied `--output`, `--exec`, `--upload-pack`, `--receive-pack`,
-  `--config-env` and any abbreviation of them, any short option cluster with `c`, and on
-  push `-f`, `-d` (also in a cluster), `--force`, `--force-with-lease`, `--mirror`,
-  `--delete`, `--prune` (and their abbreviations), a `+<refspec>` and a `:<refspec>`;
-  a denied option attached as a value (`--message=--output=X`, `-m=--output=X`) is
-  denied too.
+  `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS`, with no path component below that dir starting
+  with `.` and no `.git` component anywhere (so no git metadata such as `HEAD`,
+  `config`, `objects/` or a `.git` file can be planted); and Bash that is `:`, one simple
+  `git status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`), or `python3 -I
+  <script> <args>` for a script listed in `CLAUDE_CONTEXT_BUDGET_SCRIPTS`, written as
+  the exact normalized absolute path or `~/...`.
+- **The Bash command is checked as raw text**, before it is split into words, against
+  a grammar that bash, zsh and POSIX shlex read the same way. Outside single quotes it
+  may hold only `A-Z a-z 0-9 _ @ % + = : , . / ~ ^ -` and the space between words.
+  Inside single quotes any character but a control character (newline, tab, NUL) is
+  literal. Everything else is denied: `"`, `\`, `$`, backtick, `;`, `|`, `&`, `<`,
+  `>`, `(`, `)`, `{`, `}`, `*`, `?`, `[`, `]`, `!`, `#`, tab, newline, any non-ASCII
+  character, an unbalanced `'`, and `''`. So the command has no `;`, operator,
+  redirect, substitution, variable, glob, brace or comment outside single quotes, and
+  nothing inside them expands. Also denied: a word that starts with `=` (zsh's `=cmd`),
+  and an unquoted `~` other than `~` or `~/...` at a word start, which expands to
+  `$HOME` as in the shell. The gate then judges the same words the shell passes on.
+- **git** must run outside every dir the handoff may write: `git -C <dir>` is denied
+  when `<dir>`, joined to the payload's `cwd` and taken as given or with symlinks
+  resolved, is or lies in a memory dir or one of the write dirs above, and so is a
+  plain `git ...` whose `cwd` is there. Every git word must match
+  `[\w@%+=:,./~^-]+`, except a message on `commit`, `stash push`, `stash save` or a bare
+  `git stash` whose next word is an option or absent (the word after `-m`, `-<flags>m`
+  or `--message`, or a `--message=` word). A message may hold any single-quoted text,
+  which reaches git as written, but must not itself be a denied argument. `stash list`
+  and `stash show` get no exception: git passes their `-m` to `log` and `diff`, where
+  it takes no value. Git is denied `--output`, `--exec`, `--upload-pack`,
+  `--receive-pack`, `--config-env` and any abbreviation of them, any short option
+  cluster with `c`, and on push `-f`, `-d` (also in a cluster), `--force`,
+  `--force-with-lease`, `--mirror`, `--delete`, `--prune` (and their abbreviations), a
+  `+<refspec>` and a `:<refspec>`; a denied option attached as a value
+  (`--message=--output=X`, `-m=--output=X`) is denied too.
 
 Recovery depends on the session, read from `T3CODE_THREAD_ID`. The warning names the
 one path that fits; the deny message lists all three, the fitting one first:
@@ -609,8 +625,8 @@ Environment:
 | Variable | Effect |
 |---|---|
 | `CLAUDE_CONTEXT_BUDGET_GATE=off` | Turns the gate off. |
-| `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS` | Extra dirs the handoff may write at the ceiling, `os.pathsep`-separated, `~` allowed (for example a notes vault's session folder). |
-| `CLAUDE_CONTEXT_BUDGET_SCRIPTS` | Absolute script paths, `os.pathsep`-separated, `~` allowed, that may run at the ceiling as `python3 -I <path> <args>`. The command's path may also use `~`; both sides are expanded before the exact comparison. |
+| `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS` | Extra dirs the handoff may write at the ceiling, `os.pathsep`-separated, `~` allowed (for example a notes vault's session folder). Only `.md` and `.json` files with no hidden path component, and git is denied inside them. |
+| `CLAUDE_CONTEXT_BUDGET_SCRIPTS` | Absolute script paths, `os.pathsep`-separated, `~` allowed, that may run at the ceiling as `python3 -I <path> <args>`. The command's path may start with an unquoted `~/`, which expands to `$HOME`; the result must equal a listed path exactly, with no `.`, `..` or `//` segment. |
 
 `read-budget-gate.py` denies the third read-only call in a row and points to a dispatch,
 which this gate denies at the ceiling. So `read-budget-gate.py` calls this gate's
