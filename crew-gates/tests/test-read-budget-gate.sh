@@ -2,7 +2,7 @@
 # Overridable so a candidate copy can be tested WITHOUT installing it over the live hook.
 GATE="${GATE:-$(dirname "$0")/../hooks/read-budget-gate.py}"
 TD=$(mktemp -d); pass=0; fail=0
-unset CLAUDE_READ_BUDGET CLAUDE_READ_BUDGET_CALLS CLAUDE_READ_BUDGET_BYTES
+unset CLAUDE_READ_BUDGET CLAUDE_READ_BUDGET_CALLS CLAUDE_READ_BUDGET_BYTES CLAUDE_CONTEXT_BUDGET_GATE
 # A T3 delegate_task child is exempt by T3CODE_THREAD_ID; start outside one so the host
 # session cannot change any verdict below.
 unset T3CODE_THREAD_ID
@@ -836,5 +836,16 @@ if printf '%s' "$msg" | grep -qF 'BLOCKED by read-budget-gate: 3rd read-only cal
    && printf '%s' "$msg" | grep -qF 'CLAUDE_READ_BUDGET=off'; then
   echo "  PASS  run deny message"; pass=$((pass+1));
 else echo "  FAIL  run deny message: $msg"; fail=$((fail+1)); fi
+
+echo "== read run: lifted at the context ceiling (context-budget-gate.py over_ceiling) =="
+# At the ceiling context-budget-gate denies the run's recovery (a dispatch), so the
+# handoff's reads must not stall here. The newest usage record sets the context.
+ctxrec(){ # cache_read_input_tokens -> a main-chain Opus usage record
+  printf '{"type":"assistant","isSidechain":false,"message":{"id":"msg_%s","model":"claude-opus-5-5","role":"assistant","content":[],"usage":{"input_tokens":2,"cache_read_input_tokens":%s,"cache_creation_input_tokens":0,"output_tokens":10}}}' "$1" "$1"; }
+mk_fx rn2_ceil "[$U,$(srd n1),$(srd n2),$(ctxrec 310000)]"
+mk_fx rn2_band "[$U,$(srd n1),$(srd n2),$(ctxrec 250000)]"
+run "run: 3rd read allowed at the context ceiling"          0 "$(readbig rn2_ceil)"
+run "run: 3rd read denied below the ceiling"                2 "$(readbig rn2_band)"
+run "run: 3rd read denied when context-budget-gate is off"  2 "$(readbig rn2_ceil)" CLAUDE_CONTEXT_BUDGET_GATE=off
 
 echo; echo "RESULT: $pass passed, $fail failed"; rm -rf "$TD"; [ "$fail" = 0 ]

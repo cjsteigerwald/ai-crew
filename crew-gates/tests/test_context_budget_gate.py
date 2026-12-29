@@ -9,13 +9,20 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import uuid
 
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "hooks",
                     "context-budget-gate.py")
 OPUS, HAIKU55, SONNET45 = ("claude-opus-5-5", "us.anthropic.claude-haiku-5-5",
                            "claude-sonnet-4-5-20250929")
 T3 = "mcp__t3-code__"
+# T3CODE_THREAD_ID shapes seen on 2026-12-03 (test-read-budget-gate.sh, the same values).
+T3_THREAD = {"T3CODE_THREAD_ID": "mcp:launch:b4a913ba06e1"}
+T3_CHILD = {"T3CODE_THREAD_ID": "thread:delegated-task:command%3Amcp%3Ax%3Adelegate-task%3Ay"}
+COMPACT = {"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted",
+           "isSidechain": False, "compactMetadata": {"trigger": "manual", "preTokens": 400_000}}
 
 
 def usage_record(ctx, model, mid, sidechain=False):
@@ -62,15 +69,17 @@ class Base(unittest.TestCase):
 
     def run_hook(self, event, transcript, tool=None, tool_input=None, env_extra=None,
                  **fields):
+        # A fresh session per call unless the test names one: PostToolUse keeps a
+        # per-session record of the message it last warned for.
         payload = {"hook_event_name": event, "transcript_path": transcript,
-                   "session_id": "s", "cwd": self.td.name}
+                   "session_id": "s-" + uuid.uuid4().hex, "cwd": self.td.name}
         if tool is not None:
             payload["tool_name"] = tool
             payload["tool_input"] = tool_input or {}
         payload.update(fields)
         env = dict(os.environ)
         for k in ("CLAUDE_CONTEXT_BUDGET_GATE", "CLAUDE_CONTEXT_BUDGET_WRITE_DIRS",
-                  "CREW_CONFIG_FILE"):
+                  "CLAUDE_CONTEXT_BUDGET_SCRIPTS", "CREW_CONFIG_FILE", "T3CODE_THREAD_ID"):
             env.pop(k, None)
         env["HOME"] = self.home
         env["CLAUDE_CONFIG_DIR"] = self.config
@@ -105,13 +114,27 @@ class TestBudgets(Base):
 
     def test_warn_band_warns_on_prompt_and_allows_tools(self):
         t = self.transcript(250_000)
-        text = self.assertWarned(self.run_hook("UserPromptSubmit", t), "UserPromptSubmit")
-        for want in ("250,000", "200,000", "Finish the current pass", "vault-capture",
+        text = self.assertWarned(self.run_hook("UserPromptSubmit", t, env_extra=T3_THREAD),
+                                 "UserPromptSubmit")
+        for want in ("250,000", "200,000", "Finish the current pass", "resume memory",
                      "t3_thread_launch"):
             self.assertIn(want, text)
-        self.assertLess(len(text.split()), 80)
+        self.assertLess(len(text.split()), 60)
         self.assertIsNone(self.pre(t, "Bash", {"command": "rm -rf build"}))
         self.assertIsNone(self.pre(t, "Agent", {"prompt": "x"}))
+
+    def test_warning_names_the_recovery_for_this_session_kind(self):
+        t = self.transcript(250_000)
+        warn = lambda env: self.assertWarned(
+            self.run_hook("UserPromptSubmit", t, env_extra=env), "UserPromptSubmit")
+        child = warn(T3_CHILD)
+        self.assertIn("final reply to the parent and stop", child)
+        self.assertNotIn("t3_thread_launch", child)
+        terminal = warn({})
+        self.assertIn("tell the user to start a new session", terminal)
+        self.assertNotIn("t3_thread_launch", terminal)
+        for text in (child, terminal):
+            self.assertLess(len(text.split()), 60)
 
     def test_post_tool_use_warns_on_entering_band_and_each_step(self):
         post = lambda t: self.run_hook("PostToolUse", t, "Bash", {"command": "ls"})
@@ -121,10 +144,36 @@ class TestBudgets(Base):
         self.assertIsNone(post(self.transcript(251_000, 259_000)))
         self.assertIsNone(post(self.transcript(305_000, 310_000)))
 
+    def test_post_tool_use_warns_when_one_call_crosses_trigger_and_ceiling(self):
+        post = lambda t: self.run_hook("PostToolUse", t, "Bash", {"command": "ls"})
+        text = self.assertWarned(post(self.transcript(195_000, 305_000)), "PostToolUse")
+        self.assertIn("300,000 ceiling", text)
+        text = self.assertWarned(post(self.transcript(99_000, 101_000, model=HAIKU55)),
+                                 "PostToolUse")
+        self.assertIn("100,000 ceiling", text)
+        # Already past the trigger and over the ceiling: PreToolUse carries the reason.
+        self.assertIsNone(post(self.transcript(290_000, 305_000)))
+
+    def test_post_tool_use_warns_once_per_assistant_message(self):
+        # Parallel calls of one assistant message each fire PostToolUse.
+        t = self.transcript(190_000, 205_000)
+        post = lambda sid: self.run_hook("PostToolUse", t, "Bash", {"command": "ls"},
+                                         session_id=sid)
+        self.assertWarned(post("a"), "PostToolUse")
+        self.assertIsNone(post("a"))
+        self.assertIsNone(post("a"))
+        self.assertWarned(post("b"), "PostToolUse")  # another session warns on its own
+        # The next message that crosses a step warns again in the same session.
+        t2 = self.transcript(190_000, 205_000, 212_000)
+        self.assertWarned(self.run_hook("PostToolUse", t2, "Bash", {"command": "ls"},
+                                        session_id="a"), "PostToolUse")
+
     def test_ceiling_blocks_a_tool_outside_the_handoff_set(self):
         t = self.transcript(300_000)
         reason = self.assertDenied(self.pre(t, "Bash", {"command": "rm -rf build"}))
-        for want in ("300,000", "ceiling", "t3_thread_launch",
+        for want in ("300,000", "ceiling", "t3_thread_launch", "resume memory",
+                     "final reply to the parent and stop",
+                     "tell the user to start a new session", "a terminal session",
                      "CLAUDE_CONTEXT_BUDGET_GATE=off"):
             self.assertIn(want, reason)
         for tool, inp in (("Agent", {"prompt": "x"}), (T3 + "delegate_task", {}),
@@ -162,6 +211,48 @@ class TestBudgets(Base):
             self.assertDenied(self.pre(self.transcript(300_000, model=model), "Bash",
                                        {"command": "make"}))
 
+    def test_deny_reason_leads_with_this_session_kind(self):
+        t = self.transcript(300_000)
+        for env, first in ((T3_THREAD, "t3_thread_launch"),
+                           (T3_CHILD, "final reply to the parent"),
+                           ({}, "tell the user to start a new session")):
+            reason = self.assertDenied(self.pre(t, "Bash", {"command": "make"},
+                                                env_extra=env))
+            paths = reason.split("Hand off now", 1)[1]
+            firsts = [paths.find(w) for w in ("t3_thread_launch", "final reply to the parent",
+                                              "tell the user to start a new session")]
+            self.assertEqual(paths.find(first), min(firsts), (env, reason))
+
+    def test_usage_without_a_numeric_counter_is_skipped(self):
+        for bad in ({}, {"input_tokens": None, "output_tokens": "9"}):
+            rec = {"type": "assistant", "message": {"id": "msg_x", "model": OPUS,
+                                                    "content": [], "usage": bad}}
+            t = self.transcript(310_000, extra=[rec])
+            self.assertDenied(self.pre(t, "Bash", {"command": "make"}))
+
+    def test_compact_boundary_ends_the_scan(self):
+        # Right after /compact no assistant record follows the boundary yet: the
+        # pre-compaction count must not block. One after it is measured as usual.
+        t = self.transcript(400_000, extra=[COMPACT])
+        self.assertIsNone(self.pre(t, "Bash", {"command": "make"}))
+        self.assertIsNone(self.run_hook("UserPromptSubmit", t))
+        t = self.transcript(400_000, extra=[COMPACT, usage_record(310_000, OPUS, "after")])
+        self.assertDenied(self.pre(t, "Bash", {"command": "make"}))
+        # A sidechain boundary is not this session's compaction.
+        side = dict(COMPACT, isSidechain=True)
+        self.assertDenied(self.pre(self.transcript(400_000, extra=[side]), "Bash",
+                                   {"command": "make"}))
+
+    def test_huge_trailing_record_scans_in_linear_time(self):
+        # A 32 MiB record after the usage record (one big tool result).
+        t = self.transcript(310_000)
+        with open(t, "a") as fh:
+            fh.write(json.dumps({"type": "user", "message": {
+                "role": "user", "content": "x" * (32 << 20)}}) + "\n")
+        start = time.monotonic()
+        self.assertDenied(self.pre(t, "Bash", {"command": "make"}))
+        self.assertLess(time.monotonic() - start, 1.0)
+
     def test_newest_main_chain_message_counts(self):
         # A newer sidechain record and a harness <synthetic> record are not the session's
         # context; a /compact drop to a small newest record lifts the block.
@@ -185,12 +276,15 @@ class TestHandoffAllowlist(Base):
         self.assertDenied(self.pre(self.t, tool, inp, **kw))
 
     def test_read_and_bookkeeping_tools(self):
-        for tool in ("Read", "Grep", "Glob", "ToolSearch", "TodoWrite", "AskUserQuestion"):
+        for tool in ("Read", "Grep", "Glob", "ToolSearch", "TodoWrite", "AskUserQuestion",
+                     "Skill"):
             self.allowed(tool, {})
 
     def test_t3_thread_tools(self):
+        # t3_thread_send/list/wait: a coordinator's resume protocol re-points its children.
         for name in ("t3_thread_launch", "t3_thread_update", "t3_thread_configure",
-                     "t3_thread_organize", "t3_thread_read", "send_to_user",
+                     "t3_thread_organize", "t3_thread_read", "t3_thread_send",
+                     "t3_thread_list", "t3_thread_wait", "send_to_user",
                      "task_status", "task_cancel"):
             self.allowed(T3 + name)
         self.denied(T3 + "t3_thread_launch_x")
@@ -227,14 +321,51 @@ class TestHandoffAllowlist(Base):
     def test_bash_handoff_commands(self):
         for cmd in (":", "  :  ", "git status", "git diff --stat", "git log --oneline -3",
                     "git add -A", "git commit -m 'wip; handoff && more'", "git push -u origin b",
-                    "git stash", "git -C /repo status", "sqlite3 -readonly db.sqlite 'select 1'"):
+                    "git stash", "git -C /repo status", "git log --oneline --format=%h",
+                    "git commit -m 'issue #12 fixed'", "git push origin b",
+                    "git push --set-upstream origin b", "git diff --stat --cached"):
             self.allowed("Bash", {"command": cmd})
         for cmd in ("git status; rm -rf x", "git status && make", "git diff > out.txt",
                     "git log | tee f", "git statusx", "git checkout main", "git log $(rm x)",
                     "git log `rm x`", "git status\nrm x", "sqlite3 db 'delete from t'",
                     "cd /repo && git status", "rm -rf build", "git -C /repo reset --hard",
-                    "git commit -m 'unterminated"):
+                    "git commit -m 'unterminated",
+                    # a mid-word `#` is not a bash comment
+                    "git status a#;touch /tmp/x", "git log a#|sh", "git status a#&&rm -rf ~/x",
+                    # sqlite3 dot-commands run shell commands and write files
+                    "sqlite3 -readonly db.sqlite 'select 1'",
+                    "sqlite3 -readonly db '.shell touch /tmp/x'",
+                    "sqlite3 -readonly -cmd '.system id' db"):
             self.denied("Bash", {"command": cmd})
+
+    def test_bash_git_argument_escapes(self):
+        for cmd in ("git diff --output /tmp/x", "git diff --output=/tmp/x",
+                    "git log --outp=/tmp/x", "git log -p --output=x",
+                    "git -c core.pager=sh status", "git -C /r -c alias.x=!sh status",
+                    "git diff -c", "git log -cp",
+                    "git push --exec=/tmp/x origin b", "git push --upload-pack=x origin b",
+                    "git push --receive-pack=x origin b", "git push --receive-p=x origin b",
+                    "git push -f origin b", "git push -uf origin b", "git push --force",
+                    "git push --force-with-lease origin b",
+                    "git push --force-with-lease=b:abc origin b", "git push --forc origin b",
+                    "git push origin +b", "git status --config-env=core.pager=X"):
+            self.denied("Bash", {"command": cmd})
+
+    def test_bash_listed_scripts(self):
+        hub = os.path.join(self.home, "vault", "scheduler", "hub_append.py")
+        env = {"CLAUDE_CONTEXT_BUDGET_SCRIPTS": "/opt/x.py" + os.pathsep + hub}
+        for cmd in (f"python3 -I {hub} --vault /v 'Hub.md' '- 2026-12-29 [[a|b]]'",
+                    "python3 -I ~/vault/scheduler/hub_append.py --vault ~/v 'H.md' 'line'",
+                    "python3 -I '/opt/x.py'"):
+            self.allowed("Bash", {"command": cmd}, env_extra=env)
+        env_tilde = {"CLAUDE_CONTEXT_BUDGET_SCRIPTS": "~/vault/scheduler/hub_append.py"}
+        self.allowed("Bash", {"command": f"python3 -I {hub} a"}, env_extra=env_tilde)
+        for cmd in (f"python3 {hub} a", f"python3 -I {hub}x a", f"python3 -I {hub} a; id",
+                    f"python3 -I {hub} a > /tmp/o", f"python3 -I {hub} $(id)",
+                    f"python3 -I {hub} a#;id", f"python3 -c 'import os' {hub}",
+                    "python3 -I x.py", f"python -I {hub} a"):
+            self.denied("Bash", {"command": cmd}, env_extra=env)
+        self.denied("Bash", {"command": f"python3 -I {hub} a"})  # nothing listed
 
 
 class TestExemptions(Base):
@@ -244,8 +375,11 @@ class TestExemptions(Base):
                                    agent_type="claude-crew:claude-scout"))
         self.assertIsNone(self.run_hook("PostToolUse", t, "Bash", {"command": "make"},
                                         agent_id="a1"))
-        sub = self.transcript(400_000, name="s/subagents/agent-a1.jsonl")
+        sub = self.transcript(400_000, name="p/s/subagents/agent-a1.jsonl")
         self.assertIsNone(self.pre(sub, "Bash", {"command": "make"}))
+        # `subagents` higher up the path is not a subagent transcript.
+        main = self.transcript(400_000, name="subagents/projects/p/s.jsonl")
+        self.assertDenied(self.pre(main, "Bash", {"command": "make"}))
         # agent_type alone is a main session started with a settings agent: still gated.
         self.assertDenied(self.pre(t, "Bash", {"command": "make"}, agent_type="custom"))
 

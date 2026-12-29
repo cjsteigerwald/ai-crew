@@ -280,11 +280,12 @@ def inactive(reason):
     sys.exit(1)  # non-blocking error: the call proceeds, the user sees it
 
 
-def _load_sibling():
+def _load_sibling(name="delegation-gate"):
     """Reuse delegation-gate.py's token regex and record helpers so the solo-token and
-    marker semantics cannot drift. Its main() is guarded by __name__, so exec is inert."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "delegation-gate.py")
-    spec = importlib.util.spec_from_file_location("delegation_gate", path)
+    marker semantics cannot drift, or context-budget-gate.py's ceiling check. Their main()
+    is guarded by __name__, so exec is inert."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py")
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -674,6 +675,10 @@ def main():
         allow("no transcript_path in payload")  # harness gave none: silent
     if not isinstance(transcript, str) or not os.path.isfile(transcript):
         inactive(f"transcript missing: {transcript!r}")
+    # At or past the context ceiling only the handoff may run, and context-budget-gate
+    # denies this gate's recovery (a dispatch), so the handoff's reads are not budgeted.
+    if _load_sibling("context-budget-gate").over_ceiling(transcript):
+        allow("context ceiling reached: handoff reads are not budgeted")
 
     dg = _load_sibling()
     _content = dg._content

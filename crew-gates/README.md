@@ -548,8 +548,12 @@ apply to them.
 
 The context is the newest main-chain assistant record's `input_tokens +
 cache_read_input_tokens + cache_creation_input_tokens + output_tokens`, read backward from
-the tail of the transcript (sidechain and `<synthetic>` records skipped). Its
-`message.model` picks the budget by substring, so gateway and Bedrock prefixes match:
+the tail of the transcript. Sidechain and `<synthetic>` records are skipped, and so is a
+record whose `usage` has no numeric counter. The scan stops at a `compact_boundary`
+system record, so after `/compact` the pre-compaction count no longer applies. The count
+lags one model call: tool results written since the newest assistant record are not in
+it yet. Its `message.model` picks the budget by substring, so gateway and Bedrock
+prefixes match:
 
 | Model id contains | Trigger | Ceiling |
 |---|---|---|
@@ -559,27 +563,57 @@ the tail of the transcript (sidechain and `<synthetic>` records skipped). Its
 
 - **Warn** (at or past the trigger): every user prompt gets a short note naming the
   count and the trigger: finish the current pass only, start no new pass, PR or fix
-  round, then write the handoff (vault-capture § Session mode, plus resume memory) and
-  `t3_thread_launch` the continuation. Below the ceiling, PostToolUse adds the same note
-  when the context enters the band or crosses a new 10,000-token step, so a long
-  autonomous turn hears it too.
+  round, then hand off. PostToolUse adds the same note when one call takes the context
+  across the trigger (even straight past the ceiling) or, below the ceiling, across a
+  new 10,000-token step. It warns at most once per assistant message id; the last
+  warned id is kept in `<config-dir>/state/context-budget/<session>.json` (the
+  `read-budget-gate.py` ledger layout).
 - **Block** (at or past the ceiling): PreToolUse denies every tool except `Read`, `Grep`,
-  `Glob`, `ToolSearch`, `TodoWrite`, `AskUserQuestion`; T3's `t3_thread_launch`,
+  `Glob`, `ToolSearch`, `TodoWrite`, `AskUserQuestion`, `Skill`; T3's `t3_thread_launch`,
   `t3_thread_update`, `t3_thread_configure`, `t3_thread_organize`, `t3_thread_read`,
-  `send_to_user`, `task_status`, `task_cancel`; `Write`/`Edit`/`MultiEdit` into a
-  `projects/<project>/memory/` dir of `~/.claude*` or `$CLAUDE_CONFIG_DIR`, the crew
-  config's `handoffs_dir` (default `~/repos/work/handoffs`) and `delivery_dir`, or any dir
-  in `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS` (`os.pathsep`-separated, `~` allowed: put a notes
-  vault's session folder here); and Bash that is `:` or one simple `git
-  status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`) or `sqlite3 -readonly`
-  command, with no `;`, `&`, `|`, redirect, `$(...)`, backtick or newline.
+  `t3_thread_send`, `t3_thread_list`, `t3_thread_wait`, `send_to_user`, `task_status`,
+  `task_cancel`; `Write`/`Edit`/`MultiEdit` into a `projects/<project>/memory/` dir of
+  `~/.claude*` or `$CLAUDE_CONFIG_DIR`, the crew config's `handoffs_dir` (default
+  `~/repos/work/handoffs`) and `delivery_dir`, or a dir in
+  `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS`; and Bash that is `:`, one simple `git
+  status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`), or `python3 -I
+  <script> <args>` for a script listed in `CLAUDE_CONTEXT_BUDGET_SCRIPTS`. The Bash
+  command has no `;`, `&`, `|`, redirect, `$(...)`, backtick or newline (a `#` is a
+  literal, as bash reads it mid-word). Git is denied `--output`, `--exec`,
+  `--upload-pack`, `--receive-pack`, `--config-env` and any abbreviation of them, any
+  short option cluster with `c`, and on push `-f`, `--force`, `--force-with-lease` and a
+  `+<refspec>`.
+
+Recovery depends on the session, read from `T3CODE_THREAD_ID`. The warning names the
+one path that fits; the deny message lists all three, the fitting one first:
+
+- **T3 thread** (`T3CODE_THREAD_ID` set): write the handoff and resume memory, then
+  `t3_thread_launch` the continuation.
+- **T3 `delegate_task` child** (`T3CODE_THREAD_ID` starts with `thread:delegated-task:`):
+  put the handoff in the final reply to the parent and stop.
+- **Terminal session** (no `T3CODE_THREAD_ID`): write the handoff file, then tell the
+  user to start a new session from it.
+
+Environment:
+
+| Variable | Effect |
+|---|---|
+| `CLAUDE_CONTEXT_BUDGET_GATE=off` | Turns the gate off. |
+| `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS` | Extra dirs the handoff may write at the ceiling, `os.pathsep`-separated, `~` allowed (for example a notes vault's session folder). |
+| `CLAUDE_CONTEXT_BUDGET_SCRIPTS` | Absolute script paths, `os.pathsep`-separated, `~` allowed, that may run at the ceiling as `python3 -I <path> <args>`. The command's path may also use `~`; both sides are expanded before the exact comparison. |
+
+`read-budget-gate.py` denies the third read-only call in a row and points to a dispatch,
+which this gate denies at the ceiling. So `read-budget-gate.py` calls this gate's
+`over_ceiling()` and does not budget reads while the session is at or past its ceiling
+(unless this gate is off).
 
 A subagent's hooks receive the parent's `transcript_path`, so its own count is not
-readable there: a payload with a non-empty `agent_id`, or a `/subagents/` transcript
-path, is never warned or blocked. `agent_type` alone does not exempt (a main session
-started with a settings agent carries it). A T3 `delegate_task` child is its own session
-with its own transcript and is measured like any other. A missing transcript, or one
-with no usage yet, is a silent no-op; any other internal error prints
+readable there: a payload with a non-empty `agent_id`, or a transcript directly inside a
+`subagents/` dir (`projects/<project>/<session>/subagents/agent-<id>.jsonl`), is never
+warned or blocked. `agent_type` alone does not exempt (a main session started with a
+settings agent carries it). A T3 `delegate_task` child is its own session with its own
+transcript and is measured like any other. A missing transcript, or one with no usage
+yet, is a silent no-op; any other internal error prints
 `context-budget-gate: internal error, gate inactive` and lets the call through.
 
 ### T3 sessions

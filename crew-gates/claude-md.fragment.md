@@ -73,15 +73,20 @@ it. Neutral (neither count nor reset): all other Bash (writes, `git diff`/`git s
 live cloud reads, the `:` marker), memory-file reads, and all other tools.
 
 **Context budget (`context-budget-gate.py`):** the session's context is the newest
-main-chain usage record (input + cache read + cache creation + output tokens). Budgets by
-model: Haiku 5.5 100K/100K, the 4.5 models 130K/130K, every other model 200K trigger and
-300K ceiling. Past the trigger each prompt (and each 10K step during a turn) carries a
-warning: finish the current pass only, start no new pass/PR/fix round, then write the
-handoff and `t3_thread_launch` the continuation. At the ceiling every tool is denied
-except reads, memory/handoff writes (plus dirs in `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS`),
-simple git status/diff/log/add/commit/push/stash, `sqlite3 -readonly` and the T3 thread
-tools. Subagents are never gated by the parent's count. Off switch: relaunch with
-`CLAUDE_CONTEXT_BUDGET_GATE=off`.
+main-chain usage record (input + cache read + cache creation + output tokens), counted
+since the last `/compact`; it lags one model call. Budgets by model: Haiku 5.5 100K/100K,
+the 4.5 models 130K/130K, every other model 200K trigger and 300K ceiling. Past the
+trigger each prompt (and a call that crosses the trigger or a 10K step) carries a
+warning: finish the current pass only, start no new pass/PR/fix round, then hand off.
+In a T3 thread, write the handoff and resume memory, then `t3_thread_launch` the
+continuation; in a T3 `delegate_task` child, put the handoff in the final reply and stop;
+in a terminal session, write the handoff file and tell the user to start a new session
+from it. At the ceiling every tool is denied except reads, `Skill`, memory/handoff writes
+(plus dirs in `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS`), simple git
+status/diff/log/add/commit/push/stash (no force push), `python3 -I` on a script in
+`CLAUDE_CONTEXT_BUDGET_SCRIPTS`, and the T3 thread tools; read-budget-gate stops
+budgeting reads there. Subagents are never gated by the parent's count. Off switch:
+relaunch with `CLAUDE_CONTEXT_BUDGET_GATE=off`.
 
 ## Worker lane ladder
 
