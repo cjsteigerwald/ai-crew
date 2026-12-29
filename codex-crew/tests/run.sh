@@ -2980,17 +2980,21 @@ check_absent "high on gpt-5.6-terra warns about nothing" "$out" "rejected by"
 
 # --- Case 59b: the guard covers the GPT-6 Sol and Luna lanes -----------------
 # Sol and Luna are pinned to GPT-6, whose registry entries list no none/minimal
-# either. Without a row the agents' own default models slipped past the guard.
-for m in gpt-6-sol gpt-6-luna gpt-6.1-sol; do
+# either, and the gateway catalog lists neither for gpt-6.2-sol. Without a row
+# the agents' own default models slipped past the guard. The retired gpt-6-sol
+# still matches, so a stale pin keeps its warning.
+for m in gpt-6.2-sol gpt-6-sol gpt-6-luna gpt-6.1-sol; do
   out="$(run_effort adversarial-review --effort none --model "$m" "focus")" && rc=0 || rc=$?
   check "none on $m warns locally" 0 "rejected by GPT-6 Sol/Luna" "$rc" "$out"
   check "none on $m still dispatches" 0 "RENDERED Adversarial Review" "$rc" "$out"
 done
-out="$(run_effort adversarial-review --effort xhigh --model gpt-6-sol "focus")" && rc=0 || rc=$?
+out="$(run_effort adversarial-review --effort minimal --model gpt-6.2-sol "focus")" && rc=0 || rc=$?
+check "minimal on gpt-6.2-sol names the usable ladder" 0 "ladder on gpt-6.2-sol (and the retired gpt-6-sol) and gpt-6-luna is low|medium|high|xhigh" "$rc" "$out"
+out="$(run_effort adversarial-review --effort xhigh --model gpt-6.2-sol "focus")" && rc=0 || rc=$?
 if grep -q "RENDERED Adversarial Review" <<<"$out" && ! grep -q "rejected by" <<<"$out"; then
-  echo "PASS: xhigh on gpt-6-sol dispatches and warns about nothing"; pass=$((pass + 1))
+  echo "PASS: xhigh on gpt-6.2-sol dispatches and warns about nothing"; pass=$((pass + 1))
 else
-  echo "FAIL: xhigh on gpt-6-sol warned spuriously or did not dispatch (out: $out)"; fail=$((fail + 1))
+  echo "FAIL: xhigh on gpt-6.2-sol warned spuriously or did not dispatch (out: $out)"; fail=$((fail + 1))
 fi
 
 # Case 54z: reap must MERGE into a fresh read of state.json, never write back
@@ -4025,16 +4029,16 @@ check "lone cancelled job stays a failure" 1 "DONE cancelled" "$rc" "$out"
 # changes what every dispatch costs, so each launch line is asserted verbatim.
 check_contains "astra lane pins gpt-6.3-astra at medium" "$AGENT_DIR/codex-implementer-astra.md" \
   'crew-codex task --background --model gpt-6.3-astra --effort medium --write'
-check_contains "sol lane pins gpt-6-sol at xhigh" "$AGENT_DIR/codex-implementer-sol.md" \
-  'crew-codex task --background --model gpt-6-sol --effort xhigh --write'
+check_contains "sol lane pins gpt-6.2-sol at xhigh" "$AGENT_DIR/codex-implementer-sol.md" \
+  'crew-codex task --background --model gpt-6.2-sol --effort xhigh --write'
 check_contains "terra lane pins gpt-5.6-terra at xhigh" "$AGENT_DIR/codex-implementer-terra.md" \
   'crew-codex task --background --model gpt-5.6-terra --effort xhigh --write'
 check_contains "luna lane pins gpt-6-luna at xhigh" "$AGENT_DIR/codex-implementer-luna.md" \
   'crew-codex task --background --model gpt-6-luna --effort xhigh --write'
-check_contains "reviewer read-only task route pins gpt-6-sol at medium" "$AGENT_DIR/codex-reviewer.md" \
-  'crew-codex task --background --model gpt-6-sol --effort medium "<task text>"'
+check_contains "reviewer read-only task route pins gpt-6.2-sol at medium" "$AGENT_DIR/codex-reviewer.md" \
+  'crew-codex task --background --model gpt-6.2-sol --effort medium "<task text>"'
 check_contains "reviewer proof route writes only from the isolated checkout" "$AGENT_DIR/codex-reviewer.md" \
-  'cd <isolated review checkout> && crew-codex task --background --model gpt-6-sol --effort medium --write'
+  'cd <isolated review checkout> && crew-codex task --background --model gpt-6.2-sol --effort medium --write'
 check_contains "reviewer adversarial route defaults to medium" "$AGENT_DIR/codex-reviewer.md" \
   'if it names none, use `medium`'
 check_contains "astra lane tells the forwarder what to do with a clarifying question" \

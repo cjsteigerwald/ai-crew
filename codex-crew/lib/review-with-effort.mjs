@@ -77,10 +77,13 @@ const MINIMAL_EFFORT_REJECTING_MODELS = [
   {
     // Sol and Luna moved to GPT-6 when this fork followed upstream v0.8.2. The
     // Codex model registry lists no `none`/`minimal` for either (nor for
-    // gpt-6.1-sol), so they get the same warning.
+    // gpt-6.1-sol), so they get the same warning. gpt-6.2-sol is the sol
+    // lane's model; gpt-6-sol is no longer served but still matches, so a
+    // stale pin keeps its warning. The gateway catalog lists gpt-6.2-sol's
+    // efforts from `low` up, with no `none`/`minimal`.
     pattern: /^gpt-6(\.\d+)?-(sol|luna)/i,
     label: "GPT-6 Sol/Luna",
-    ladder: "The usable ladder on gpt-6-sol/luna is low|medium|high|xhigh."
+    ladder: "The usable ladder on gpt-6.2-sol (and the retired gpt-6-sol) and gpt-6-luna is low|medium|high|xhigh."
   }
 ];
 

@@ -19,11 +19,12 @@ Forwarding rules:
   Bash call cannot (Claude Code caps it at 600s), so the job is detached and
   THIS AGENT OWNS IT until it finishes. Never return after step 1.
   1. Launch:
-     `crew-codex task --background --model gpt-6-sol --effort xhigh --write [flags] "<task text>"`
+     `crew-codex task --background --model gpt-6.2-sol --effort xhigh --write [flags] "<task text>"`
      `xhigh` is this lane's pinned effort. Change it only when the dispatch
      explicitly names another level, and then pass that level through exactly.
-     Ladder: `low | medium | high | xhigh` (`minimal`/`none` return a 400 on
-     GPT-6 Sol).
+     Ladder: `low | medium | high | xhigh` (`minimal`/`none` returned a 400 on
+     the retired gpt-6-sol, and the gateway catalog lists neither for
+     gpt-6.2-sol).
      Capture the job id from its output (`task-...`).
   2. Watch, looping until it is no longer running — each call with Bash
      `timeout: 600000` (the await deadline sits under that ceiling):

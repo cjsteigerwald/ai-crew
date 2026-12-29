@@ -125,9 +125,9 @@ Flag crew-codex adds on top of the companion:
 
 Validator ceiling is xhigh — the registry's max/ultra tiers are refused here.
 Practical FLOOR on the gpt-5.6 family (sol/terra/luna), gpt-6.3-astra (and
-the retired gpt-6-astra) and gpt-6-sol/luna is low: those models return a 400
-on reasoning.effort for 'none' and 'minimal' (gpt-6.3-astra: the gateway
-catalog lists neither), so those two are accepted (other model families may take them) but warned
+the retired gpt-6-astra), gpt-6.2-sol (and the retired gpt-6-sol) and
+gpt-6-luna is low: those models return a 400 on reasoning.effort for 'none'
+and 'minimal' (gpt-6.3-astra, gpt-6.2-sol: the gateway catalog lists neither), so those two are accepted (other model families may take them) but warned
 about, and the job fails at the API rather than in the wrapper.
 
 EFFORT IS THE CALLER'S. The turn runs at exactly the --effort you pass; WITHOUT
