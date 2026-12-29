@@ -123,6 +123,7 @@ import uuid
 # is_read_shaped over ~/.claude/projects/*/*.jsonl.
 # T3CODE_THREAD_ID prefix of a T3 `delegate_task` child (see Rule 3 in main()).
 T3_DELEGATE_CHILD_PREFIX = "thread:delegated-task:"
+CONTEXT_BUDGET_OFF_ENV = "CLAUDE_CONTEXT_BUDGET_GATE"  # context-budget-gate.py OFF_ENV
 DEFAULT_CALLS = 8
 DEFAULT_BYTES = 35000
 SOLO_CALLS = 25
@@ -677,8 +678,16 @@ def main():
         inactive(f"transcript missing: {transcript!r}")
     # At or past the context ceiling only the handoff may run, and context-budget-gate
     # denies this gate's recovery (a dispatch), so the handoff's reads are not budgeted.
-    if _load_sibling("context-budget-gate").over_ceiling(transcript):
-        allow("context ceiling reached: handoff reads are not budgeted")
+    # A failed ceiling check keeps reads budgeted rather than turning this gate off.
+    if os.environ.get(CONTEXT_BUDGET_OFF_ENV, "").lower() != "off":
+        try:
+            at_ceiling = _load_sibling("context-budget-gate").over_ceiling(transcript)
+        except Exception as exc:
+            print(f"read-budget-gate: context ceiling check failed, reads stay budgeted: "
+                  f"{type(exc).__name__}: {exc}", file=sys.stderr)
+            at_ceiling = False
+        if at_ceiling:
+            allow("context ceiling reached: handoff reads are not budgeted")
 
     dg = _load_sibling()
     _content = dg._content

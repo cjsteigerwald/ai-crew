@@ -168,6 +168,35 @@ class TestBudgets(Base):
         self.assertWarned(self.run_hook("PostToolUse", t2, "Bash", {"command": "ls"},
                                         session_id="a"), "PostToolUse")
 
+    def test_post_tool_use_warns_on_first_message_over_trigger_after_a_model_switch(self):
+        # The previous message is judged against its own model's trigger.
+        post = lambda t: self.run_hook("PostToolUse", t, "Bash", {"command": "ls"})
+        for prev, cur in (((150_000, OPUS), (150_000, HAIKU55)),
+                          ((150_000, OPUS), (150_000, SONNET45)),
+                          ((90_000, HAIKU55), (205_000, OPUS)),
+                          ((150_000, HAIKU55), (205_000, OPUS)),
+                          ((120_000, SONNET45), (205_000, OPUS)),
+                          ((140_000, SONNET45), (205_000, OPUS))):
+            t = self.transcript(prev[0], model=prev[1],
+                                extra=[usage_record(cur[0], cur[1], "msg_new")])
+            self.assertWarned(post(t), "PostToolUse")
+
+    def test_post_tool_use_prunes_week_old_state_files(self):
+        state = os.path.join(self.config, "state", "context-budget")
+        os.makedirs(state)
+        old, fresh = os.path.join(state, "old.json"), os.path.join(state, "fresh.json")
+        for p in (old, fresh):
+            with open(p, "w") as fh:
+                fh.write('{"warned": "msg_x"}')
+        week_ago = time.time() - 8 * 86400
+        os.utime(old, (week_ago, week_ago))
+        self.assertWarned(self.run_hook("PostToolUse", self.transcript(190_000, 205_000),
+                                        "Bash", {"command": "ls"}, session_id="s1"),
+                          "PostToolUse")
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(fresh))
+        self.assertTrue(os.path.exists(os.path.join(state, "s1.json")))
+
     def test_ceiling_blocks_a_tool_outside_the_handoff_set(self):
         t = self.transcript(300_000)
         reason = self.assertDenied(self.pre(t, "Bash", {"command": "rm -rf build"}))
@@ -350,6 +379,35 @@ class TestHandoffAllowlist(Base):
                     "git push --force-with-lease=b:abc origin b", "git push --forc origin b",
                     "git push origin +b", "git status --config-env=core.pager=X"):
             self.denied("Bash", {"command": cmd})
+
+    def test_bash_git_shell_expansion_is_denied(self):
+        # bash and zsh expand these into --output=X or --force before git sees them.
+        for cmd in ("git diff ${IFS}--output=X", "git diff $'--output=X'",
+                    "git diff {--output=X,}", "git push {--force,} origin main",
+                    "git diff ?-output=X", "git diff *", "git log [-]-output=X",
+                    "git -C $HOME status", "git -C {/a,/b} status",
+                    "git commit -m '$(rm -rf x)'", "git commit -m 'a `id` b'",
+                    "git commit -m 'pick {a,b}'", "git commit --message='$HOME'",
+                    "git log -m '{--output=X,}'", "git commit -a ${IFS}--output=X"):
+            self.denied("Bash", {"command": cmd})
+        for cmd in ("git commit -m 'fix: a message with spaces'",
+                    "git commit -am 'fix: a message with spaces'",
+                    "git commit --message 'fix: a message with spaces'",
+                    "git commit --message='fix: a message with spaces'",
+                    "git stash push -m 'handoff wip'", "git log --format=%h@%an -1",
+                    "git -C ~/repo diff HEAD~1 -- a/b.py"):
+            self.allowed("Bash", {"command": cmd})
+
+    def test_bash_git_push_that_deletes_or_overwrites_remote_refs(self):
+        for cmd in ("git push --mirror origin", "git push --mir origin",
+                    "git push --delete origin b", "git push --del origin b",
+                    "git push -d origin b", "git push -ud origin b",
+                    "git push --prune origin", "git push origin :main",
+                    "git push origin :", "git push origin +main:main"):
+            self.denied("Bash", {"command": cmd})
+        for cmd in ("git push origin main:main", "git push --dry-run origin b",
+                    "git push -u origin b"):
+            self.allowed("Bash", {"command": cmd})
 
     def test_bash_listed_scripts(self):
         hub = os.path.join(self.home, "vault", "scheduler", "hub_append.py")

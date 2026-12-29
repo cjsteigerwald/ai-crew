@@ -567,7 +567,8 @@ prefixes match:
   across the trigger (even straight past the ceiling) or, below the ceiling, across a
   new 10,000-token step. It warns at most once per assistant message id; the last
   warned id is kept in `<config-dir>/state/context-budget/<session>.json` (the
-  `read-budget-gate.py` ledger layout).
+  `read-budget-gate.py` ledger layout). Each write removes the state files there
+  untouched for 7 days.
 - **Block** (at or past the ceiling): PreToolUse denies every tool except `Read`, `Grep`,
   `Glob`, `ToolSearch`, `TodoWrite`, `AskUserQuestion`, `Skill`; T3's `t3_thread_launch`,
   `t3_thread_update`, `t3_thread_configure`, `t3_thread_organize`, `t3_thread_read`,
@@ -579,10 +580,14 @@ prefixes match:
   status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`), or `python3 -I
   <script> <args>` for a script listed in `CLAUDE_CONTEXT_BUDGET_SCRIPTS`. The Bash
   command has no `;`, `&`, `|`, redirect, `$(...)`, backtick or newline (a `#` is a
-  literal, as bash reads it mid-word). Git is denied `--output`, `--exec`,
-  `--upload-pack`, `--receive-pack`, `--config-env` and any abbreviation of them, any
-  short option cluster with `c`, and on push `-f`, `--force`, `--force-with-lease` and a
-  `+<refspec>`.
+  literal, as bash reads it mid-word). Every git word must match `[\w@%+=:,./~^-]+`, so
+  no quote, `$`, brace, glob or other expansion character reaches the shell; the one
+  exception is a `commit` or `stash` message (the word after `-m`, `-<flags>m` or
+  `--message`, or a `--message=` value), which may hold any text but `$`, a backtick or
+  a brace. Git is denied `--output`, `--exec`, `--upload-pack`, `--receive-pack`,
+  `--config-env` and any abbreviation of them, any short option cluster with `c`, and on
+  push `-f`, `-d` (also in a cluster), `--force`, `--force-with-lease`, `--mirror`,
+  `--delete`, `--prune` (and their abbreviations), a `+<refspec>` and a `:<refspec>`.
 
 Recovery depends on the session, read from `T3CODE_THREAD_ID`. The warning names the
 one path that fits; the deny message lists all three, the fitting one first:

@@ -38,6 +38,7 @@ import os
 import re
 import shlex
 import sys
+import time
 
 GATE = "context-budget-gate"
 OFF_ENV = "CLAUDE_CONTEXT_BUDGET_GATE"
@@ -73,8 +74,16 @@ GIT_SUBCOMMANDS = frozenset(("status", "diff", "log", "add", "commit", "push", "
 # prefix of a long option, so a word that abbreviates one of these is rejected too.
 GIT_DENIED_LONG = ("output", "exec", "upload-pack", "receive-pack", "config-env",
                    "force", "force-with-lease")
+# Push long options that delete or overwrite remote refs (prefixes rejected the same way).
+GIT_PUSH_DENIED_LONG = ("mirror", "delete", "prune")
+# Every git word but a commit or stash message: no quoting, expansion or glob character
+# can appear, so the shell passes it to git as written.
+RE_GIT_WORD = re.compile(r"^[\w@%+=:,./~^-]+$")
+MESSAGE_DENIED_CHARS = set("$`{}")
+RE_MESSAGE_FLAG = re.compile(r"^(-[A-Za-z]*m|--message)$")
 SHELL_OPERATOR_CHARS = set("();<>|&")
 RE_SESSION = re.compile(r"^[\w.-]{1,128}$")  # same as read-budget-gate.py
+STATE_MAX_AGE = 7 * 86400
 
 # T3CODE_THREAD_ID prefix of a T3 `delegate_task` child (read-budget-gate.py, the same).
 T3_DELEGATE_CHILD_PREFIX = "thread:delegated-task:"
@@ -260,21 +269,46 @@ def _allowed_script(word):
 
 
 def _git_arg_denied(word, push):
-    """An argument that writes a file, runs a program, sets config or forces a push."""
+    """An argument that writes a file, runs a program, sets config, or on push forces,
+    deletes, mirrors or prunes remote refs."""
     if word.startswith("--"):
         name = word[2:].split("=", 1)[0]
-        return bool(name) and any(f.startswith(name) for f in GIT_DENIED_LONG)
+        denied = GIT_DENIED_LONG + (GIT_PUSH_DENIED_LONG if push else ())
+        return bool(name) and any(f.startswith(name) for f in denied)
     if word.startswith("-") and len(word) > 1:
         flags = word[1:]
-        return "c" in flags or (push and "f" in flags)  # -c config; -f force
-    return push and word.startswith("+")  # +<refspec> is a force push
+        return "c" in flags or (push and ("f" in flags or "d" in flags))
+    return push and word.startswith(("+", ":"))  # +<refspec> forces, :<ref> deletes
+
+
+def _git_words_denied(words, message_ok):
+    """A word that is not plain (RE_GIT_WORD), or a denied argument. With `message_ok`,
+    the word after -m/--message, or a --message= value, is free text without
+    MESSAGE_DENIED_CHARS."""
+    push = words[0] == "push"
+    message_next = False
+    for w in words[1:]:
+        if message_next:
+            message_next = False
+            if MESSAGE_DENIED_CHARS & set(w):
+                return True
+            continue
+        if message_ok and w.startswith("--message="):
+            if MESSAGE_DENIED_CHARS & set(w):
+                return True
+            continue
+        if not RE_GIT_WORD.match(w) or _git_arg_denied(w, push):
+            return True
+        message_next = message_ok and bool(RE_MESSAGE_FLAG.match(w))
+    return False
 
 
 def _bash_allowed(cmd):
     """`:` alone, or ONE simple command: git status/diff/log/add/commit/push/stash
-    (optionally `git -C <dir> ...`) with no file-writing, program-running, config or
-    force-push argument, or `python3 -I <script listed in SCRIPTS_ENV> <args>`. No
-    operators, redirects, substitutions or newlines; a `#` is a literal."""
+    (optionally `git -C <dir> ...`) of plain words (_git_words_denied) with no
+    file-writing, program-running, config or remote-ref-overwriting argument, or
+    `python3 -I <script listed in SCRIPTS_ENV> <args>`. No operators, redirects,
+    substitutions or newlines; a `#` is a literal."""
     if not isinstance(cmd, str):
         return False
     cmd = cmd.strip()
@@ -297,10 +331,12 @@ def _bash_allowed(cmd):
         return False
     rest = words[1:]
     if len(rest) >= 2 and rest[0] == "-C":
+        if not RE_GIT_WORD.match(rest[1]):
+            return False
         rest = rest[2:]
     if not rest or rest[0] not in GIT_SUBCOMMANDS:
         return False
-    return not any(_git_arg_denied(w, rest[0] == "push") for w in rest[1:])
+    return not _git_words_denied(rest, rest[0] in ("commit", "stash"))
 
 
 def handoff_allowed(tool, tool_input):
@@ -364,7 +400,24 @@ def _first_warning_for(payload, transcript, mid):
             json.dump({"warned": mid}, fh)
     except OSError:
         return True
+    _prune_state(base)
     return True
+
+
+def _prune_state(base):
+    """Remove state files untouched for STATE_MAX_AGE; errors are ignored."""
+    cutoff = time.time() - STATE_MAX_AGE
+    try:
+        with os.scandir(base) as entries:
+            for e in entries:
+                try:
+                    if e.is_file(follow_symlinks=False) and \
+                            e.stat(follow_symlinks=False).st_mtime < cutoff:
+                        os.unlink(e.path)
+                except OSError:
+                    pass
+    except OSError:
+        pass
 
 
 def emit_context(event, text):
@@ -418,7 +471,7 @@ def main():
         emit_context(event, warning(ctx, model, trigger, ceiling))
     if event == "PostToolUse":
         prev = usages[1][0] if len(usages) > 1 else None
-        crossed = prev is None or prev < trigger
+        crossed = prev is None or prev < budget(usages[1][1])[0]
         if (crossed or (ctx < ceiling and prev // WARN_STEP < ctx // WARN_STEP)) \
                 and _first_warning_for(payload, transcript, mid):
             emit_context(event, warning(ctx, model, trigger, ceiling))
