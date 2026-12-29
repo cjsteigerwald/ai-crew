@@ -41,8 +41,9 @@ its `mini` alias is gone; Luna is its replacement. Codex CLI 0.159.3 still
 lists `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`; this plugin pins Sol
 and Luna to the GPT-6 ids.
 
-**Why Astra runs at medium.** Medium is Astra's own registry default and
-lands on the cost/quality sweet spot; name `high` or `xhigh` in the dispatch
+**Why Astra runs at medium.** Medium lands on the cost/quality sweet spot, and
+the lane pins it explicitly because the gateway catalog's default for
+`gpt-6.3-astra` is `low`; name `high` or `xhigh` in the dispatch
 only for a hard architectural call or a debugging loop that has already
 resisted medium. GPT-6 Astra's cross-window note-taking — retaining notes
 instead of compressing them as a context window fills — is, per OpenAI's own
