@@ -374,7 +374,7 @@ sanitizer to what is already on disk, for jobs archived by an earlier version.
 It never deletes an archived job, rewrites only when the sanitized bytes differ,
 and a second pass is byte-for-byte a no-op.
 
-Model ladder (Codex CLI 0.159.3): **gpt-6.3-astra** = frontier flagship,
+Model ladder (Codex CLI 0.159.3; the astra id is from the AIDEA gateway catalog): **gpt-6.3-astra** = frontier flagship,
 replacing gpt-6-astra, which the AIDEA gateway no longer serves (2026-12-29).
 The gateway's Codex catalog lists its default effort as `low`; the astra lane
 pins `medium` explicitly. Reserved for the hardest work —

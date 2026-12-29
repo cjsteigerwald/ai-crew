@@ -4019,7 +4019,8 @@ check "lone cancelled job stays a failure" 1 "DONE cancelled" "$rc" "$out"
 
 # --- lane pins: each agent launches with its own model and effort ------------
 # Ported from upstream (sidkik/claude-plugins v0.8.2). The Astra lane defaults
-# to medium (its registry default and the cost/quality sweet spot); Sol and Luna
+# to medium (the cost/quality sweet spot, pinned because the catalog default for
+# gpt-6.3-astra is low); Sol and Luna
 # are GPT-6 at xhigh, Terra stays gpt-5.6-terra at xhigh. A drifted pin silently
 # changes what every dispatch costs, so each launch line is asserted verbatim.
 check_contains "astra lane pins gpt-6.3-astra at medium" "$AGENT_DIR/codex-implementer-astra.md" \
