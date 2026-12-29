@@ -355,6 +355,27 @@ class TestHandoffAllowlist(Base):
         self.allowed("Write", {"file_path": "/x/y/z.md"}, env_extra=env)
         self.denied("Write", {"file_path": sessions + "/s.md"})
 
+    def test_hidden_write_dirs_are_ignored(self):
+        # A root that is, or lies in, or resolves into a `.` dir could open a config dir.
+        notes = os.path.join(self.home, "notes")
+        os.makedirs(notes)
+        link = os.path.join(self.home, "link")
+        os.symlink(self.config, link)
+        for root, f in (("~/.claude", "settings.json"), (self.config, "settings.json"),
+                        ("~/.claude/plugins", "plugins/installed_plugins.json"),
+                        ("~/.config/notes", "../.config/notes/a.md"),
+                        (link, "../link/settings.json")):
+            env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": root}
+            self.denied("Write", {"file_path": os.path.normpath(os.path.join(
+                self.config, f))}, env_extra=env)
+        self.crew_config(handoffs_dir="~/.claude/handoffs")
+        self.denied("Write", {"file_path": os.path.join(self.config, "handoffs", "h.md")})
+        # A plain root and a memory dir still take handoff writes.
+        env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": "~/.claude" + os.pathsep + notes}
+        self.allowed("Write", {"file_path": os.path.join(notes, "a.md")}, env_extra=env)
+        self.allowed("Write", {"file_path": os.path.join(
+            self.config, "projects", "-p", "memory", "m.md")}, env_extra=env)
+
     def test_bash_handoff_commands(self):
         for cmd in (":", "  :  ", "git status", "git diff --stat", "git log --oneline -3",
                     "git add -A", "git commit -m 'wip; handoff && more'", "git push -u origin b",
@@ -447,7 +468,8 @@ class TestHandoffAllowlist(Base):
         for arg in ("$'x\\' '; touch /tmp/X; ' $'\\' 'y'", '"$HOME"', "${IFS}x", "$(id)",
                     "`id`", '"double quoted"', "a\\ b", "a\\;id", "x # c", "x#c", "'a",
                     "a'", "x!y", "''", "'a''b'", "=python3", "~root/x", "~+/x", "~-",
-                    "~'x'", "a=~/x", "a:~/x", "x\ty", "'a\nb'", "'a\x00b'", "a\u00a0b",
+                    "~'x'", "a=~/x", "a:~/x", "^zz", "HEAD^", "x^y",
+                    "a==ls", "a=b:=ls", "x\ty", "'a\nb'", "'a\x00b'", "a\u00a0b",
                     "é", "*", "?", "[a]", "{a,b}", "x;", "x|y", "x&", "<x", ">x", "(x)"):
             self.denied("Bash", {"command": f"python3 -I {hub} {arg}"}, env_extra=env)
         for cmd in (f"python3 -I '{hub}/../hub.py' a", f"python3 -I {hub}/ a",
@@ -462,6 +484,7 @@ class TestHandoffAllowlist(Base):
                     "git commit -m 'a `id` b'", "git commit -m 'pick {a,b} *'",
                     "git commit --message='$HOME'",
                     "git -C ~/repo diff HEAD~1 -- a/b.py", "git -C ~ status",
+                    "git log -1 'HEAD^'", "git diff 'HEAD^' HEAD~2", "git log 'a=b:=c' x=y",
                     f"python3 -I {hub} plain-arg 'quoted arg with spaces'",
                     f"python3 -I {hub} --vault ~/v 'H.md' '- 2026-12-29 — [[a|b]] $x'"):
             self.allowed("Bash", {"command": cmd}, env_extra=env)
@@ -470,19 +493,31 @@ class TestHandoffAllowlist(Base):
         # The gate's words are the shell's words for every command it reads.
         gate = load_gate()
         hub = os.path.join(os.path.expanduser("~"), "vault", "hub.py")
-        shells = [s for s in ("bash", "zsh") if shutil.which(s)]
-        self.assertIn("bash", shells)
+        # bash and zsh -f with the glob options that turn plain characters into patterns.
+        zsh_opts = ("extendedglob", "kshglob", "magicequalsubst", "globsubst", "braceccl",
+                    "rcexpandparam", "globdots", "nullglob", "equals", "bareglobqual",
+                    "histsubstpattern", "numericglobsort", "globassign", "shfileexpansion")
+        shells = [["bash"], ["bash", "-O", "extglob", "-O", "failglob", "-O", "nocaseglob",
+                             "-O", "dotglob"]]
+        if shutil.which("zsh"):
+            shells += [["zsh"], ["zsh", "-f"], ["zsh", "-f", "-o", "extendedglob"],
+                       ["zsh", "-f"] + [w for o in zsh_opts for w in ("-o", o)]]
+        # File names a glob could match, such as a planted option-named handoff file.
+        for name in ("zz", "main", "HEAD", "a", "--force", "--receive-pack=touch X;:.md"):
+            open(os.path.join(self.td.name, name), "w").close()
         for cmd in ("git commit -m 'fix(crew-gates): wip handoff; with semicolon'",
                     "git commit -m '$(id) `id` ${IFS} {a,b} * ? [x] ! # \\ \" ~'",
-                    "git -C ~/repo diff HEAD~1 HEAD^ -- a/b.py", "git -C ~ log --format=%h@%an",
+                    "git -C ~/repo diff HEAD~1 'HEAD^' -- a/b.py", "git -C ~ log --format=%h@%an",
+                    "git push 'main^0' main~1 main~zz a~b~c origin", "git log 'a==b' x'=:='y",
                     "git stash push -m 'wip a'", "git commit --message='two  spaces'",
                     f"python3 -I {hub} plain-arg 'quoted arg with spaces' x'y z'w",
                     "  git   status  ", "git log a=b c:d e,f +g %h"):
             words = gate.shell_words(cmd)
             self.assertIsNotNone(words, cmd)
             for sh in shells:
-                out = subprocess.run([sh, "-c", "set -- " + cmd + "; printf '%s\\0' \"$@\""],
+                out = subprocess.run(sh + ["-c", "set -- " + cmd + "; printf '%s\\0' \"$@\""],
                                      capture_output=True, text=True, timeout=30,
+                                     cwd=self.td.name,
                                      env=dict(os.environ, HOME=os.path.expanduser("~")))
                 self.assertEqual(out.stdout.split("\0")[:-1], words, (sh, cmd, out.stderr))
 
@@ -522,13 +557,24 @@ class TestHandoffAllowlist(Base):
                              (f"git -C {root}/notes/.. diff", self.td.name),
                              ("git status", root), ("git -C notes status", root),
                              ("git -C . log", os.path.join(root, "notes")),
-                             ("git -C .. status", os.path.join(root, "notes"))):
+                             ("git -C .. status", os.path.join(root, "notes")),
+                             (f"git -C {self.td.name} status", root),
+                             (f"git -C {self.td.name} push origin main", root),
+                             (f"git -C {self.td.name} log", os.path.join(root, "notes"))):
                 self.denied("Bash", {"command": cmd}, env_extra=env, cwd=cwd)
         self.denied("Bash", {"command": "git -C ~/.claude/projects/-p/memory status"})
         link = os.path.join(self.td.name, "link")
         os.symlink(memory, link)
         self.denied("Bash", {"command": f"git -C {link} status"})
         self.denied("Bash", {"command": "git status"}, cwd=link)
+        # zsh EXTENDED_GLOB: `^zz` would expand to a planted `--receive-pack=<cmd>;:.md`.
+        planted = os.path.join(sessions, "--receive-pack=touch PWNED;:.md")
+        self.allowed("Write", {"file_path": planted}, env_extra=env)
+        for cmd, cwd in ((f"git -C {self.td.name} push ^zz origin main", sessions),
+                         (f"git -C {self.td.name} push x^zz origin main", self.td.name),
+                         (f"git -C {self.td.name} push {sessions}/^zz origin main",
+                          self.td.name)):
+            self.denied("Bash", {"command": cmd}, env_extra=env, cwd=cwd)
         # Outside every write root git still runs.
         for cmd, cwd in (("git status", self.td.name),
                          (f"git -C {os.path.dirname(memory)} status", self.td.name)):

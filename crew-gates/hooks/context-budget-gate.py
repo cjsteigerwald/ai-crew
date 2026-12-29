@@ -76,10 +76,13 @@ GIT_DENIED_LONG = ("output", "exec", "upload-pack", "receive-pack", "config-env"
 # Push long options that delete or overwrite remote refs (prefixes rejected the same way).
 GIT_PUSH_DENIED_LONG = ("mirror", "delete", "prune")
 # The only characters a Bash command may hold outside single quotes (besides the space
-# that separates words). bash, zsh and POSIX shlex read each of them as itself, so the
-# words shell_words() returns are the words the shell passes on.
+# that separates words), with shell_words()' rules for `=` and `~`. bash (default
+# options, or extglob, failglob, nocaseglob, dotglob) and zsh (default options,
+# or EXTENDED_GLOB, KSH_GLOB, MAGIC_EQUAL_SUBST and the other glob options the tests list)
+# pass each word on as written. `^` is left out: under EXTENDED_GLOB `^zz` globs to every
+# file name in the directory.
 UNQUOTED_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-                           "0123456789_@%+=:,./~^-")
+                           "0123456789_@%+=:,./~-")
 # Every git word but a commit or stash message keeps to the option, ref and path alphabet.
 RE_GIT_WORD = re.compile(r"^[\w@%+=:,./~^-]+$")
 RE_MESSAGE_FLAG = re.compile(r"^(-[A-Za-z]*m|--message)$")
@@ -236,7 +239,14 @@ def _memory_root(path):
     return None
 
 
+def _hidden(path):
+    return any(p.startswith(".") for p in path.split(os.sep))
+
+
 def _write_roots():
+    """The handoffs, delivery and WRITE_DIRS_ENV dirs. A dir that, as given or with
+    symlinks resolved, has a component starting with `.` is ignored, so no root can open a
+    config dir such as ~/.claude (memory dirs are matched apart, by _memory_root)."""
     cg = _load_coordinator_gate()
     roots = [cg.load_layout()["handoffs_dir"]]
     try:
@@ -251,7 +261,8 @@ def _write_roots():
         d = d.strip()
         if d:
             roots.append(cg._expand_tilde(d))
-    return [r for r in roots if os.path.isabs(r)]
+    return [r for r in roots if os.path.isabs(r) and not _hidden(os.path.normpath(r))
+            and not _hidden(os.path.realpath(r))]
 
 
 def _write_allowed(file_path):
@@ -267,9 +278,8 @@ def _write_allowed(file_path):
     if not path.endswith(HANDOFF_SUFFIXES) or \
             any(p.lower() == ".git" for p in path.split(os.sep)):
         return False
-    return any(root and _under(path, root) and not any(
-        p.startswith(".") for p in os.path.relpath(path, root).split(os.sep))
-        for root in roots)
+    return any(root and _under(path, root) and not _hidden(os.path.relpath(path, root))
+               for root in roots)
 
 
 def _in_write_root(path):
@@ -329,12 +339,14 @@ def _git_words_denied(words, message_ok):
 
 
 def shell_words(cmd):
-    """The words of `cmd` if bash, zsh and POSIX shlex all read it the same way, else None.
+    """The words of `cmd` if bash, zsh (with the options UNQUOTED_CHARS names) and POSIX
+    shlex all read it the same way, else None.
 
     Outside single quotes only UNQUOTED_CHARS and the space between words may appear. A
     single-quoted span is literal in all three and may hold anything but a control
     character. Refused too: `''` (zsh's RC_QUOTES reads it as a quote character), a word
-    that starts with `=` (zsh expands `=cmd` to a path), and an unquoted `~` that bash or
+    that starts with `=` (zsh expands `=cmd` to a path), an unquoted `=` after `=` or `:`
+    (MAGIC_EQUAL_SUBST expands `a==cmd` the same way), and an unquoted `~` that bash or
     zsh would expand other than as `~` or `~/...` at a word start, which becomes $HOME
     here as it does in the shell."""
     if not isinstance(cmd, str) or "''" in cmd:
@@ -368,8 +380,8 @@ def shell_words(cmd):
             word.append(span)
             i = end + 1
             continue
-        if c not in UNQUOTED_CHARS or (c == "~" and cmd[i - 1] in "=:"):
-            return None  # bash expands `~` after `=` or `:` in an assignment-shaped word
+        if c not in UNQUOTED_CHARS or (c in "~=" and cmd[i - 1] in "=:"):
+            return None  # `~` and `=` after `=` or `:` expand in an assignment-shaped word
         word.append(c)
         i += 1
     if word is not None:
@@ -399,9 +411,11 @@ def _bash_allowed(cmd, cwd):
         gitdir, rest = rest[1], rest[2:]
     if not rest or rest[0] not in GIT_SUBCOMMANDS:
         return False
-    # A memory dir or write root can hold files the handoff wrote; git there could read
-    # planted repo metadata (core.fsmonitor runs a program).
-    if _in_write_root(os.path.join(cwd, gitdir)):
+    # A memory dir or write root can hold files the handoff wrote: git there could read
+    # planted repo metadata (core.fsmonitor runs a program), and a shell glob there could
+    # turn a planted file name into a git option. So neither the payload cwd nor the -C
+    # dir (an absolute -C drops the cwd from the join) may be in one.
+    if _in_write_root(cwd) or _in_write_root(os.path.join(cwd, gitdir)):
         return False
     # -m takes a message on commit and stash push/save, and on a bare `git stash [-<opt>]`,
     # which git runs as push. stash list/show hand -m to log/diff, where it takes none.

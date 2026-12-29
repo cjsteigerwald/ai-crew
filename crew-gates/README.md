@@ -582,22 +582,35 @@ prefixes match:
   `config`, `objects/` or a `.git` file can be planted); and Bash that is `:`, one simple
   `git status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`), or `python3 -I
   <script> <args>` for a script listed in `CLAUDE_CONTEXT_BUDGET_SCRIPTS`, written as
-  the exact normalized absolute path or `~/...`.
+  the exact normalized absolute path or `~/...`. A handoffs, delivery or extra dir with a
+  component starting with `.`, as written or with symlinks resolved (`~/.claude`,
+  `~/.config/notes`), is ignored, so no write dir can open a config dir. Memory dirs are
+  matched on their own and still take writes.
 - **The Bash command is checked as raw text**, before it is split into words, against
-  a grammar that bash, zsh and POSIX shlex read the same way. Outside single quotes it
-  may hold only `A-Z a-z 0-9 _ @ % + = : , . / ~ ^ -` and the space between words.
+  a grammar that bash, zsh and POSIX shlex read the same way, with these shell options:
+  bash with its defaults or `extglob`, `failglob`, `nocaseglob`, `dotglob`;
+  zsh with its defaults or any of `EXTENDED_GLOB`, `KSH_GLOB`, `MAGIC_EQUAL_SUBST` and
+  the other glob options `test_bash_words_match_what_bash_and_zsh_pass` sets. An option
+  outside that list, or an alias or function named `git` or `python3`, is not covered.
+  Outside single quotes the command may hold only `A-Z a-z 0-9 _ @ % + = : , . / ~ -`
+  and the space between words.
   Inside single quotes any character but a control character (newline, tab, NUL) is
   literal. Everything else is denied: `"`, `\`, `$`, backtick, `;`, `|`, `&`, `<`,
-  `>`, `(`, `)`, `{`, `}`, `*`, `?`, `[`, `]`, `!`, `#`, tab, newline, any non-ASCII
+  `>`, `(`, `)`, `{`, `}`, `*`, `?`, `[`, `]`, `!`, `#`, `^`, tab, newline, any non-ASCII
   character, an unbalanced `'`, and `''`. So the command has no `;`, operator,
   redirect, substitution, variable, glob, brace or comment outside single quotes, and
-  nothing inside them expands. Also denied: a word that starts with `=` (zsh's `=cmd`),
-  and an unquoted `~` other than `~` or `~/...` at a word start, which expands to
-  `$HOME` as in the shell. The gate then judges the same words the shell passes on.
-- **git** must run outside every dir the handoff may write: `git -C <dir>` is denied
-  when `<dir>`, joined to the payload's `cwd` and taken as given or with symlinks
-  resolved, is or lies in a memory dir or one of the write dirs above, and so is a
-  plain `git ...` whose `cwd` is there. Every git word must match
+  nothing inside them expands. `^` is a glob under zsh's `EXTENDED_GLOB` (`^zz` is
+  every file name but `zz`, such as a planted `--receive-pack=<cmd>;:.md`), so quote
+  it: `'HEAD^'`. A mid-word `~` stays (`HEAD~1`): with no other glob character in the
+  word, zsh passes it on as written. Also denied: a word that starts with `=` (zsh's
+  `=cmd`), an unquoted `=` after `=` or `:` (`MAGIC_EQUAL_SUBST` expands `a==cmd`), and
+  an unquoted `~` after `=` or `:`, or at a word start other than as `~` or `~/...`,
+  which expands to `$HOME` as in the shell. The gate then judges the same words the
+  shell passes on.
+- **git** must run outside every dir the handoff may write: any `git ...` is denied
+  when the payload's `cwd`, or the `-C <dir>` joined to that `cwd` (an absolute `<dir>`
+  replaces it), taken as given or with symlinks resolved, is or lies in a memory dir or
+  one of the write dirs above. Every git word must match
   `[\w@%+=:,./~^-]+`, except a message on `commit`, `stash push`, `stash save` or a bare
   `git stash` whose next word is an option or absent (the word after `-m`, `-<flags>m`
   or `--message`, or a `--message=` word). A message may hold any single-quoted text,
