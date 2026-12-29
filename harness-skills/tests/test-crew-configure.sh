@@ -227,11 +227,11 @@ assert_eq "non-layout key not path-validated" "0" "$rc"
 
 # --- cases: intake_interrogate_seats (#76) -------------------------------------
 CFG="$TMP/seats.json"
-run_cc set-list intake_interrogate_seats 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6-astra reasoningEffort=medium' >/dev/null 2>&1
+run_cc set-list intake_interrogate_seats 'claudeAgent/claude-fable-5-2 effort=high,codex/gpt-6.3-astra reasoningEffort=medium' >/dev/null 2>&1
 rc=$?
 assert_eq "set-list intake_interrogate_seats exit" "0" "$rc"
 assert_eq "set-list intake_interrogate_seats stores 2 entries, inner spaces kept" \
-  '["claudeAgent/claude-fable-5-2 effort=high","codex/gpt-6-astra reasoningEffort=medium"]' \
+  '["claudeAgent/claude-fable-5-2 effort=high","codex/gpt-6.3-astra reasoningEffort=medium"]' \
   "$(jq -c .intake_interrogate_seats "$CFG" 2>/dev/null)"
 OUT="$(run_cc set intake_interrogate_seats=x 2>&1)"
 rc=$?

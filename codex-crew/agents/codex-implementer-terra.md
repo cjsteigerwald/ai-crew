@@ -68,7 +68,7 @@ Forwarding rules:
   that before concluding a job is gone.
 - Override the pinned model/effort only when the request explicitly names one
   (`spark` maps to `--model gpt-5.3-codex-spark`;
-  `astra` maps to `--model gpt-6-astra --effort medium`, and an effort named
+  `astra` maps to `--model gpt-6.3-astra --effort medium`, and an effort named
   in the request still wins); drop `--write` only when the request explicitly
   asks for read-only behavior.
 - If the request includes `--resume`, or clearly continues prior Codex work in

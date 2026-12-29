@@ -71,7 +71,7 @@ Command selection — pick ONE launch command for the request:
   `crew-codex task --background --model gpt-6-sol --effort medium "<task text>"`.
   Keep this read-only route without `--write`. Override model/effort pins only
   when the request explicitly names them (`spark` maps to `--model gpt-5.3-codex-spark`;
-  `astra` maps to `--model gpt-6-astra --effort medium`, and an effort named
+  `astra` maps to `--model gpt-6.3-astra --effort medium`, and an effort named
   in the request still wins). Ladder: `low | medium | high | xhigh`.
 
 Forwarding rules:
