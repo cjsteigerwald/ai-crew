@@ -181,6 +181,12 @@ class TestBudgets(Base):
                                 extra=[usage_record(cur[0], cur[1], "msg_new")])
             self.assertWarned(post(t), "PostToolUse")
 
+    def test_post_tool_use_warns_on_a_switch_to_a_lower_budget_past_its_trigger(self):
+        post = lambda t: self.run_hook("PostToolUse", t, "Bash", {"command": "ls"})
+        t = self.transcript(250_000, model=OPUS,
+                            extra=[usage_record(250_000, HAIKU55, "msg_new")])
+        self.assertIn("100,000 ceiling", self.assertWarned(post(t), "PostToolUse"))
+
     def test_post_tool_use_prunes_week_old_state_files(self):
         state = os.path.join(self.config, "state", "context-budget")
         os.makedirs(state)
@@ -388,9 +394,18 @@ class TestHandoffAllowlist(Base):
                     "git -C $HOME status", "git -C {/a,/b} status",
                     "git commit -m '$(rm -rf x)'", "git commit -m 'a `id` b'",
                     "git commit -m 'pick {a,b}'", "git commit --message='$HOME'",
-                    "git log -m '{--output=X,}'", "git commit -a ${IFS}--output=X"):
+                    "git log -m '{--output=X,}'", "git commit -a ${IFS}--output=X",
+                    "git stash list -m '--output=/tmp/q'"):
             self.denied("Bash", {"command": cmd})
-        for cmd in ("git commit -m 'fix: a message with spaces'",
+        # stash list/show hand -m to log/diff, where it takes no value.
+        for sub in ("stash list", "stash show", "stash push", "stash save", "stash drop",
+                    "stash", "commit"):
+            for arg in ("-m --output=X", "--message=--output=X", "-m=--output=X"):
+                self.denied("Bash", {"command": f"git {sub} {arg}"})
+        self.denied("Bash", {"command": "git stash save 'two words'"})
+        for cmd in ("git stash -m 'wip'", "git stash save 'wip'", "git stash save -m 'wip a'",
+                    "git stash -u -m 'wip a'", "git stash list -m",
+                    "git commit -m 'fix: a message with spaces'",
                     "git commit -am 'fix: a message with spaces'",
                     "git commit --message 'fix: a message with spaces'",
                     "git commit --message='fix: a message with spaces'",

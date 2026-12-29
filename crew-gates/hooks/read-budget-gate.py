@@ -682,7 +682,7 @@ def main():
     if os.environ.get(CONTEXT_BUDGET_OFF_ENV, "").lower() != "off":
         try:
             at_ceiling = _load_sibling("context-budget-gate").over_ceiling(transcript)
-        except Exception as exc:
+        except BaseException as exc:
             print(f"read-budget-gate: context ceiling check failed, reads stay budgeted: "
                   f"{type(exc).__name__}: {exc}", file=sys.stderr)
             at_ceiling = False

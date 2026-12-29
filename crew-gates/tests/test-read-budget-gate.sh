@@ -865,6 +865,8 @@ cbg_copy "$TD/cbg_missing" ''
 cbg_run "sibling missing: read run still enforced"            2 yes "$TD/cbg_missing"
 cbg_copy "$TD/cbg_load" 'raise RuntimeError("boom on load")'
 cbg_run "sibling raises on load: read run still enforced"     2 yes "$TD/cbg_load"
+cbg_copy "$TD/cbg_exit" 'import sys; sys.exit(0)'
+cbg_run "sibling exits on load: read run still enforced"      2 yes "$TD/cbg_exit"
 cbg_copy "$TD/cbg_call" 'def over_ceiling(t): raise RuntimeError("boom on call")'
 cbg_run "sibling raises on call: read run still enforced"     2 yes "$TD/cbg_call"
 MARKER="$TD/cbg_loaded"

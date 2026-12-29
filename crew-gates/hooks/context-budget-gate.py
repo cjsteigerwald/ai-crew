@@ -270,31 +270,32 @@ def _allowed_script(word):
 
 def _git_arg_denied(word, push):
     """An argument that writes a file, runs a program, sets config, or on push forces,
-    deletes, mirrors or prunes remote refs."""
+    deletes, mirrors or prunes remote refs, also as an attached value (`--message=--output=X`,
+    `-m=--output=X`)."""
     if word.startswith("--"):
-        name = word[2:].split("=", 1)[0]
+        name, _, value = word[2:].partition("=")
         denied = GIT_DENIED_LONG + (GIT_PUSH_DENIED_LONG if push else ())
-        return bool(name) and any(f.startswith(name) for f in denied)
+        if name and any(f.startswith(name) for f in denied):
+            return True
+        return value.startswith("-") and _git_arg_denied(value, push)
     if word.startswith("-") and len(word) > 1:
         flags = word[1:]
-        return "c" in flags or (push and ("f" in flags or "d" in flags))
+        if "c" in flags or (push and ("f" in flags or "d" in flags)):
+            return True
+        return "--" in flags and _git_arg_denied(flags[flags.index("--"):], push)
     return push and word.startswith(("+", ":"))  # +<refspec> forces, :<ref> deletes
 
 
 def _git_words_denied(words, message_ok):
     """A word that is not plain (RE_GIT_WORD), or a denied argument. With `message_ok`,
-    the word after -m/--message, or a --message= value, is free text without
-    MESSAGE_DENIED_CHARS."""
+    the word after -m/--message, or a --message= word, is free text without
+    MESSAGE_DENIED_CHARS that is not a denied argument."""
     push = words[0] == "push"
     message_next = False
     for w in words[1:]:
-        if message_next:
+        if message_next or (message_ok and w.startswith("--message=")):
             message_next = False
-            if MESSAGE_DENIED_CHARS & set(w):
-                return True
-            continue
-        if message_ok and w.startswith("--message="):
-            if MESSAGE_DENIED_CHARS & set(w):
+            if MESSAGE_DENIED_CHARS & set(w) or _git_arg_denied(w, push):
                 return True
             continue
         if not RE_GIT_WORD.match(w) or _git_arg_denied(w, push):
@@ -336,7 +337,11 @@ def _bash_allowed(cmd):
         rest = rest[2:]
     if not rest or rest[0] not in GIT_SUBCOMMANDS:
         return False
-    return not _git_words_denied(rest, rest[0] in ("commit", "stash"))
+    # -m takes a message on commit and stash push/save, and on a bare `git stash [-<opt>]`,
+    # which git runs as push. stash list/show hand -m to log/diff, where it takes none.
+    message_ok = rest[0] == "commit" or (rest[0] == "stash" and (
+        len(rest) == 1 or rest[1] in ("push", "save") or rest[1].startswith("-")))
+    return not _git_words_denied(rest, message_ok)
 
 
 def handoff_allowed(tool, tool_input):
@@ -471,7 +476,7 @@ def main():
         emit_context(event, warning(ctx, model, trigger, ceiling))
     if event == "PostToolUse":
         prev = usages[1][0] if len(usages) > 1 else None
-        crossed = prev is None or prev < budget(usages[1][1])[0]
+        crossed = prev is None or prev < trigger or budget(usages[1][1]) != (trigger, ceiling)
         if (crossed or (ctx < ceiling and prev // WARN_STEP < ctx // WARN_STEP)) \
                 and _first_warning_for(payload, transcript, mid):
             emit_context(event, warning(ctx, model, trigger, ceiling))

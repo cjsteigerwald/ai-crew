@@ -582,12 +582,17 @@ prefixes match:
   command has no `;`, `&`, `|`, redirect, `$(...)`, backtick or newline (a `#` is a
   literal, as bash reads it mid-word). Every git word must match `[\w@%+=:,./~^-]+`, so
   no quote, `$`, brace, glob or other expansion character reaches the shell; the one
-  exception is a `commit` or `stash` message (the word after `-m`, `-<flags>m` or
-  `--message`, or a `--message=` value), which may hold any text but `$`, a backtick or
-  a brace. Git is denied `--output`, `--exec`, `--upload-pack`, `--receive-pack`,
+  exception is a message on `commit`, `stash push`, `stash save` or a bare `git stash`
+  whose next word is an option or absent (the word after `-m`, `-<flags>m` or
+  `--message`, or a `--message=` word), which may hold any text but `$`, a backtick or a
+  brace, and must not itself be a denied argument. `stash list` and `stash show` get no
+  exception: git passes their `-m` to `log` and `diff`, where it takes no value. Git is
+  denied `--output`, `--exec`, `--upload-pack`, `--receive-pack`,
   `--config-env` and any abbreviation of them, any short option cluster with `c`, and on
   push `-f`, `-d` (also in a cluster), `--force`, `--force-with-lease`, `--mirror`,
-  `--delete`, `--prune` (and their abbreviations), a `+<refspec>` and a `:<refspec>`.
+  `--delete`, `--prune` (and their abbreviations), a `+<refspec>` and a `:<refspec>`;
+  a denied option attached as a value (`--message=--output=X`, `-m=--output=X`) is
+  denied too.
 
 Recovery depends on the session, read from `T3CODE_THREAD_ID`. The warning names the
 one path that fits; the deny message lists all three, the fitting one first:
