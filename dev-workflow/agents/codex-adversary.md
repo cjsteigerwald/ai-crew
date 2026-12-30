@@ -65,7 +65,7 @@ find proportionally more.
 
       | Runtime state | Route |
       |---|---|
-      | crew-codex present, driver available **and** no-floor (Step C parts (b) and (c) pass) | **Driver path** — pass `--model gpt-6-astra --effort <level>` |
+      | crew-codex present, driver available **and** no-floor (Step C parts (b) and (c) pass) | **Driver path** — pass `--model gpt-6.3-astra --effort <level>` |
       | crew-codex present, **no** driver, or a floor-era driver (codex-crew 0.8.x — Step C part (c) fails) | Codex CLI present **and** accepts `-c` → **pinned plain CLI**. Otherwise → **BLOCKING** |
       | crew-codex **absent** | Codex CLI present **and** accepts `-c` → **pinned plain CLI**. Otherwise → **BLOCKING** |
 
@@ -88,13 +88,13 @@ find proportionally more.
       **Driver path command** (the wrapper runs `git fetch origin` itself and defaults to `--base origin/main`, so never review against a stale local `main`; add `--base <ref>` only to override):
 
       ```
-      crew-adversary-review --cwd <worktree> --focus-file <path> --background --model gpt-6-astra --effort <level>
+      crew-adversary-review --cwd <worktree> --focus-file <path> --background --model gpt-6.3-astra --effort <level>
       ```
 
       `<worktree>` is the absolute path of the worktree under review, which should also be the Bash tool's working directory so the later `crew-codex await`/`status`/`result`/`steer` resolve the job.
 
       - ⚠️⚠️ **`--background` belongs ON THE COMMAND LINE.** The wrapper passes it to the ≥0.5 driver, which writes the job record, spawns a detached child, prints the job id, and returns in about a second — so the Bash tool's 120s default timeout stops mattering (reviews run 5–17 minutes). **Four dispatchers have failed this step by omitting the flag and relying only on the Bash tool's `run_in_background` parameter.** Pass both, but the flag is the one that actually protects you. Without it the wrapper runs `--wait` in the foreground and a long review dies with the Bash call.
-      - Defaults when an option is omitted: `--model gpt-6-astra`, `--effort medium`. Still pass both explicitly so the envelope's `effort requested` is the level that ran.
+      - Defaults when an option is omitted: `--model gpt-6.3-astra`, `--effort medium`. Still pass both explicitly so the envelope's `effort requested` is the level that ran.
       - **Pin the model.** Without a pin the review would inherit the CLI default, and a stale `model` pin in `~/.codex/config.toml` silently downgrades or breaks every review.
 
       ⛔⛔ **NEVER escalate effort by editing `~/.codex/config.toml` and restoring it.** That file is **global and shared by every concurrent session** on this machine — a temporary edit silently changes other sessions' review effort for its duration, and nothing records what any turn actually ran at. Escalate with the driver's `--effort`, or with the CLI's process-local `-c model_reasoning_effort=...`. Both are per-process; the config file is not.
@@ -110,7 +110,7 @@ find proportionally more.
    4. **On the first exit 4: confirm before destroying.** Long high-effort turns go legitimately silent for minutes — run one more `await <job-id> --for 540`. Only if that ALSO exits 4 (sustained ≥15 min silence twice over): `crew-codex cancel <job-id>`, then kill ONLY the wedged job's own runtime — its pid from the job's state JSON, plus the broker whose command line contains `--cwd <this job's workspaceRoot>` (find with `pgrep -af app-server-broker`, kill its children via `pkill -P <broker-pid>`, then the broker). NEVER a global `pkill -f` on generic names like `codex app-server` — brokers are per-workspace and a global kill destroys other sessions' healthy jobs. Then re-dispatch fresh (step 1) and supervise again — once only. If the retry also hangs, stop and report both HUNG results verbatim; further recovery is the orchestrator's decision.
    5. Report: return the review output verbatim (`crew-codex result <job-id>` retrieves the archived copy). On STALE, relay verbatim and stop; re-dispatch is the orchestrator's decision.
 
-   For a **plan or document review** (no diff to attack), use instead: `crew-codex task --background --model gpt-6-astra --effort <level> --prompt-file <path>` — write the mandate and the plan text or path into `<path>` exactly as in step 1 (Write tool, private path) and launch in a Bash call of its own. ⚠️ Never interpolate the mandate or plan text into the command: plan text routinely contains backticks and `$(...)`, which execute inside double quotes. `task` mode detaches properly and takes `--effort`. ⚠️ **Do not hardcode a level** — use the one Step B resolved (the named level, or `medium`). Selection rule: your project's own Codex usage governance, if it documents one. Never add `--write`.
+   For a **plan or document review** (no diff to attack), use instead: `crew-codex task --background --model gpt-6.3-astra --effort <level> --prompt-file <path>` — write the mandate and the plan text or path into `<path>` exactly as in step 1 (Write tool, private path) and launch in a Bash call of its own. ⚠️ Never interpolate the mandate or plan text into the command: plan text routinely contains backticks and `$(...)`, which execute inside double quotes. `task` mode detaches properly and takes `--effort`. ⚠️ **Do not hardcode a level** — use the one Step B resolved (the named level, or `medium`). Selection rule: your project's own Codex usage governance, if it documents one. Never add `--write`.
 2. **Pinned plain Codex CLI.** ⚠️ **If you arrived here because `crew-codex` is absent, run Steps A and B first** — they are written under step 1 but are route-independent, and step 2 needs Step B's `<level>` and Step A's observation for the envelope. Skipping them lets this route run at an effort the dispatch did not choose. ⚠️ Reachable from TWO runtime states, not one: `crew-codex` absent entirely, **or** `crew-codex` present without the `--effort` driver (Step D).
 
    Run from the repo root as a **background** Bash job polled to completion with an overall 1200s deadline: observed reviews run 5–17 minutes, and a synchronous call cannot exceed the 600s foreground Bash cap, so foreground execution fails exactly when this fallback is needed.
@@ -125,7 +125,7 @@ find proportionally more.
    if command -v crew-session-project >/dev/null 2>&1; then
      O="$(crew-session-project bind)" || { echo "session project not settled — no Codex job ran" >&2; exit 3; }
    fi
-   codex -m gpt-6-astra -c model_reasoning_effort="<level>" ${O:+-c "$O"} review "$FOCUS"
+   codex -m gpt-6.3-astra -c model_reasoning_effort="<level>" ${O:+-c "$O"} review "$FOCUS"
    ```
 
    - **The session bind is inline on purpose.** `crew-session-project bind` charges a fresh session to the calling session's project (or the configured default) and prints the `-c` override that makes `codex review` send that session id. `codex review` cannot answer a gateway's project picker, so without the override it returns the picker instead of a review. An empty `O` means no binding is needed and the command is unchanged. Exit 3 means no Codex job ran: report it as in step 0.
@@ -144,7 +144,7 @@ find proportionally more.
   ```
   config observed pre-launch: <value>
   route: <driver | plain-CLI fallback>
-  model: gpt-6-astra
+  model: gpt-6.3-astra
   effort requested: <level (named) | medium (none named)>   effort provenance: <passed --effort | pinned via -c>
   ---
   <the review output, VERBATIM>

@@ -25,7 +25,7 @@ each agent's description carries the selection criteria:
 
 | Agent | Model | Effort | Posture | Choose when |
 |---|---|---|---|---|
-| `codex-implementer-astra` | gpt-6-astra (frontier flagship) | medium | write | The hardest work: evidence scattered across many files or subsystems, multi-hour jobs that outlive a context window, debugging Sol already needed a second round on, logic spanning retries/ownership/persisted state |
+| `codex-implementer-astra` | gpt-6.3-astra (frontier flagship) | medium | write | The hardest work: evidence scattered across many files or subsystems, multi-hour jobs that outlive a context window, debugging Sol already needed a second round on, logic spanning retries/ownership/persisted state |
 | `codex-implementer-sol` | gpt-6-sol (workhorse) | xhigh | write | Default for real implementation, routine or intricate, when the evidence is bounded |
 | `codex-implementer-terra` | gpt-5.6-terra (no GPT-6 successor) | xhigh | write | Only when the brief names Terra. Not cheaper than GPT-6 Sol |
 | `codex-implementer-luna` | gpt-6-luna (affordable) | xhigh | write | Mechanical, repetitive, parallelizable chores with an exact recipe; fan out freely |
@@ -35,14 +35,15 @@ List price per million tokens (input / output): Astra $10 / $50, GPT-6 Sol
 $2 / $10, GPT-5.6 Terra $2 / $12, GPT-6 Luna $0.10 / $0.50. Per token Astra is
 5× Sol and 100× Luna. Terra is not a savings tier against GPT-6 Sol. Pins are
 defaults — a dispatch brief that explicitly names a model or effort overrides
-them (`spark` → `gpt-5.3-codex-spark`; `astra` → `gpt-6-astra` at medium unless
+them (`spark` → `gpt-5.3-codex-spark`; `astra` → `gpt-6.3-astra` at medium unless
 the brief also names an effort). GPT-5.4 Mini was retired on 2026-08-31, so
 its `mini` alias is gone; Luna is its replacement. Codex CLI 0.159.3 still
 lists `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`; this plugin pins Sol
 and Luna to the GPT-6 ids.
 
-**Why Astra runs at medium.** Medium is Astra's own registry default and
-lands on the cost/quality sweet spot; name `high` or `xhigh` in the dispatch
+**Why Astra runs at medium.** Medium lands on the cost/quality sweet spot, and
+the lane pins it explicitly because the gateway catalog's default for
+`gpt-6.3-astra` is `low`; name `high` or `xhigh` in the dispatch
 only for a hard architectural call or a debugging loop that has already
 resisted medium. GPT-6 Astra's cross-window note-taking — retaining notes
 instead of compressing them as a context window fills — is, per OpenAI's own
@@ -388,11 +389,12 @@ same output schema and same job-record shape, so `status`, `await`, `result` and
   **`xhigh` stays the ceiling** — the registry's `max`/`ultra` tiers are refused,
   because the driver bypasses the vendor validator and nothing has proven the
   app-server accepts them. The practical **floor** is narrower still: the
-  GPT-5.6 family, `gpt-6-astra` *and* `gpt-6-sol`/`gpt-6-luna` 400 on
-  `reasoning.effort` for `none` and `minimal`, so those two are accepted but
-  warned about on stderr when paired with a `gpt-5.6*` model, `gpt-6-astra`,
-  `gpt-6-sol`/`gpt-6-luna`, or no `--model` at all — the warning
-  never blocks the dispatch, and the job then fails at the API instead.
+  GPT-5.6 family, the retired `gpt-6-astra` *and* `gpt-6-sol`/`gpt-6-luna` 400 on
+  `reasoning.effort` for `none` and `minimal`, and the AIDEA gateway's Codex
+  catalog lists neither for `gpt-6.3-astra`. Those two are accepted but
+  warned about on stderr when paired with a `gpt-5.6*` model, `gpt-6.3-astra`
+  or `gpt-6-astra`, `gpt-6-sol`/`gpt-6-luna`, or no `--model` at all — the
+  warning never blocks the dispatch, and the job then fails at the API instead.
 - These imports are internal vendor modules that merely happen to be exported,
   so an upstream rename can break them. If any import or symbol is missing the
   driver **fails loudly** — naming the installed plugin version, the module and
@@ -550,7 +552,7 @@ that an auto-mode allow rule `Bash(crew-adversary-review:*)` can match
 crew-adversary-review --cwd <dir> --focus-file <path> [--base <ref>] [--model <m>] [--effort <e>] [--background]
 ```
 
-Defaults: `--base origin/main`, `--model gpt-6-astra`, `--effort medium`. It
+Defaults: `--base origin/main`, `--model gpt-6.3-astra`, `--effort medium`. It
 accepts only those long options as separate `--opt value` pairs (anything else
 exits 2), checks `<dir>` is a git work tree and the file is a non-empty regular
 file of at most 64 KiB, runs `git fetch origin` (failure exits 1), then execs the

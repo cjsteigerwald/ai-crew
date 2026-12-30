@@ -30,7 +30,7 @@ focus text is the contents of <path>. Foreground (--wait) by default.
   --cwd <dir>          git work tree to review (required)
   --focus-file <path>  readable, non-empty regular file, at most 64 KiB (required)
   --base <ref>         diff base (default: origin/main)
-  --model <m>          model (default: gpt-6-astra)
+  --model <m>          model (default: gpt-6.3-astra)
   --effort <e>         reasoning effort (default: medium)
   --background         detach the job and print its job id (no value; at most once)
 
@@ -81,7 +81,7 @@ done
 [[ $have_cwd -eq 1 ]] || die "--cwd is required"
 [[ $have_focus -eq 1 ]] || die "--focus-file is required"
 [[ -n "$base" ]] || base="origin/main"
-[[ -n "$model" ]] || model="gpt-6-astra"
+[[ -n "$model" ]] || model="gpt-6.3-astra"
 [[ -n "$effort" ]] || effort="medium"
 
 [[ -d "$cwd" ]] || die "--cwd '$cwd' is not a directory"

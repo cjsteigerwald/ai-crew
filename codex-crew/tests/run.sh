@@ -2733,12 +2733,12 @@ check "the unattributable hit is labelled as such" 0 "unattributed diff content"
 # 58o: `--effort none` on a sensitive diff is NOT raised any more, so the
 # strict-model warning about the effort actually sent must still fire.
 out="$(run_gate "infra/svc/main.tf" "STUB-DIFF" \
-  adversarial-review --effort none --model gpt-6-astra "focus")" && rc=0 || rc=$?
+  adversarial-review --effort none --model gpt-6.3-astra "focus")" && rc=0 || rc=$?
 check "none on a sensitive diff runs at none" 0 "^none\$" "$rc" "$(gate_turn_effort)"
-check "none on a sensitive diff still warns about the API" 0 "rejected by gpt-6-astra" "$rc" "$out"
+check "none on a sensitive diff still warns about the API" 0 "rejected by GPT-6 Astra" "$rc" "$out"
 out="$(run_gate "src/app.ts" "STUB-DIFF" \
-  adversarial-review --effort none --model gpt-6-astra "focus")" && rc=0 || rc=$?
-check "an unlabelled none still warns about the API" 0 "rejected by gpt-6-astra" "$rc" "$out"
+  adversarial-review --effort none --model gpt-6.3-astra "focus")" && rc=0 || rc=$?
+check "an unlabelled none still warns about the API" 0 "rejected by GPT-6 Astra" "$rc" "$out"
 
 # --- Case 58p: sensitive DIRECTORY segments, not just the final basename -----
 # The secret rule matched secret-SHAPED basenames, so `secrets/prod/config.yaml`
@@ -2945,25 +2945,29 @@ else
 fi
 
 # --- Case 59: the none/minimal guard covers the Astra lane ------------------
-# gpt-6-astra rejects `none` and `minimal` at the API exactly as the 5.6 family
-# does. Before this, the local guard was pinned to /^gpt-5\.6/i, so an Astra
+# gpt-6-astra rejected `none` and `minimal` at the API exactly as the 5.6 family
+# does, and the gateway catalog lists neither for its successor gpt-6.3-astra.
+# Before this, the local guard was pinned to /^gpt-5\.6/i, so an Astra
 # dispatch passed local validation and only failed minutes later at the API.
 for e in none minimal; do
-  out="$(run_effort adversarial-review --effort "$e" --model gpt-6-astra "focus")" && rc=0 || rc=$?
-  check "$e on gpt-6-astra warns locally" 0 "rejected by gpt-6-astra" "$rc" "$out"
-  check "$e on gpt-6-astra names the usable ladder" 0 "ladder on gpt-6-astra is low|medium|high|xhigh" "$rc" "$out"
+  out="$(run_effort adversarial-review --effort "$e" --model gpt-6.3-astra "focus")" && rc=0 || rc=$?
+  check "$e on gpt-6.3-astra warns locally" 0 "rejected by GPT-6 Astra" "$rc" "$out"
+  check "$e on gpt-6.3-astra names the usable ladder" 0 "ladder on gpt-6.3-astra (and the retired gpt-6-astra) is low|medium|high|xhigh" "$rc" "$out"
   # Warn, never block: the wrapper mirrors the RUNTIME's contract, not one
   # family's, so the dispatch still goes out.
-  check "$e on gpt-6-astra still dispatches" 0 "RENDERED Adversarial Review" "$rc" "$out"
+  check "$e on gpt-6.3-astra still dispatches" 0 "RENDERED Adversarial Review" "$rc" "$out"
 done
+# The retired id still matches, so a stale pin keeps its warning.
+out="$(run_effort adversarial-review --effort none --model gpt-6-astra "focus")" && rc=0 || rc=$?
+check "none on the retired gpt-6-astra still warns locally" 0 "rejected by GPT-6 Astra" "$rc" "$out"
 
 # A usable effort on Astra must warn about nothing. The positive half matters:
 # an absence check alone passes when the dispatch failed and printed nothing.
-out="$(run_effort adversarial-review --effort medium --model gpt-6-astra "focus")" && rc=0 || rc=$?
+out="$(run_effort adversarial-review --effort medium --model gpt-6.3-astra "focus")" && rc=0 || rc=$?
 if grep -q "RENDERED Adversarial Review" <<<"$out" && ! grep -q "rejected by" <<<"$out"; then
-  echo "PASS: medium on gpt-6-astra dispatches and warns about nothing"; pass=$((pass + 1))
+  echo "PASS: medium on gpt-6.3-astra dispatches and warns about nothing"; pass=$((pass + 1))
 else
-  echo "FAIL: medium on gpt-6-astra warned spuriously or did not dispatch (out: $out)"; fail=$((fail + 1))
+  echo "FAIL: medium on gpt-6.3-astra warned spuriously or did not dispatch (out: $out)"; fail=$((fail + 1))
 fi
 
 # Regression guard: widening the predicate must not have moved the 5.6 family's
@@ -4015,11 +4019,12 @@ check "lone cancelled job stays a failure" 1 "DONE cancelled" "$rc" "$out"
 
 # --- lane pins: each agent launches with its own model and effort ------------
 # Ported from upstream (sidkik/claude-plugins v0.8.2). The Astra lane defaults
-# to medium (its registry default and the cost/quality sweet spot); Sol and Luna
+# to medium (the cost/quality sweet spot, pinned because the catalog default for
+# gpt-6.3-astra is low); Sol and Luna
 # are GPT-6 at xhigh, Terra stays gpt-5.6-terra at xhigh. A drifted pin silently
 # changes what every dispatch costs, so each launch line is asserted verbatim.
-check_contains "astra lane pins gpt-6-astra at medium" "$AGENT_DIR/codex-implementer-astra.md" \
-  'crew-codex task --background --model gpt-6-astra --effort medium --write'
+check_contains "astra lane pins gpt-6.3-astra at medium" "$AGENT_DIR/codex-implementer-astra.md" \
+  'crew-codex task --background --model gpt-6.3-astra --effort medium --write'
 check_contains "sol lane pins gpt-6-sol at xhigh" "$AGENT_DIR/codex-implementer-sol.md" \
   'crew-codex task --background --model gpt-6-sol --effort xhigh --write'
 check_contains "terra lane pins gpt-5.6-terra at xhigh" "$AGENT_DIR/codex-implementer-terra.md" \
@@ -4743,11 +4748,11 @@ for ADV_SH in bash /bin/bash; do
 
   # Defaults + --base override.
   out="$(adv_run "$ADV_SH" --cwd "$ADV_WT" --focus-file "$ADV_FOCUS")" && rc=0 || rc=$?
-  adv_check_same "$L defaults (origin/main, gpt-6-astra, medium)" \
-    "adversarial-review|--cwd|$ADV_WT|--base|origin/main|--model|gpt-6-astra|--effort|medium|--wait|--" "$(adv_head)"
+  adv_check_same "$L defaults (origin/main, gpt-6.3-astra, medium)" \
+    "adversarial-review|--cwd|$ADV_WT|--base|origin/main|--model|gpt-6.3-astra|--effort|medium|--wait|--" "$(adv_head)"
   out="$(adv_run "$ADV_SH" --cwd "$ADV_WT" --focus-file "$ADV_FOCUS" --base origin/dev)" && rc=0 || rc=$?
   adv_check_same "$L --base override" \
-    "adversarial-review|--cwd|$ADV_WT|--base|origin/dev|--model|gpt-6-astra|--effort|medium|--wait|--" "$(adv_head)"
+    "adversarial-review|--cwd|$ADV_WT|--base|origin/dev|--model|gpt-6.3-astra|--effort|medium|--wait|--" "$(adv_head)"
 
   # --background replaces --wait; argv shape and count are unchanged.
   out="$(adv_run "$ADV_SH" --cwd "$ADV_WT" --focus-file "$ADV_FOCUS" --background --model m1 --effort high)" && rc=0 || rc=$?

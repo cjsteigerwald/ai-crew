@@ -48,11 +48,12 @@ const VALID_REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xh
 // against the account (devops docs/ai/codex-crew-setup.md): the GPT-5.6 family
 // returns a 400 on reasoning.effort for `none` and `minimal`, so the usable
 // ladder on the models we actually dispatch (sol/terra/luna) starts at `low`.
-// gpt-6-astra rejects the same two. We still ACCEPT all six — another model
-// family may take them, and pinning the wrapper to one family's limits would be
-// wrong, which is why VALID_REASONING_EFFORTS above is deliberately NOT narrowed
-// — but we warn, because otherwise the failure surfaces as an opaque API 400
-// minutes into a job rather than as a predictable consequence of the flag.
+// gpt-6-astra rejected the same two, and gpt-6.3-astra lists neither (see its
+// row below). We still ACCEPT all six — another model family may take them,
+// and pinning the wrapper to one family's limits would be wrong, which is why
+// VALID_REASONING_EFFORTS above is deliberately NOT narrowed — but we warn,
+// because otherwise the failure surfaces as an opaque API 400 minutes into a
+// job rather than as a predictable consequence of the flag.
 const EFFORTS_REJECTED_BY_STRICT_MODELS = new Set(["none", "minimal"]);
 
 // One row per model family known to 400 on `none`/`minimal`. A row carries its
@@ -66,9 +67,12 @@ const MINIMAL_EFFORT_REJECTING_MODELS = [
     ladder: "The usable ladder on gpt-5.6-sol/terra/luna is low|medium|high|xhigh."
   },
   {
-    pattern: /^gpt-6-astra/i,
-    label: "gpt-6-astra",
-    ladder: "The usable ladder on gpt-6-astra is low|medium|high|xhigh."
+    // gpt-6.3-astra is the lane's model; gpt-6-astra is no longer served but
+    // still matches, so a stale pin keeps its warning. The gateway catalog lists
+    // gpt-6.3-astra's efforts from `low` up, with no `none`/`minimal`.
+    pattern: /^gpt-6(\.\d+)?-astra/i,
+    label: "GPT-6 Astra",
+    ladder: "The usable ladder on gpt-6.3-astra (and the retired gpt-6-astra) is low|medium|high|xhigh."
   },
   {
     // Sol and Luna moved to GPT-6 when this fork followed upstream v0.8.2. The

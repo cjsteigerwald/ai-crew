@@ -264,7 +264,7 @@ Execution rules:
   model or effort named in the request overrides them. Sol, Terra and Luna
   pin `xhigh`; Astra and the reviewer pin `medium`. `spark` maps to
   `--model gpt-5.3-codex-spark`; `astra` maps to
-  `--model gpt-6-astra --effort medium`, and an effort named in the request
+  `--model gpt-6.3-astra --effort medium`, and an effort named in the request
   still wins.
 - `cancel`, `redirect` and cross-job triage belong to the main thread
   (`/codex:status`, `/codex:cancel`); a crew agent only awaits the one job it
@@ -374,8 +374,10 @@ sanitizer to what is already on disk, for jobs archived by an earlier version.
 It never deletes an archived job, rewrites only when the sanitized bytes differ,
 and a second pass is byte-for-byte a no-op.
 
-Model ladder (Codex CLI 0.159.3): **gpt-6-astra** = frontier flagship,
-registry default effort `medium`, reserved for the hardest work —
+Model ladder (Codex CLI 0.159.3; the astra id is from the AIDEA gateway catalog): **gpt-6.3-astra** = frontier flagship,
+replacing gpt-6-astra, which the AIDEA gateway no longer serves (2026-12-29).
+The gateway's Codex catalog lists its default effort as `low`; the astra lane
+pins `medium` explicitly. Reserved for the hardest work —
 cross-cutting changes whose evidence is
 scattered across many files or subsystems, multi-hour jobs that will outlive
 a context window, debugging that Sol already needed a second round on, or
@@ -398,13 +400,15 @@ Sol also list `ultra`). The companion runtime still rejects `max`/`ultra`, so
 keeps that same ceiling rather than widening it.
 
 The practical **floor** is narrower than the validator's: the GPT-5.6 family
-(sol/terra/luna), gpt-6-astra *and* gpt-6-sol/luna return a 400 on `reasoning.effort` for
-`none` and `minimal`, so the usable ladder there is `low|medium|high|xhigh`.
+(sol/terra/luna), the retired gpt-6-astra *and* gpt-6-sol/luna return a 400 on
+`reasoning.effort` for `none` and `minimal`, and the AIDEA gateway's Codex
+catalog lists neither for gpt-6.3-astra, so the usable ladder there is
+`low|medium|high|xhigh`.
 Both values are still accepted by the validator — it mirrors the runtime's
 contract, not one family's — but on the `adversarial-review --effort` driver
 path `crew-codex` warns on stderr before dispatching when `none`/`minimal` is
-paired with a `gpt-5.6*` model, `gpt-6-astra`, `gpt-6-sol`/`gpt-6-luna`, or
-no `--model` at all (the
+paired with a `gpt-5.6*` model, `gpt-6.3-astra` or `gpt-6-astra`,
+`gpt-6-sol`/`gpt-6-luna`, or no `--model` at all (the
 config default is a 5.6 model) — see `modelRejectsMinimalEfforts()` in
 `lib/review-with-effort.mjs`. It warns, never blocks: the dispatch still goes
 out and then fails at the API, not in the wrapper. That warning is scoped to

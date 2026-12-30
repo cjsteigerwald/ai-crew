@@ -1,5 +1,5 @@
 {
   "name": "harness-skills",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Crew configuration writer and the ai-crew-update plugin updater/reconciler."
 }
