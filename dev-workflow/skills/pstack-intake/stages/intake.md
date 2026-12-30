@@ -4,35 +4,8 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
 
 ## 1. Resolve and fetch
 
-Resolve the reference ONCE into: tracker, host, repo or project, id, canonical URL, docKey.
-
-**Readiness-only.** For "is this ticket ready", step 1 only resolves and fetches: no
-read-only or leftover-branch check, no step 0 items 3-5, and nothing written under
-`<handoffs_dir>/<docKey>/` (no directory, lock, snapshot or run files). When
-`requirements.md` already exists, read it and `run-state.md` without **Takeover** (a legacy
-run doc has no `run-state.md`: read `requirements.md` alone, operations/resume.md **Legacy run
-doc**, and never migrate it here), report their Status and Gap table, and suggest
-"continue <docKey>" (no **Resume**). Pin and register still run (Invariant 1).
-
-| Input | Tracker | docKey |
-|---|---|---|
-| `owner/repo#N`, `https://github.com/owner/repo/issues/N` | github | `<owner>-<repo>-<N>` |
-| `#N` | github; repo from the user or the coordinator home's repo index, never from a checkout | `<owner>-<repo>-<N>` |
-| `PROJ-571`, a Jira `/browse/PROJ-571` URL | jira | `PROJ-571` |
-
-Every GitHub command carries `-R <owner>/<repo>`. The code repo is the issue's repo unless the
-user names another; for Jira, take it from the user or the index. The **index** is the Repos
-list in `<coordinator_home>/CLAUDE.md`, when the coordinator home has one. The primary clone is
-the repo's path under `<workspace_root>` from the index; without an index entry, it is the
-clone under `<workspace_root>` whose `origin` names `<owner>/<repo>` (ask when there is none
-or more than one). Check the repo's index entry: stop on a read-only repo, since step 7 pushes
-a branch there (a terminal stop, step 0). Without an entry, ask the user whether the repo is
-read-only. Before deciding this is a first entry: if `<handoffs_dir>/<docKey>/requirements.md`
-exists, go to **Resume**. Otherwise run `git -C <primary> fetch origin`, then
-`git -C <primary> ls-remote --heads origin '<docKey lowercase>/main'`; a run branch with no
-`requirements.md` is left from an earlier run, so ask the user before continuing (declining is
-a terminal stop, step 0), unless **Start over** (operations/interruption.md) already
-reconciled it.
+The ticket-first resolve (docKey table, repo checks, leftover-branch ask) is replaced in U6
+(AC-1, AC-45).
 
 - **GitHub:** `gh issue view <N> -R <owner>/<repo> --json number,title,body,labels,assignees,milestone,state,url`
   and `gh issue view <N> -R <owner>/<repo> --comments`.
@@ -59,48 +32,13 @@ Draft, Fetched snapshot referencing `snapshot.md`, Config filled with step 0's f
 the primary clone path, and a Run log opening with the claim line. Save `requirements.md` after
 each step-3 answer. Then finish step 0, items 3-5.
 
-## 2. Gap analysis
+## 2-3. Gap analysis and gap questions
 
-Rate every row of [checklist.md](../checklist.md) Present / Vague / Missing, each with a one-line
-reason citing where (description, comment by X on date, linked item). Missing means you looked
-in every fetched source. An AC is Present only if testable as written. Conflicts between
-sources go in the Contradictions row with both statements and where each lives. Show the table,
-then the ordered question agenda. For "is this ticket ready", stop here with the verdict, a
-terminal stop (step 0): this run holds no lock, so it only deregisters.
+Replaced in U7 (AC-15, AC-16).
 
-## 3. Close the gaps (HARD GATE)
+## 4-5. Requirements doc and writeback
 
-1. Run `t3-pstack:in-your-own-words` on the ticket plus the gap table: restate goal and
-   problem. Done when the user confirms or corrects the restatement.
-2. When the ask is broad and shallow, run `t3-pstack:sharpen` on it; offer its rewrite as an
-   option, never adopt it silently.
-3. Work the agenda one question per message (see **Controls**). You may propose draft AC,
-   phrased testably; the user accepts, edits, or rejects each. Log `Q -> A (date)`. Re-rate
-   after each answer.
-4. If the work clearly exceeds one session, record "multi-session: figure-it-out in step 6" and
-   keep closing gaps.
-5. Ask (see **Controls**) who owns the repo (ours, or another team's: ask before changing) and
-   who merges the PR (the user, or this session once the user approves). Log both answers in
-   the Decision log and the Run log; step 11 depends on who merges.
-
-**Gate:** zero Vague or Missing rows and zero unresolved contradictions, except rows the user
-explicitly deferred or marked out of scope (recorded with their words). No design, plan, or code
-before the gate passes. "Just build it" does not pass the gate: name the open rows, offer to
-defer each explicitly, and ask the next question.
-
-## 4. Requirements doc
-
-Fill the remaining sections of `<handoffs_dir>/<docKey>/requirements.md`. Fill the AC
-table: every AC numbered `AC-n`, disposition active / deferred / dropped, verification method
-automated command / manual by user / post-merge. Status Draft. Show the doc; only after the
-user's OK, append it to Approvals, set `run-state.md`'s Status Ready and log it.
-
-## 5. Writeback offers
-
-Ask ONE multi-select question (**Controls**), one option per write, each skippable: per
-primary item and confirmed Equivalent, a GitHub `gh issue comment -R ...` with the settled AC
-or `gh issue edit -R ... --body-file`, or a Jira comment via MCP or REST. Make only the
-chosen writes.
+Replaced in U6/U7 (AC-20, AC-28).
 
 **Own ticket writes.** After every ticket write this thread makes (here, step 6's Jira
 comment, step 11, **Cancel**, step 12), re-read the item and compare it with `snapshot.md`

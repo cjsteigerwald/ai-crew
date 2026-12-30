@@ -8,16 +8,8 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
 `run-state.md` for stage eligibility. Read both first. Use the paths in `run-state.md`'s
 Config; when one differs from what step 0 resolved, stop and ask which holds.
 
-**Legacy run doc.** A run started by pstack-intake 0.2.21 or earlier has no `run-state.md`:
-its Fetched snapshot, Config, Status, Verification, Chain artifacts and Run log sit in
-`requirements.md`. When `run-state.md` is missing and `requirements.md` has a `## Run log` or
-`## Config` section, read its Config for the paths and, after step 0 items 1-2, check them as
-above (a path that differs from step 0 stops and asks) before you ask ONE question: migrate
-(Recommended) or start over (**Start over**, operations/interruption.md).
-Migrate runs under the **Owner lock**: take it first (**Takeover**; **Claim** reads the
-generation from `requirements.md`'s Run log, and its `owner | claimed gen <n>` line goes there),
-then move those sections verbatim into a new `run-state.md` from [template.md](../template.md),
-remove them from `requirements.md`, log `resume | migrated legacy run doc | head <sha> |` and continue below.
+**Legacy run doc.** A run started by pstack-intake 0.2.21 or earlier has no `run-state.md`;
+its handling is replaced in U5/U6 (AC-50).
 
 Resume runs step 0 items 1-2 first: pin and register this thread. When `run-state.md`'s Status
 is Cancelled, read [operations/interruption.md](interruption.md) (**Cancel**) whole before
@@ -49,10 +41,9 @@ rewritten) before item 1.
    plan path and approval; ticket ids; each Chain artifacts row with "N commits behind HEAD"
    or "not on branch"; the conformance row's script line, reviewer verdict and amendment ids
    (or "none"); Verify; PR number, head, isDraft, checks; past step 7, each recorded helper's task id and state: `task_status` for a task the Run log attributes to this thread, and its child thread's state (`t3_thread_read`) for another owner's task (**Another owner's task**, operations/ownership.md).
-4. "Suggested next": step 12 when the PR is merged; otherwise the earliest invalidated or
+4. Next stage: step 12 when the PR is merged; otherwise the earliest invalidated or
    unrecorded stage. When the last stage is the step 6 handoff (`handoff.md` present, approval
-   logged), that is step 7 from **Checkout**; item 7 of step 6 is not rerun. Ask ONE question:
-   the suggestion (Recommended), start over, or jump to a named step.
+   logged), that is step 7 from **Checkout**; item 7 of step 6 is not rerun. Continue there.
 
 Resume only chooses where to continue; it never marks a gate passed. An interrupted poteto-mode run is not trusted: `task_cancel` each of this thread's recorded helpers that is not terminal and confirm with `task_status` (a stall per **Helper wait** (stages/implement.md) is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks); handle every other recorded helper per **Another owner's task** (operations/ownership.md).
 When any task still blocks or is live, stop before re-invoking poteto-mode and report each by its link, a held stop: the lock is kept, the next Resume reruns this rule, and a coordinator's child sends `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`; otherwise re-invoke poteto-mode (step 7; **Delivery choice** picks its Delivery line) with consolidated scope. Its commits stay on the branch as unreviewed input that the new run reviews and

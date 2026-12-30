@@ -115,8 +115,7 @@ lock** before it writes anything.
 
 Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |`, `<n>`
 the generation this thread just claimed, when another thread held the run before, and remove
-that thread's line from `<handoffs_dir>/active-coordinators.md` (step 0 registered this one); after a pending-handoff
-takeover, mark it `forwarding to <this thread's link>` instead, and remove it at close-out. After a pending-handoff
+that thread's line from `<handoffs_dir>/active-coordinators.md` (step 0 registered this one). After a pending-handoff
 takeover, run the gap check in `dev-workflow:coordinate-threads` "Resuming" step 5 before any other
 action: the old thread already re-pointed the helpers `handoff.md` lists (step 6),
 so re-send "Coordinator moved" only to a helper whose re-point the Run log, `handoff.md` or the

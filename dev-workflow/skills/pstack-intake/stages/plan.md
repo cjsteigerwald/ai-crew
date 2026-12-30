@@ -30,38 +30,10 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
      complete) until it exits 0, before items 5 and 6; exit 2 is a usage error. Whether each
      mapped check proves its AC stays your judgment.
    - **Endpoint:** one draft PR. **Tier:** pick per **Review tiers** (stages/validate.md; brief floor included), applied to the planned change.
-4. **Sub-issues.** Run this before items 5 and 6, so the ids are in `plan.md` before its hash
-   is recorded. **Large** means the plan has two or more slices. A multi-session item
-   (flagged in step 3) is always large: plan at least one slice per phase. A large item gets
-   one sub-issue per slice. This is required, not an offer. A single-slice item gets none.
-   - Before showing the list, check `gh`: `gh issue create --help` must list `--parent` and
-     `--blocked-by`; otherwise log it and stop like a decline. Then show the list (title, AC
-     ids, `Blocked by` lines; for Jira, the GitHub parent first) and ask ONE question: create
-     as listed (Recommended) or edit the list. There is no Skip, and "skip" here counts as
-     declining. If the user declines, log it and stop before step 7 (a terminal stop, step 0).
-     Never implement a large item without sub-issues, and never cut a multi-session item to one
-     slice to avoid them.
-   - GitHub: `gh issue create -R <parent's owner>/<repo> --parent <N> --blocked-by <M,...> --title ... --body-file ...`
-     (`-R` names the parent issue's repo, which may differ from the code repo; create blockers
-     first so `--blocked-by` can name them). The body lists the slice's AC ids,
-     `Part of owner/repo#N`, and `Blocked by owner/repo#M` lines, which stay the record.
-     Read back `gh api repos/<owner>/<repo>/issues/<N>/sub_issues --jq '.[].number'` and confirm
-     every child is listed.
-   - Jira: there are no Jira sub-tasks. First create a GitHub parent issue in the code repo:
-     `gh issue create -R <owner>/<repo> --title "<KEY>: <ticket title>" --body-file ...`, its
-     body linking the Jira issue URL and listing the slices. Then create the sub-issues under
-     that parent exactly as for GitHub (`--parent <parent N>`, `--blocked-by`), and read them
-     back the same way. After the read-back, offer (live yes, with Skip) a Jira comment that
-     links the GitHub parent.
-   - Write each sub-issue id against its slice in `plan.md` (and the GitHub parent of a Jira
-     item), and record them in Chain artifacts.
-   - When item 5's review or item 6's approval changes the slice list, rerun this item against
-     the sub-issues that already exist (add or edit them under the same one-yes rule, offer
-     each close with Skip), then rerun item 5.
+4. **Sub-issues.** Replaced in U6/U7 (AC-21, AC-77(c)).
 5. Full tier: run `t3-pstack:interrogate` on the plan doc (Delegate contract, report only),
    with the seats resolved per **Interrogate seats** (stages/validate.md; crew-config key
    `intake_interrogate_seats`).
    Disposition each finding per **Review tiers** (stages/validate.md); record `plan pass @<plan.md sha256, first 12 hex>`.
-6. **Approval:** user OK on `plan.md`, shown with every slice's Verification block, appended
-   to `requirements.md`'s Approvals with the plan.md sha256 and logged, before step 7.
+6. **Approval:** replaced in U6/U7 (AC-20, AC-25, AC-75).
 7. **Handoff.** After Approval, before step 7: read [operations/handoff.md](../operations/handoff.md) whole and run it.

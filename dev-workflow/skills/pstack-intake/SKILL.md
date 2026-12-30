@@ -2,11 +2,10 @@
 name: pstack-intake
 description: >
   Resumable intake for an existing ticket in a t3-pstack session: resolves and fetches it,
-  gap-analyzes it, interviews the user one question at a time until every gap is closed or
-  deferred, writes its requirements doc under the crew-config handoffs directory, then plans
-  with a verification block per slice, splits large items into GitHub sub-issues, and
-  implements through one t3-pstack poteto-mode run in a single worktree that opens one draft
-  PR. Checks reviews by tier, verifies each AC and cleans up branches and worktrees after
+  writes its requirements doc under the crew-config handoffs directory, then plans with a
+  verification block per slice and implements through one t3-pstack poteto-mode run in a
+  single worktree that opens one draft PR. Checks reviews by tier, verifies each AC and
+  cleans up branches and worktrees after
   merge. Use for "intake PROJ-571", "pick up owner/repo#N", "start work on #12", "continue
   PROJ-571", a pasted Jira or GitHub issue URL, or "is this ticket ready" in T3 Code sessions
   started from the coordinator home. Needs the t3-pstack plugin. In T3, prefer this over
@@ -78,7 +77,7 @@ file, in this file, or in the operation file the second table lists for it.
 |---|---|---|
 | [operations/ownership.md](operations/ownership.md) | **Owner lock** (Claim, Hold, Release, Stale lock), **Takeover** | step 1 claims; Hold before every write; Resume, Cancel, Start over and the handoff claim or release |
 | [operations/handoff.md](operations/handoff.md) | step 6, item 7: `handoff.md`, resume memory, this thread or a fresh thread, Continue here | after Approval, before step 7 |
-| [operations/resume.md](operations/resume.md) | **Resume**: refetch, reconstruct, status block, Suggested next | "continue <docKey>", or step 1 finds `requirements.md` |
+| [operations/resume.md](operations/resume.md) | **Resume**: refetch, reconstruct, status block | "continue <docKey>", or step 1 finds `requirements.md` |
 | [operations/interruption.md](operations/interruption.md) | **Pausing**, **Cancel**, **Start over** | the user pauses, cancels or starts over; a Resume whose `run-state.md` has Status Cancelled, before anything else |
 
 ## Ownership
@@ -87,9 +86,7 @@ Once this skill is entered, first entry or resume, it is the outer workflow. Eve
 skill and playbook runs as a bounded step that returns control here.
 
 - The session-start nudge to enter `t3-pstack:poteto-mode` is satisfied by step 7, which
-  invokes it with the **Step 7 prompt**. Do not enter poteto-mode earlier. This skill does not
-  use `dev-workflow:coordinate-threads` and starts no worker threads; it never runs in a
-  session that has loaded it (step 0).
+  invokes it with the **Step 7 prompt**. Do not enter poteto-mode earlier.
 - Invoke a pstack skill as `t3-pstack:<name>` (`/t3-pstack:<name>` or the Skill tool). Most
   are `disable-model-invocation`; when the Skill tool refuses one, read
   `<plugin root>/skills/<name>/SKILL.md` whole and follow it, as poteto-mode does.
@@ -157,18 +154,37 @@ worktree-cleanup, orchestrate).
 Propagate: every child brief you write carries this entire block unchanged; permissions
 may only narrow, never widen; this block overrides any skill or playbook instruction it
 conflicts with; if you cannot propagate it, do not spawn, stop and report.
-Before ending a turn, list your own pending background tasks. A subagent that T3 lists with runCount 0 and a blank prompt (in the recorded cases a background observer, which may have run in Claude Code and may show `running`)
-is cancelled or settled and removed, so the turn ends with no live child
-work and the completion reaches the parent. `waiting` is not healthy: read each
-`pendingBackgroundTasks` child's latest run status (the child thread's own list via
-`t3_thread_read`, or this thread's `delegate_task` tasks via `task_status`). A child whose latest run is `completed` and whose only pending work is subagents T3 lists with runCount 0 and a blank prompt, whatever their status, is a stall: read its result (`task_status`
-summary or `t3_thread_read`), `task_cancel` the child (a finished task keeps its result),
-confirm with `task_status` that it is terminal, then continue and tell the owner or coordinator. A completed child with a descendant that has a run in progress (subagents T3 lists with runCount 0 and a blank prompt do not count, whatever their status) is not a stall; check it again after 15 minutes. `task_status` alone cannot show the stall: its aggregate status stays `running` and `hasPendingChildRuns` covers later runs in the child's own thread, not descendants, so before cancelling `t3_thread_read` the child thread and each pending child under it and confirm no descendant run is in progress (subagents T3 lists with runCount 0 and a blank prompt do not count); an inspection you could not complete is unknown, not a stall, so check it again later. A descendant waiting on an approval or question (`pendingRequestCount` above 0) is not a stall: surface it to the owner or coordinator instead of cancelling. In this machine's T3 store (2026-12-03 to 2026-12-07), every Claude subagent with a blank prompt was a `sidkik-sdlc-observer` background observer; why it attaches is unverified.
+Wake rule: <paste the rule paragraph of the **Wake rule** section below verbatim>
 Return to the caller at the stop point with:
 what changed, commits (SHAs), evidence, open questions, the task id and any worktree or
 branch of every child you started, and the Chain artifacts rows, Verification rows and Run
 log lines you produced.
 ```
+
+## Wake rule
+
+This thread follows the rule below, and every delegate and helper brief carries it
+verbatim (**Delegate contract**, the **Step 7 prompt**).
+
+Before ending a turn, list your own pending background tasks.
+A subagent that T3 lists with runCount 0 and a blank prompt (in the recorded cases a background
+observer, which may have run in Claude Code and may show `running`) is cancelled or settled and
+removed, so the turn ends with no live child work and the completion reaches the parent.
+`waiting` is not healthy: read each `pendingBackgroundTasks` child's latest run status (the
+child thread's own list via `t3_thread_read`, or this thread's `delegate_task` tasks via
+`task_status`). A child whose latest run is `completed` and whose only pending work is subagents
+T3 lists with runCount 0 and a blank prompt, whatever their status, is a stall: read its result
+(`task_status` summary or `t3_thread_read`), `task_cancel` the child (a finished task keeps its
+result), confirm with `task_status` that it is terminal, then continue and tell the owner or
+coordinator. A completed child with a descendant that has a run in progress (subagents T3 lists
+with runCount 0 and a blank prompt do not count, whatever their status) is not a stall; check it
+again after 15 minutes. `task_status` alone cannot show the stall: its aggregate status stays
+`running` and `hasPendingChildRuns` covers later runs in the child's own thread, not
+descendants, so before cancelling `t3_thread_read` the child thread and each pending child under
+it and confirm no descendant run is in progress (subagents T3 lists with runCount 0 and a blank
+prompt do not count); an inspection you could not complete is unknown, not a stall, so check it
+again later. A descendant waiting on an approval or question (`pendingRequestCount` above 0) is
+not a stall: surface it to the owner or coordinator instead of cancelling.
 
 ## Controls
 
@@ -182,13 +198,8 @@ log lines you produced.
   `step <n> | skip refused, run stopped (user) | head <sha> |`, `task_cancel` this thread's tasks running that stage (the tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet; confirmed terminal per **Helper wait**, stages/implement.md), handle the rest per **Another owner's task** (operations/ownership.md), naming each live task by its link, and deregister and release (step 0). The
   run does not continue; Resume restarts at that stage. Optional offers and individual gap
   questions stay skippable.
-- External writes (ticket comments, edits, issue creation, PR state) each need a live yes from
-  the user, with a Skip option. This overrides poteto-mode's "just do it" for ticket updates.
-  After each ticket write, apply **Own ticket writes** (step 5). There are four exceptions.
-  **Sub-issues** for a large item (step 6, item 4), including the GitHub parent issue of a Jira
-  item, need one yes on the list, with no Skip. Creating the draft PR (step 7) needs no extra
-  yes. Fixing the PR's draft state, ticket references or doc copy (step 10) needs no extra yes.
-  Post-merge cleanup (step 12) runs without asking.
+- External writes: the live yes per write is replaced in U6/U7 (AC-28, AC-77). After each
+  ticket write, apply **Own ticket writes** (step 5).
 - Use `AskUserQuestion` for every question: one question per message, 2-3 concrete options,
   the recommendation first and labelled, plus Skip. If the harness has no question tool, ask
   one question in prose. A coordinator's child sends each question to its coordinator
@@ -239,9 +250,8 @@ else: a Cancelled run continues only through its explicit revive-or-start-over q
 take the lock (**Takeover**, [operations/ownership.md](operations/ownership.md)), finish step 0
 (items 3-5), refetch, reconstruct and print the status block. The next eligible stage is step
 12 when the PR is merged, otherwise the earliest invalidated or unrecorded stage, judged with
-**covers**; after the step 6 handoff it is step 7 from **Checkout**. Ask ONE question first
-(operations/resume.md, item 4): that suggestion, start over, or jump to a named step. Then read
-the chosen stage's file whole and continue. Resume never marks a gate passed.
+**covers**; after the step 6 handoff it is step 7 from **Checkout**. Read that stage's file
+whole and continue. Resume never marks a gate passed.
 
 ## Codex adaptation notes
 

@@ -22,8 +22,6 @@ PR ready; a Jira transition; a final ticket comment with the PR link. GitHub iss
 `Closes` lines (step 10, for a Jira item its GitHub parent and sub-issues) close when the PR
 merges, so do not close them by hand. Repeat every active AC not verified, with its result.
 Set `run-state.md`'s Status Delivered (all active AC verified) or Partial.
-End with a one-line offer of `t3-pstack:reflect`; its backlog filing stays under the Delegate
-contract: ask before any write.
 
 **Merge offer.** The merge is never an option in that question. A dialog answer never
 approves a merge: crew-gates' merge-gate treats it as revoking, since a model can answer a

@@ -1575,10 +1575,9 @@ pir_has "AC-6" preflight.md "$PIR_PRE" "$PIR_DUP_SENTENCE"
 echo "ok: pstack-intake review tier asserts ran (#76)"
 
 echo "== finished child wakes its parent (#79) =="
-# The rules sit in each of four places: coordinate-threads section 2 and section 3, pstack-intake's
-# Delegate contract (inside its fenced block) and its step 7 file, which also carries them inside
-# the Step 7 prompt block so poteto-mode copies them into every helper brief. Sections are cut from
-# the raw file, then whitespace-joined.
+# The rules sit in coordinate-threads section 2 and section 3, and once in pstack-intake: its
+# SKILL.md **Wake rule** section, which the Delegate contract and the Step 7 prompt paste by
+# placeholder. Sections are cut from the raw file, then whitespace-joined.
 sw_sec() { bdocs_join "$(awk -v s="$2" -v e="$3" 'index($0,s)==1{on=1;next} on&&index($0,e)==1{on=0} on' "$1")"; }
 sw_para() { bdocs_join "$(awk -v s="$2" -v e="$3" 'index($0,s)==1{on=1} on&&index($0,e)==1{exit} on' "$1")"; }
 sw_fence() { bdocs_join "$(awk -v s="$2" 'index($0,s)==1{h=1;next} h&&!on&&/^```text/{on=1;next} on&&/^```/{exit} on' "$1")"; }
@@ -1587,8 +1586,8 @@ SW_INT="$ROOT/skills/pstack-intake"
 SW_S2="$(sw_sec "$SW_COO" '## 2. Launch' '## 3. ')"
 SW_S3="$(sw_sec "$SW_COO" '## 3. The brief' '## 4. ')"
 SW_DC="$(sw_fence "$SW_INT/SKILL.md" '## Delegate contract')"
+SW_WR="$(sw_sec "$SW_INT/SKILL.md" '## Wake rule' '## ')"
 SW_S7F="$(pir_load "$SW_INT/stages/implement.md")"
-SW_S7="$(sw_para "$SW_INT/stages/implement.md" '**Helper wait.**' 'A fix round')"
 SW_P7="$(sw_sec "$SW_INT/stages/implement.md" '**Step 7 prompt.**' '**Delivery (fix round).**')"
 SW_R1a='Before ending a turn, list your own pending background tasks.'
 SW_R1b='A subagent that T3 lists with runCount 0 and a blank prompt (in the recorded cases a background observer, which may have run in Claude Code and may show `running`) is cancelled or settled and removed, so the turn ends with no live child work and the completion reaches the parent.'
@@ -1600,9 +1599,11 @@ SW_R2d='A completed child with a descendant that has a run in progress (subagent
 SW_R2e='`task_status` alone cannot show the stall: its aggregate status stays `running` and `hasPendingChildRuns` covers later runs in the child'"'"'s own thread, not descendants, so before cancelling `t3_thread_read` the child thread and each pending child under it and confirm no descendant run is in progress (subagents T3 lists with runCount 0 and a blank prompt do not count); an inspection you could not complete is unknown, not a stall, so check it again later.'
 SW_R2f='A descendant waiting on an approval or question (`pendingRequestCount` above 0) is not a stall: surface it to the owner or coordinator instead of cancelling.'
 SW_R3='In this machine'"'"'s T3 store (2026-12-03 to 2026-12-07), every Claude subagent with a blank prompt was a `sidkik-sdlc-observer` background observer; why it attaches is unverified.'
-sw_all() { # <AC> <label> <joined content>
+sw_all() { # <AC> <label> <joined content> [no-R3]
   local ph
-  for ph in "$SW_R1a" "$SW_R1b" "$SW_R2a" "$SW_R2a2" "$SW_R2b" "$SW_R2c" "$SW_R2d" "$SW_R2e" "$SW_R2f" "$SW_R3"; do
+  local phs=("$SW_R1a" "$SW_R1b" "$SW_R2a" "$SW_R2a2" "$SW_R2b" "$SW_R2c" "$SW_R2d" "$SW_R2e" "$SW_R2f")
+  [ -n "${4:-}" ] || phs+=("$SW_R3")
+  for ph in "${phs[@]}"; do
     printf '%s\n' "$3" | grep -qF -- "$ph" || fail "#79 $1: $2 missing '$ph'"
   done
   if printf '%s\n' "$3" | grep -qF -- 'unchanged for more than 15 minutes'; then fail "#79 $1: $2 still uses the old 15-minute stall criterion"; fi
@@ -1612,10 +1613,12 @@ sw_has() { # <AC> <label> <joined content> <phrase>
 }
 sw_all "AC-1" "coordinate-threads section 2" "$SW_S2"
 sw_all "AC-1" "coordinate-threads section 3" "$SW_S3"
-sw_all "AC-2" "pstack-intake Delegate contract (inside its fence)" "$SW_DC"
-sw_all "AC-2" "pstack-intake step 7 Helper wait paragraph (implement.md)" "$SW_S7"
-# F1: poteto-mode copies the rules into every helper brief, so they sit in the Step 7 prompt block.
-sw_all "F1" "pstack-intake Step 7 prompt block" "$SW_P7"
+# pstack-intake keeps one wake rule (SKILL.md **Wake rule**), without the store observation.
+sw_all "AC-2" "pstack-intake SKILL.md Wake rule section" "$SW_WR" no-R3
+sw_has "AC-2" "pstack-intake Wake rule section" "$SW_WR" 'an inspection you could not complete'
+sw_has "AC-2" "pstack-intake Delegate contract (inside its fence)" "$SW_DC" 'Wake rule: <paste the rule paragraph of the **Wake rule** section below verbatim>'
+# F1: poteto-mode copies the rules into every helper brief, so the Step 7 prompt block pastes them.
+sw_has "F1" "pstack-intake Step 7 prompt block" "$SW_P7" 'Wake rules: <paste the rule paragraph of the **Wake rule** section of SKILL.md verbatim>'
 sw_has "F1" "Step 7 prompt block" "$SW_P7" 'Put these limits and the wake rules in every helper brief.'
 # F2: the section 2 fallback reads `waiting` children and covers delegate_task children, with a removal condition.
 sw_has "F2" "coordinate-threads section 2" "$SW_S2" 'each child that went idle since it last reported or is `waiting`'

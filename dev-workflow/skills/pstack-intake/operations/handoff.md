@@ -43,9 +43,8 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
      `dev-workflow:coordinate-threads` section 4 (read-only query, same fallbacks, same budget:
      20% of the window by default, or the fraction or token count the user sets) and write the reading on the checklist's `Context at handoff`
      line.
-   - Ask ONE question (**Controls**): continue in this thread (Recommended while the reading is
-     under budget), or launch a fresh thread (Recommended once it is over budget, or when it
-     could not be read). Skip counts as the Recommended option.
+   - Continue in this thread while the reading is under budget; launch a fresh thread once it
+     is over budget or could not be read (the question is replaced in U6/U7, AC-29).
    - **This thread:** log the choice and go to step 7.
    - **Fresh thread:** first log `step 6 | handoff: launching fresh thread | head <sha> |`,
      then `t3_thread_launch` in the coordinator home's T3 project (`t3_project_list`) with the
@@ -57,9 +56,9 @@ Part of [pstack-intake](../SKILL.md). Read the router first; read this file whol
      `dev-workflow:coordinate-threads` section 3 describes.
      **Launch fails:** nothing has moved and this thread still holds the lock. Log
      `step 6 | handoff: launch failed | head <sha> | <error>`, mark the checklist launch line
-     `launch failed: <error>`, then ask ONE question: retry the
-     launch (repeat this **Fresh thread** bullet from its first log line, so **Takeover**
-     still sees a pending handoff), or continue here (go to step 7).
+     `launch failed: <error>`, then retry the launch once (repeat this **Fresh thread** bullet
+     from its first log line, so **Takeover** still sees a pending handoff); if it fails again,
+     continue here (go to step 7). Replaced in U6/U7 (AC-68, AC-80).
      **Launch succeeds:** log `step 6 | handoff: fresh thread <link> | head <sha> |`. Right
      after it, pin the fresh thread (`t3_thread_organize`, action `pin`, with its threadId; its
      own step 0 pin stays as a backstop), then re-point every helper `handoff.md` lists, with the
