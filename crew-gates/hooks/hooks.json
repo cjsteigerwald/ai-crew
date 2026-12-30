@@ -54,6 +54,15 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/context-budget-gate.py\""
           }
         ]
+      },
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/thread-lineage-gate.py\""
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -81,6 +90,15 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/context-budget-gate.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__t3-code__t3_thread_launch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/thread-lineage-gate.py\""
           }
         ]
       }

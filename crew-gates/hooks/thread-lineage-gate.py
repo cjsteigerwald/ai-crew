@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""thread-lineage-gate: a T3 handoff continuation deletes its predecessor first,
+and is titled "<name> (N+1)".
+
+PreToolUse  t3_thread_launch: a launch whose prompt carries the line
+            `predecessor-thread: <id>` is a handoff. Deny unless <id> is this thread and
+            the title is this thread's base name plus " (N+1)" (a plain title is N=0).
+PostToolUse t3_thread_launch: for a handoff, write a marker mapping the new thread id
+            to its predecessor.
+PreToolUse  any tool: in a thread with a marker, deny every tool except reading,
+            settling and deleting the predecessor until `t3 thread show` reports it
+            gone, then remove the marker.
+Does nothing outside T3 (no T3CODE_THREAD_ID). Off switch: CLAUDE_THREAD_LINEAGE_GATE=off.
+"""
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+T3 = "mcp__t3-code__"
+LAUNCH = T3 + "t3_thread_launch"
+MARK_RE = re.compile(r"^\s*predecessor-thread:\s*(\S+)\s*$", re.M)
+NUM_RE = re.compile(r"^(.*?) \((\d+)\)$")
+ALLOWED = {T3 + n for n in ("t3_thread_read", "t3_thread_wait", "t3_thread_organize",
+                            "t3_thread_list", "task_status")} | {"ToolSearch"}
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                     "crew-gates", "predecessors")
+
+
+def split_title(title):
+    m = NUM_RE.match(title.strip())
+    return (m.group(1), int(m.group(2))) if m else (title.strip(), 0)
+
+
+def next_title(title):
+    base, n = split_title(title)
+    return f"{base} ({n + 1})"
+
+
+def marker_path(tid):
+    return os.path.join(STATE, hashlib.sha256(tid.encode()).hexdigest())
+
+
+def t3_show(tid):
+    """The thread dict, or None when T3 no longer has it. Raises RuntimeError otherwise."""
+    cli = os.environ.get("T3CODE_CLI_PATH") or "t3"
+    r = subprocess.run([cli, "thread", "show", tid, "--json", "--messages", "1"],
+                       capture_output=True, text=True, timeout=15)
+    if r.returncode != 0:
+        # A deleted thread prints "Thread <id> is no longer available." and exits 1.
+        if re.search(r"no longer available|not.?found", (r.stderr or "") + (r.stdout or ""), re.I):
+            return None
+        raise RuntimeError(f"`t3 thread show {tid}` failed: {(r.stderr or '').strip()[:200]}")
+    return json.loads(r.stdout)["thread"]
+
+
+def deny(reason):
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                             "permissionDecision": "deny",
+                                             "permissionDecisionReason": reason}}))
+
+
+def check_launch(self_id, tool_input):
+    title = str(tool_input.get("title") or "")
+    m = MARK_RE.search(str(tool_input.get("message") or ""))
+    if not m:
+        return  # an ordinary launch, not a handoff
+    own_title = (t3_show(self_id) or {}).get("title") or ""
+    want = next_title(own_title)
+    if title.strip() != want or m.group(1) != self_id:
+        deny(f"BLOCKED by thread-lineage-gate: a handoff continuation of \"{own_title}\" "
+             f"must be titled exactly \"{want}\" and its prompt must carry the line "
+             f"`predecessor-thread: {self_id}`. Relaunch with that title and line.")
+
+
+def record_launch(self_id, payload):
+    m = MARK_RE.search(str((payload.get("tool_input") or {}).get("message") or ""))
+    if not m or m.group(1) != self_id:
+        return
+    found = []
+
+    def walk(v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k == "threadId" and isinstance(x, str) and x != self_id:
+                    found.append(x)
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif isinstance(v, str) and v.lstrip().startswith("{"):
+            try:
+                walk(json.loads(v))
+            except ValueError:
+                pass
+    walk(payload.get("tool_response"))
+    if found:
+        os.makedirs(STATE, exist_ok=True)
+        with open(marker_path(found[0]), "w") as f:
+            f.write(self_id)
+
+
+def finishing_command(cmd, pred):
+    """True for a Bash command that only shows a thread or deletes the predecessor."""
+    if any(c in cmd for c in ";&|`$()<>\n"):
+        return False
+    words = shlex.split(cmd)
+    if not words:
+        return False
+    exe = os.path.basename(words[0])
+    if exe == "t3-delete-thread":
+        return pred in words[1:]
+    return exe == "t3" and words[1:3] == ["thread", "show"]
+
+
+def check_continuation(self_id, tool, tool_input):
+    path = marker_path(self_id)
+    if not os.path.exists(path):
+        return
+    pred = open(path).read().strip()
+    if t3_show(pred) is None:
+        os.remove(path)
+        return
+    if tool in ALLOWED or (tool == "Bash" and finishing_command(
+            str(tool_input.get("command") or ""), pred)):
+        return
+    deny(f"BLOCKED by thread-lineage-gate: this thread continues {pred}, which still exists. "
+         f"Delete it before any other work, whatever the brief's scope says: settle it "
+         f"(t3_thread_organize action settle, threadId {pred}), wait until it is idle "
+         f"(t3_thread_wait), then run `t3-delete-thread {pred}` from the dev-workflow "
+         f"plugin's bin/.")
+
+
+def main():
+    if os.environ.get("CLAUDE_THREAD_LINEAGE_GATE", "").lower() == "off":
+        return
+    self_id = os.environ.get("T3CODE_THREAD_ID")
+    if not self_id:
+        return
+    payload = json.load(sys.stdin)
+    tool, tool_input = payload.get("tool_name"), payload.get("tool_input") or {}
+    try:
+        if payload.get("hook_event_name") == "PostToolUse":
+            if tool == LAUNCH:
+                record_launch(self_id, payload)
+            return
+        check_continuation(self_id, tool, tool_input)
+        if tool == LAUNCH:
+            check_launch(self_id, tool_input)
+    except Exception as exc:  # never fail silently: block and say why
+        deny(f"BLOCKED by thread-lineage-gate: could not read T3 state ({exc}). "
+             f"Fix the t3 CLI, or the owner can set CLAUDE_THREAD_LINEAGE_GATE=off.")
+
+
+if __name__ == "__main__":
+    main()

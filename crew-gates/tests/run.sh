@@ -64,6 +64,18 @@ else
 fi
 echo
 
+echo "== test_thread_lineage_gate.py =="
+tl_out="$(python3 -m unittest discover -s "$HERE" -p 'test_thread_lineage_gate.py' 2>&1)"
+rc=$?
+printf '%s\n' "$tl_out"
+if [ "$rc" != 0 ] || printf '%s' "$tl_out" | grep -q 'skipped='; then
+  echo "  FAIL  thread-lineage-gate unittest suite"
+  fail=1
+else
+  echo "  PASS  thread-lineage-gate unittest suite"
+fi
+echo
+
 echo "== hooks.json =="
 if python3 - "$HERE/../hooks/hooks.json" "$HERE/.." <<'PY'
 import json, sys
@@ -75,8 +87,17 @@ for event in data.get("hooks", {}).values():
     for entry in event:
         for h in entry.get("hooks", []):
             cmds.append(h.get("command", ""))
-ok = len(cmds) == 9
+ok = len(cmds) == 11
 import re
+tlg = {ev: [e.get("matcher", "") for e in data["hooks"].get(ev, [])
+            if any("thread-lineage-gate.py" in h.get("command", "") for h in e.get("hooks", []))]
+       for ev in ("PreToolUse", "PostToolUse")}
+for ev, tool, want in (("PreToolUse", "Edit", True), ("PreToolUse", "mcp__t3-code__t3_thread_launch", True),
+                       ("PostToolUse", "mcp__t3-code__t3_thread_launch", True),
+                       ("PostToolUse", "Bash", False)):
+    if len(tlg[ev]) != 1 or bool(re.search(tlg[ev][0], tool)) != want:
+        ok = False
+        print(f"FAIL: thread-lineage-gate {ev} matcher {tlg[ev]} {'misses' if want else 'matches'} {tool}")
 cbg = {ev: [e.get("matcher", "") for e in data["hooks"].get(ev, [])
             if any("context-budget-gate.py" in h.get("command", "") for h in e.get("hooks", []))]
        for ev in ("PreToolUse", "PostToolUse", "UserPromptSubmit")}
