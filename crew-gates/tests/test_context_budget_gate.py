@@ -1037,8 +1037,10 @@ class TestHandoffAllowlist(Base):
         env = {"HOME": self.home, "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
 
         def git(*args):
-            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                            *args], cwd=self.td.name, env=env, check=True, capture_output=True)
+            proc = subprocess.run(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                cwd=self.td.name, env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, (args, proc.stderr))
 
         git("init", "-b", "main", "source")
         git("-C", "source", "commit", "--allow-empty", "-m", "initial")

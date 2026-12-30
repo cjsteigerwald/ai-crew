@@ -54,7 +54,8 @@ echo
 echo "== test_context_budget_gate.py =="
 cb_out="$(python3 -m unittest discover -s "$HERE" -p 'test_context_budget_gate.py' 2>&1)"
 rc=$?
-printf '%s\n' "$cb_out" | tail -3
+# Keep the test name and traceback when a CI-only error occurs.
+printf '%s\n' "$cb_out"
 if [ "$rc" != 0 ] || printf '%s' "$cb_out" | grep -q 'skipped='; then
   echo "  FAIL  context-budget-gate unittest suite"
   fail=1
