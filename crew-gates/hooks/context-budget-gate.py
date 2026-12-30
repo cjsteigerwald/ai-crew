@@ -103,9 +103,10 @@ RE_MESSAGE_FLAG = re.compile(r"^(-[A-Za-z]*m|--message)$")
 RE_GIT_CONFIG_MOVES = re.compile(r"worktree\s*=|\[\s*include", re.I)
 # A HEAD git accepts (validate_headref): a symbolic ref into refs/, or an object id.
 RE_GIT_HEAD = re.compile(r"ref:\s*refs/|[0-9a-fA-F]{40}")
-# A git config section header and a `key [= value]` line.
-RE_CONFIG_SECTION = re.compile(r'\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]')
-RE_CONFIG_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)\s*(?:=(.*))?$")
+# Complete config lines accepted for push, after trimming spaces and tabs.
+RE_CONFIG_SKIP = re.compile(r"(?:[#;].*)?")
+RE_CONFIG_SECTION = re.compile(r'\[([A-Za-z0-9-]+)(?:[ \t]+"([^"\\]*)"|\.([A-Za-z0-9.-]+))?\]')
+RE_CONFIG_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)(?:[ \t]*=[ \t]*([A-Za-z0-9@%+=:,./~^*_-]*))?")
 # File names the handoff may write at the ceiling: no git metadata name ends this way.
 HANDOFF_SUFFIXES = (".md", ".json")
 RE_SESSION = re.compile(r"^[\w.-]{1,128}$")  # same as read-budget-gate.py
@@ -520,37 +521,31 @@ def _repo_configs(d, push=False):
 
 def _config_values(texts):
     """{(section, subsection, key): [value, ...]} of git config texts, section and key
-    lowercased, or None if a continuation or ambiguous line break can hide a section.
-    A value git would unquote, unescape or cut at a comment (it holds `"`, `\\`, `#` or `;`),
-    and a key with no `=`, is None: the caller denies it."""
+    lowercased, or None if any line falls outside the subset accepted for push.
+    A key without an equals sign has value None."""
     out = {}
     for text in texts:
         # Only LF ends a git config comment. Other splitlines() separators can
         # make a commented-out section look active and hide a pushurl.
         text = text.replace("\r\n", "\n")
-        if re.search(r"[\r\v\f\x1c-\x1e\x85\u2028\u2029]", text):
+        if re.search(r"[\x00\r\v\f\x1c-\x1e\x85\u2028\u2029]", text):
             return None
         sec = None
-        for line in text.lstrip("\ufeff\ufffd").split("\n"):  # git skips a BOM
+        for line in text.removeprefix("\ufeff").split("\n"):  # git skips one leading BOM
             if (len(line) - len(line.rstrip("\\"))) % 2:
                 return None
-            line = line.strip()
-            m = RE_CONFIG_SECTION.match(line)
+            line = line.strip(" \t")
+            if RE_CONFIG_SKIP.fullmatch(line):
+                continue
+            m = RE_CONFIG_SECTION.fullmatch(line)
             if m:
-                name, sub = m.group(1).lower(), m.group(2)
-                if sub is None:  # [remote.origin], the old syntax
-                    name, _, sub = name.partition(".")
-                else:
-                    sub = re.sub(r"\\(.)", r"\1", sub)
-                sec, line = (name, sub or None), line[m.end():].strip()
-            m = RE_CONFIG_KEY.match(line)
-            if m and sec:
-                value = m.group(2)
-                if value is not None:
-                    value = value.strip()
-                    if any(c in value for c in '"\\#;'):
-                        value = None
-                out.setdefault(sec + (m.group(1).lower(),), []).append(value)
+                name, sub, old_sub = m.groups()
+                sec = (name.lower(), old_sub.lower() if old_sub else sub)
+                continue
+            m = RE_CONFIG_KEY.fullmatch(line)
+            if not m or sec is None:
+                return None
+            out.setdefault(sec + (m.group(1).lower(),), []).append(m.group(2))
     return out
 
 

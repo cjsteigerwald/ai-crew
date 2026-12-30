@@ -33,13 +33,17 @@ GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
            "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS")
 
 
-def git_repo(path, config=ORIGIN):
-    """A minimal repo git accepts at `path` (.git/HEAD, objects/, refs/) with `config`."""
-    g = os.path.join(path, ".git")
+def bare_repo(g):
     for d in ("objects", "refs"):
         os.makedirs(os.path.join(g, d), exist_ok=True)
     with open(os.path.join(g, "HEAD"), "w") as fh:
         fh.write("ref: refs/heads/main\n")
+    return g
+
+
+def git_repo(path, config=ORIGIN):
+    """A minimal repo git accepts at `path` (.git/HEAD, objects/, refs/) with `config`."""
+    g = bare_repo(os.path.join(path, ".git"))
     with open(os.path.join(g, "config"), "w") as fh:
         fh.write(config)
     return path
@@ -924,11 +928,7 @@ class TestHandoffAllowlist(Base):
             if "pushDefault" not in config and "branch" not in config:
                 self.denied("Bash", {"command": "git push origin main"}, cwd=repo)
         # A normal remote, and a local bare repo outside config, stay allowed.
-        bare = os.path.join(self.td.name, "remote.git")
-        for d in ("objects", "refs"):
-            os.makedirs(os.path.join(bare, d))
-        with open(os.path.join(bare, "HEAD"), "w") as fh:
-            fh.write("ref: refs/heads/main\n")
+        bare = bare_repo(os.path.join(self.td.name, "remote.git"))
         for config in (ORIGIN, f'[remote "origin"]\n\turl = {bare}\n',
                        ORIGIN + '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n'
                        '[branch "dev"]\n\tremote = .\n[submodule]\n\trecurse = false\n'
@@ -937,6 +937,52 @@ class TestHandoffAllowlist(Base):
             for cmd in ("git push", "git push origin main", "git push -u origin topic",
                         "git push --no-recurse-submodules origin main:main"):
                 self.allowed("Bash", {"command": cmd}, cwd=repo)
+
+    def test_git_push_rejects_extra_text_after_config_headers(self):
+        mkt = os.path.join(self.config, "plugins", "marketplaces", "m")
+        push = f"pushurl = {mkt}"
+        for text in (f'[remote "decoy"][remote "origin"]\n\t{push}',
+                     f'[remote "decoy"] [remote "origin"]\n\t{push}',
+                     f'[remote "decoy"]\t[remote "origin"] {push}',
+                     f'[user][url "{mkt}"]\n\tinsteadOf = https://example.invalid/',
+                     f'[user][remote.origin]\n\t{push}',
+                     '[user] name = a', '[user] # note', '[user];note'):
+            with self.subTest(text=text):
+                git_repo(self.work, ORIGIN + text + "\n")
+                self.denied("Bash", {"command": "git push origin HEAD:refs/heads/x"})
+        git_repo(self.work, ORIGIN + "[extensions]\n\tworktreeConfig = true\n")
+        with open(os.path.join(self.work, ".git", "config.worktree"), "w") as fh:
+            fh.write(f'[user][remote "origin"]\n\tpushurl = {mkt}\n')
+        self.denied("Bash", {"command": "git push origin HEAD:refs/heads/x"})
+
+    def test_git_push_rejects_unsupported_config_even_in_unrelated_sections(self):
+        for line in ("pushurl = x\0:y", "url = x\0:y", "# note\0", "[user\0]",
+                     "[user]\nname = A B", '[user]\nname = "A"', "name = A\tB",
+                     "name = A # note", "name = A;note", "name = [A]", "name = A\x1f",
+                     "name = A\u00a0", ' [branch "a\\\\b"]', "\ufeff[user]", "1key = x"):
+            with self.subTest(line=line):
+                git_repo(self.work, ORIGIN + line + "\n")
+                self.denied("Bash", {"command": "git push origin HEAD:refs/heads/x"})
+
+    def test_git_push_allows_clone_config(self):
+        bare = bare_repo(os.path.join(self.td.name, "remote.git"))
+        for url in (bare, "https://github.com/owner/repo.git", "git@github.com:owner/repo.git"):
+            with self.subTest(url=url):
+                git_repo(self.work, "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n"
+                         "\tbare = false\n\tlogallrefupdates = true\n\tignorecase = true\n"
+                         "\tprecomposeunicode = true\n"
+                         f'[remote "origin"]\n\turl = {url}\n'
+                         "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+                         '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n'
+                         '[branch "feat/x"]\n\tvscode-merge-base = origin/main\n'
+                         "[extensions]\n\tworktreeConfig = true\n")
+                self.allowed("Bash", {"command": "git push origin HEAD:refs/heads/x"})
+
+    def test_git_push_allows_simple_config_lines(self):
+        git_repo(self.work, "\ufeff \t# note\n\t; another note\n \t\n [remote.ORIGIN] \t\n"
+                 "\turl\t= git@github.com:owner/repo.git \t\n[core]\n\tfilemode\n"
+                 "\tempty = \t\n\tother = @%+=:,./~^*_-\n")
+        self.allowed("Bash", {"command": "git push origin main"})
 
     def test_git_push_rejects_non_git_line_breaks_in_config(self):
         # P478-P483: git keeps the decoy header in the comment, so pushurl belongs to origin.
@@ -952,13 +998,16 @@ class TestHandoffAllowlist(Base):
         self.allowed("Bash", {"command": "git push origin main"}, cwd=repo)
 
     def test_git_push_rejects_continued_config_lines(self):
-        # A continuation makes the next section header part of the previous value.
-        for name, count in (("config", 1), ("config.worktree", 3), ("config", 2)):
+        # Backslashes are forbidden in values. Comments still get the continuation check.
+        for name, prefix, count, check in (("config", "foo = a", 1, self.denied),
+                                           ("config.worktree", "foo = a", 3, self.denied),
+                                           ("config", "foo = a", 2, self.denied),
+                                           ("config", "# note", 1, self.denied),
+                                           ("config", "# note", 2, self.allowed)):
             repo = git_repo(os.path.join(self.work, f"continued{count}"))
             with open(os.path.join(repo, ".git", name), "w") as fh:
-                fh.write(ORIGIN + "\tfoo = a" + "\\" * count + "\n")
+                fh.write(ORIGIN + prefix + "\\" * count + "\n")
                 fh.write(f'[remote "other"]\n\tpushurl = {self.config}/repo\n')
-            check = self.denied if count % 2 else self.allowed
             check("Bash", {"command": "git push origin HEAD:refs/heads/x"}, cwd=repo)
             self.allowed("Bash", {"command": "git status"}, cwd=repo)
 

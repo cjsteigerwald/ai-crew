@@ -661,10 +661,17 @@ prefixes match:
   `origin`; and every `url.<base>` with `insteadOf` or `pushInsteadOf`. Each must be a
   network URL, or an absolute or `~/` path or `file://` URL that, also with `.git`
   appended, neither reaches a config entry as above nor lies in a write dir. A relative
-  path, a value with a quote, backslash or comment, or `submodule.recurse` or
-  `push.recurseSubmodules` set to push submodules denies the push. The gate also denies
-  pushes if repo config contains a line continuation or a line break other than LF or
-  CRLF, or if the git dir or common dir has a nonempty `remotes/` or `branches/` directory.
+  path, `submodule.recurse` or `push.recurseSubmodules` set to push submodules, or a
+  nonempty `remotes/` or `branches/` directory in the git dir or common dir denies the push.
+
+  For push, every line in `config` and `config.worktree` must be blank, a full-line
+  `#` or `;` comment, a single section header (`[name]`, `[name "sub"]` or `[name.sub]`),
+  or a key in a section, optionally followed by `= value`. Spaces and tabs are allowed
+  around lines and the equals sign. Quoted subsections cannot contain quotes or
+  backslashes. Keys match `[A-Za-z][A-Za-z0-9-]*`. Values accept only ASCII letters,
+  digits and `@%+=:,./~^*_-`. Even an unrelated setting like `name = A B` or an inline
+  comment blocks the push. The gate accepts LF, CRLF and one leading UTF-8 BOM. It
+  rejects NULs anywhere, other line breaks and odd runs of backslashes at line end.
 
 Recovery depends on the session, read from `T3CODE_THREAD_ID`. The warning names the
 one path that fits; the deny message lists all three, the fitting one first:
