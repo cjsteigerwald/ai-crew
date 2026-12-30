@@ -26,8 +26,12 @@ class ThreadLineageGate(unittest.TestCase):
         with open(self.cli, "w") as f:
             f.write(textwrap.dedent(f"""\
                 #!{sys.executable}
-                import json, sys
+                import json, os, sys
                 tid = sys.argv[3]
+                err = {self.threads!r} + ".err"
+                if os.path.exists(err):
+                    print(open(err).read(), file=sys.stderr)
+                    sys.exit(1)
                 threads = json.load(open({self.threads!r}))
                 if tid not in threads:
                     print(f"Thread {{tid}} is no longer available.", file=sys.stderr)
@@ -46,11 +50,14 @@ class ThreadLineageGate(unittest.TestCase):
         r = subprocess.run([sys.executable, HOOK], input=json.dumps(payload),
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        return json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"] \
-            if r.stdout.strip() else None
+        if not r.stdout.strip():
+            return None
+        # Exactly one JSON object: a second decision on stdout may be ignored.
+        self.assertEqual(len(r.stdout.strip().splitlines()), 1, r.stdout)
+        return json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
 
-    def launch(self, me, title, marker=None, event="PreToolUse", response=None):
-        msg = "Do exactly two things: A and B. Do nothing else; do not widen scope."
+    def launch(self, me, title, marker=None, event="PreToolUse", response=None, msg=None):
+        msg = msg or "Do exactly two things: A and B. Do nothing else; do not widen scope."
         if marker:
             msg += f"\npredecessor-thread: {marker}\n"
         return self.run_hook(me, {"hook_event_name": event, "tool_name": LAUNCH,
@@ -88,6 +95,29 @@ class ThreadLineageGate(unittest.TestCase):
                                                      "message": "Resume: continue x\nDo A."}})
         self.assertIn("looks like a handoff", resume)
         self.assertIsNone(self.launch(PRED, "Review the diff"))
+        self.assertIn("looks like a handoff", self.launch(PRED, "Cert rotation (CONTINUED)"))
+        self.assertIn("looks like a handoff", self.launch(PRED, "Cert rotation (4)"))
+        for msg in ("This is the continuation of thread X.", "Please continue cert-rotation now.",
+                    "Work handed off at the budget.", "Read the handoff first.",
+                    "Context:\n  Resume: step 3"):
+            self.assertIn("looks like a handoff", self.launch(PRED, "Next", msg=msg), msg)
+        # An id on the line after "predecessor-thread:" is not a marker.
+        reason = self.launch(PRED, "Next", msg="predecessor-thread:\nmcp:launch:pred\nhandoff")
+        self.assertIn("looks like a handoff", reason)
+
+    def test_untitled_thread_cannot_hand_off(self):
+        self.set_threads({PRED: ""})
+        for reason in (self.launch(PRED, " (1)", marker=PRED),
+                       self.launch(PRED, "X (continued)")):
+            self.assertIn("has no title", reason)
+
+    def test_launch_from_a_continuation_denies_once(self):
+        self.set_threads({PRED: "Cert rotation", CONT: "Cert rotation (1)"})
+        response = json.dumps({"threadId": CONT})
+        self.launch(PRED, "Cert rotation (1)", marker=PRED, event="PostToolUse", response=response)
+        # Both the continuation check and the title check would deny; run_hook asserts
+        # stdout holds one JSON object.
+        self.assertIn(f"continues {PRED}", self.launch(CONT, "Wrong (9)", marker=CONT))
 
     def test_record_reads_both_result_shapes(self):
         # Transcripts store the launch result as a JSON string; MCP blocks are a list.
@@ -106,12 +136,31 @@ class ThreadLineageGate(unittest.TestCase):
         # The narrow brief's work is blocked while the predecessor exists.
         for name, inp in (("Edit", {"file_path": "/x"}), ("Bash", {"command": "git status"}),
                           ("Agent", {"prompt": "do A"}),
-                          ("Bash", {"command": f"t3-delete-thread {PRED} && rm -rf /x"})):
-            self.assertIn(f"continues {PRED}", self.tool(CONT, name, **inp), name)
-        # Reading, settling and deleting the predecessor stay open.
+                          ("Bash", {"command": f"t3-delete-thread {PRED} && rm -rf /x"}),
+                          ("Bash", {"command": f"t3-delete-thread mcp:launch:other {PRED}"}),
+                          ("Bash", {"command": f"t3-delete-thread --allow-unsettled {PRED}"}),
+                          ("Bash", {"command": f"/tmp/evil/t3 thread show {PRED}"}),
+                          ("Bash", {"command": "t3 thread delete x"}),
+                          ("Bash", {"command": "t3-delete-thread 'unbalanced"}),
+                          ("mcp__t3-code__t3_thread_organize",
+                           {"action": "archive", "threadId": PRED}),
+                          ("mcp__t3-code__t3_thread_organize",
+                           {"action": "settle", "threadId": "mcp:launch:other"})):
+            self.assertIn(f"continues {PRED}", self.tool(CONT, name, **inp), (name, inp))
+        # Reading, waiting on, settling and deleting the predecessor stay open.
         self.assertIsNone(self.tool(CONT, "mcp__t3-code__t3_thread_organize",
                                     action="settle", threadId=PRED))
+        self.assertIsNone(self.tool(CONT, "mcp__t3-code__t3_thread_wait", threadId=PRED))
         self.assertIsNone(self.tool(CONT, "Bash", command=f"/p/bin/t3-delete-thread {PRED}"))
+        self.assertIsNone(self.tool(CONT, "Bash",
+                                    command=f"/p/bin/t3-delete-thread --json {PRED}"))
+        self.assertIsNone(self.tool(CONT, "Bash", command=f"t3 thread show {PRED} --json"))
+        self.assertIsNone(self.tool(CONT, "Bash", command=f"{self.cli} thread show {PRED}"))
+        # Any other t3 failure is an error, not a deletion: the gate stays shut.
+        with open(self.threads + ".err", "w") as f:
+            f.write("Error: environment not found")
+        self.assertIn("could not read T3 state", self.tool(CONT, "Edit", file_path="/x"))
+        os.remove(self.threads + ".err")
         # Once T3 reports it gone, work proceeds and the marker is cleared.
         self.set_threads({CONT: "Delete SPN secrets (1)"})
         self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))

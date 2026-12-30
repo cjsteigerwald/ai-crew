@@ -141,7 +141,7 @@ for c in cmds:
 sys.exit(0 if ok else 1)
 PY
 then
-  echo "  PASS  hooks.json valid, all 9 commands reference existing files"
+  echo "  PASS  hooks.json valid, all 11 commands reference existing files"
 else
   echo "  FAIL  hooks.json"
   fail=1

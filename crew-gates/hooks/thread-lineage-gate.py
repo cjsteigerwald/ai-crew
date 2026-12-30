@@ -26,14 +26,16 @@ import sys
 
 T3 = "mcp__t3-code__"
 LAUNCH = T3 + "t3_thread_launch"
-MARK_RE = re.compile(r"^\s*predecessor-thread:\s*(\S+)\s*$", re.M)
+MARK_RE = re.compile(r"^[ \t]*predecessor-thread:[ \t]*(\S+)[ \t]*$", re.M)
 NUM_RE = re.compile(r"^(.*?) \((\d+)\)$")
 # A launch without the marker that still reads like a handoff is denied.
 LOOKS_HANDOFF_TITLE = re.compile(r" \(\d+\)\s*$|\(continued\)\s*$", re.I)
 LOOKS_HANDOFF_PROMPT = re.compile(r"continuation of|\bcontinue [a-z0-9]+(?:-[a-z0-9]+)+\b"
-                                  r"|handed off|handoff|^\s*Resume:", re.I | re.M)
-ALLOWED = {T3 + n for n in ("t3_thread_read", "t3_thread_wait", "t3_thread_organize",
-                            "t3_thread_list", "task_status")} | {"ToolSearch"}
+                                  r"|handed off|handoff|^[ \t]*Resume:", re.I | re.M)
+ORGANIZE = T3 + "t3_thread_organize"
+READ_ONLY = {T3 + n for n in ("t3_thread_read", "t3_thread_wait", "t3_thread_list",
+                              "task_status")} | {"ToolSearch"}
+GONE_RE = re.compile(r"^Thread .* is no longer available", re.M)
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
                      "crew-gates", "predecessors")
 
@@ -58,17 +60,30 @@ def t3_show(tid):
     r = subprocess.run([cli, "thread", "show", tid, "--json", "--messages", "1"],
                        capture_output=True, text=True, timeout=15)
     if r.returncode != 0:
-        # A deleted thread prints "Thread <id> is no longer available." and exits 1.
-        if re.search(r"no longer available|not.?found", (r.stderr or "") + (r.stdout or ""), re.I):
+        # A deleted thread prints "Thread <id> is no longer available." on stderr and
+        # exits nonzero; any other failure is an error, not a deletion.
+        if GONE_RE.search(r.stderr or ""):
             return None
         raise RuntimeError(f"`t3 thread show {tid}` failed: {(r.stderr or '').strip()[:200]}")
     return json.loads(r.stdout)["thread"]
 
 
 def deny(reason):
+    """Print one deny decision and stop: a second JSON object on stdout may be ignored."""
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                              "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}))
+    sys.exit(0)
+
+
+def own_title(self_id):
+    """This thread's title; deny when it has none, since " (1)" names nothing."""
+    title = ((t3_show(self_id) or {}).get("title") or "").strip()
+    if not title:
+        deny("BLOCKED by thread-lineage-gate: this thread has no title, so its handoff "
+             "continuation cannot be named \"<name> (N+1)\". Give this thread a title "
+             "first, then relaunch.")
+    return title
 
 
 def check_launch(self_id, tool_input):
@@ -77,15 +92,15 @@ def check_launch(self_id, tool_input):
     m = MARK_RE.search(prompt)
     if not m:
         if LOOKS_HANDOFF_TITLE.search(title) or LOOKS_HANDOFF_PROMPT.search(prompt):
-            want = next_title((t3_show(self_id) or {}).get("title") or "")
+            want = next_title(own_title(self_id))
             deny(f"BLOCKED by thread-lineage-gate: this looks like a handoff. Add the line "
                  f"`predecessor-thread: {self_id}` to the prompt and title it exactly "
                  f"\"{want}\". If it is not a handoff, reword the title or prompt.")
         return  # an ordinary launch, not a handoff
-    own_title = (t3_show(self_id) or {}).get("title") or ""
-    want = next_title(own_title)
+    current = own_title(self_id)
+    want = next_title(current)
     if title.strip() != want or m.group(1) != self_id:
-        deny(f"BLOCKED by thread-lineage-gate: a handoff continuation of \"{own_title}\" "
+        deny(f"BLOCKED by thread-lineage-gate: a handoff continuation of \"{current}\" "
              f"must be titled exactly \"{want}\" and its prompt must carry the line "
              f"`predecessor-thread: {self_id}`. Relaunch with that title and line.")
 
@@ -118,16 +133,19 @@ def record_launch(self_id, payload):
 
 
 def finishing_command(cmd, pred):
-    """True for a Bash command that only shows a thread or deletes the predecessor."""
+    """True only for `<dir>/t3-delete-thread [--json] PRED` or `t3 thread show <id> ...`."""
     if any(c in cmd for c in ";&|`$()<>\n"):
         return False
-    words = shlex.split(cmd)
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return False
     if not words:
         return False
-    exe = os.path.basename(words[0])
-    if exe == "t3-delete-thread":
-        return pred in words[1:]
-    return exe == "t3" and words[1:3] == ["thread", "show"]
+    if os.path.basename(words[0]) == "t3-delete-thread":
+        return words[1:] in ([pred], ["--json", pred])
+    t3_clis = {"t3", os.environ.get("T3CODE_CLI_PATH") or "t3"}
+    return words[0] in t3_clis and words[1:3] == ["thread", "show"] and len(words) >= 4
 
 
 def check_continuation(self_id, tool, tool_input):
@@ -138,8 +156,12 @@ def check_continuation(self_id, tool, tool_input):
     if t3_show(pred) is None:
         os.remove(path)
         return
-    if tool in ALLOWED or (tool == "Bash" and finishing_command(
-            str(tool_input.get("command") or ""), pred)):
+    if tool in READ_ONLY:
+        return
+    if tool == ORGANIZE and tool_input.get("action") == "settle" \
+            and tool_input.get("threadId") == pred:
+        return
+    if tool == "Bash" and finishing_command(str(tool_input.get("command") or ""), pred):
         return
     deny(f"BLOCKED by thread-lineage-gate: this thread continues {pred}, which still exists. "
          f"Delete it before any other work, whatever the brief's scope says: settle it "
