@@ -478,9 +478,9 @@ def _has_legacy_remotes(gitdir):
 
 def _push_metadata_safe(gitdir):
     """Keep push metadata inside its git dir, itself checked by _touches_config.
-    Git can update config (-u), append to reflogs in place and write loose or
-    packed objects at a local destination. A hard link can share any such file
-    outside the git dir even when its path resolves inside."""
+    Git can update config (-u) and append to hard-linked reflogs in place.
+    Local clones share object files by hard link. Git installs objects by
+    link or rename, so only the symlink containment check applies there."""
     def hard_linked(st):
         return stat.S_ISREG(st.st_mode) and st.st_nlink > 1
 
@@ -490,19 +490,23 @@ def _push_metadata_safe(gitdir):
         if os.path.islink(path) and _below(path, gitdir) is None:
             return False
         try:
-            if hard_linked(os.stat(path)):
+            st = os.stat(path)
+            if name != "objects" and hard_linked(st):
                 return False
         except FileNotFoundError:
             continue
         except OSError:
             return False
-    pending = [os.path.join(gitdir, name) for name in ("refs", "logs", "objects")]
+    pending = [(os.path.join(gitdir, name), name == "objects")
+               for name in ("refs", "logs", "objects")]
     seen = set()
     while pending:
-        real = os.path.realpath(pending.pop())
-        if real in seen:
+        path, in_objects = pending.pop()
+        real = os.path.realpath(path)
+        # An internal symlink can also expose an object directory via refs or logs.
+        if (real, in_objects) in seen:
             continue
-        seen.add(real)
+        seen.add((real, in_objects))
         try:
             with os.scandir(real) as entries:
                 for entry in entries:
@@ -512,10 +516,10 @@ def _push_metadata_safe(gitdir):
                         st = entry.stat()
                     except FileNotFoundError:
                         continue  # a dangling internal link must not skip its siblings
-                    if hard_linked(st):
+                    if not in_objects and hard_linked(st):
                         return False
                     if stat.S_ISDIR(st.st_mode):
-                        pending.append(entry.path)
+                        pending.append((entry.path, in_objects))
         except FileNotFoundError:
             continue  # e.g. no reflogs yet
         except OSError:
