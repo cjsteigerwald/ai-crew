@@ -30,6 +30,9 @@ class ThreadLineageGate(unittest.TestCase):
                 #!{sys.executable}
                 import json, os, sys
                 tid = sys.argv[3]
+                if tid.startswith("-"):  # the real CLI reads it as a flag
+                    print("Unrecognized flag: " + tid, file=sys.stderr)
+                    sys.exit(1)
                 err = {self.threads!r} + ".err"
                 if os.path.exists(err):
                     print(open(err).read(), file=sys.stderr)
@@ -125,6 +128,11 @@ class ThreadLineageGate(unittest.TestCase):
                              msg="predecessor-thread:\nmcp:launch:pred\nhanded off")
         self.assertIn("looks like a handoff", reason)
 
+    def test_launch_with_loose_predecessor(self):
+        self.set_threads({PRED: "Cloudsmith trial"})
+        msg = f"Do A.\nPredecessor thread: t3-thread://v2/envX/{PRED}"
+        self.assertIn("looks like a handoff", self.launch(PRED, "Next", msg=msg) or "")
+
     def test_untitled_thread_cannot_hand_off(self):
         self.set_threads({PRED: ""})
         for reason in (self.launch(PRED, " (1)", marker=PRED),
@@ -219,6 +227,60 @@ class ThreadLineageGate(unittest.TestCase):
         self.launch(PRED, "Cert rotation (1)", marker=PRED, event="PostToolUse",
                     response=json.dumps({"threadId": CONT}))
         self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
+
+    def loose_predecessor_call(self, prompt):
+        with open(self.threads + ".prompts", "w") as f:
+            json.dump({CONT: prompt}, f)
+        # Each subtest needs its own first lookup, with no cached marker or .done.
+        with tempfile.TemporaryDirectory(dir=self.tmp) as state:
+            reason = self.run_hook(CONT, {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                          "tool_input": {"command": "ls"}}, XDG_STATE_HOME=state)
+            return reason, os.listdir(os.path.join(state, "crew-gates", "predecessors"))
+
+    def test_first_prompt_loose_predecessor(self):
+        self.set_threads({PRED: "Cloudsmith trial",
+                          CONT: "Cloudsmith trial coordinator 2 (continue cloudsmith-trial)"})
+        url = f"t3-thread://v2/envX/{PRED}"
+        for line in (f"Predecessor thread: {url}", f"Predecessor thread: [Old]({url})",
+                     f"Predecessor thread: {PRED}",
+                     f"- **Predecessor thread:** {url} (old coordinator)",
+                     f"Predecessor thread: t3-thread://v1/{PRED}",
+                     f"Predecessor thread: [[Ops] Old]({url})",
+                     f"Predecessor thread: `{PRED}`."):
+            with self.subTest(line=line):
+                prompt = f"continue cloudsmith-trial\n{line}\nThen B."
+                reason, marks = self.loose_predecessor_call(prompt)
+                self.assertIn(f"continues {PRED}", reason or "")
+                self.assertEqual(marks, [hashlib.sha256(CONT.encode()).hexdigest()])
+
+    def test_first_prompt_loose_predecessor_with_handoff_title(self):
+        pred = "mcp:old_thread.1%20"
+        self.set_threads({pred: "Cloudsmith trial", CONT: "Next (continued)"})
+        reason, marks = self.loose_predecessor_call(f"> __Predecessor thread:__ <{pred}>")
+        self.assertIn(f"continues {pred}", reason or "")
+        self.assertEqual(marks, [hashlib.sha256(CONT.encode()).hexdigest()])
+
+    def test_first_prompt_ignores_loose_examples_and_hyphenated_labels(self):
+        self.set_threads({PRED: "Cloudsmith trial", CONT: "Review handoff docs"})
+        line = f"Predecessor thread: {PRED}"
+        for prompt in (f"continue cloudsmith-trial\n```text\n{line}\n```",
+                       f"Review this brief.\n{line}",
+                       f"```\nResume: work\n```\n{line}",
+                       f"Resume: work\nPredecessor-thread: {PRED}",
+                       f"Resume: work\r\npredecessor-thread: {PRED}\r\n"):
+            with self.subTest(prompt=prompt):
+                reason, marks = self.loose_predecessor_call(prompt)
+                self.assertIsNone(reason)
+                self.assertEqual(marks, [hashlib.sha256(CONT.encode()).hexdigest() + ".done"])
+
+    def test_first_prompt_ignores_missing_loose_predecessor(self):
+        self.set_threads({CONT: "Next"})
+        for value in ("<id>", "…", "-none", PRED, CONT):
+            with self.subTest(value=value):
+                prompt = f"Resume: work\nPredecessor thread: {value}"
+                reason, marks = self.loose_predecessor_call(prompt)
+                self.assertIsNone(reason)
+                self.assertEqual(marks, [hashlib.sha256(CONT.encode()).hexdigest() + ".done"])
 
     def test_first_prompt_marker_needs_the_n_plus_1_title(self):
         # A quoted example in an ordinary thread does not lock it onto a live thread.
