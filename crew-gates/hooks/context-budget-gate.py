@@ -87,6 +87,8 @@ GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
            "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS")
 # A push repository argument, and a remote name in config: a plain name, never a path.
 RE_REMOTE_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+# A T3 thread id for `t3-delete-thread <id>`: never an option, never a path.
+RE_THREAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.%-]*$")
 # The only characters a Bash command may hold outside single quotes (besides the space
 # that separates words), with shell_words()' rules for `=` and `~`. bash (default
 # options, or extglob, failglob, nocaseglob, dotglob) and zsh (default options,
@@ -794,12 +796,15 @@ def _bash_allowed(cmd, cwd):
     (_repo_configs), with no GIT_ENV variable set, no file-writing, program-running,
     config or remote-ref-overwriting argument (_git_words_denied), and a push only to a
     destination _push_allowed accepts; or `python3 -I <script listed in SCRIPTS_ENV>
-    <args>`."""
+    <args>`; or `<dir>/t3-delete-thread <one thread id>`, so a handoff continuation
+    can still delete its predecessor (thread-lineage-gate.py) at the ceiling."""
     words = shell_words(cmd)
     if not words:
         return False
     if words == [":"]:
         return True
+    if len(words) == 2 and os.path.basename(words[0]) == "t3-delete-thread":
+        return bool(RE_THREAD_ID.match(words[1])) and not _in_write_root(words[0])
     if len(words) >= 3 and words[:2] == ["python3", "-I"]:
         return _allowed_script(words[2])
     if words[0] != "git" or not _fs_path(cwd) or any(v in os.environ for v in GIT_ENV):
@@ -855,7 +860,7 @@ def deny_reason(ctx, model, ceiling):
             f"ceiling for {model or 'an unknown model'}. Only handoff tools run now: "
             f"Read/Grep/Glob/Skill, .md/.json memory and handoff writes, git status/diff/"
             f"log/add/commit/push outside those dirs and config, scripts listed in "
-            f"{SCRIPTS_ENV}, and T3 thread tools. "
+            f"{SCRIPTS_ENV}, `t3-delete-thread <id>`, and T3 thread tools. "
             f"Hand off now; this looks like {SESSION_NAMES[kind]}. {paths} "
             f"Off switch: relaunch with {OFF_ENV}=off.")
 
