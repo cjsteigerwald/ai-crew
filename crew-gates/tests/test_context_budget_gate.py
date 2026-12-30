@@ -376,6 +376,60 @@ class TestHandoffAllowlist(Base):
         self.allowed("Write", {"file_path": os.path.join(
             self.config, "projects", "-p", "memory", "m.md")}, env_extra=env)
 
+    def test_symlink_below_a_root_cannot_leave_it(self):
+        notes = os.path.join(self.home, "notes")
+        os.makedirs(os.path.join(notes, "real"))
+        os.symlink(self.config, os.path.join(notes, "cfg"))
+        os.symlink(os.path.join(self.config, "settings.json"), os.path.join(notes, "s.json"))
+        os.symlink(os.path.join(notes, "real"), os.path.join(notes, "inner"))
+        os.symlink(self.config, os.path.join(self.home, "clink"))
+        env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": notes}
+        for p in ("cfg/settings.json", "cfg/plugins/installed_plugins.json", "s.json"):
+            self.denied("Write", {"file_path": os.path.join(notes, p)}, env_extra=env)
+        self.allowed("Write", {"file_path": os.path.join(notes, "inner", "a.md")},
+                     env_extra=env)
+        # A root that holds a symlink into a `.` dir: the resolved path is checked.
+        env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": "~",
+               "CLAUDE_CONFIG_DIR": os.path.join(self.td.name, "elsewhere")}
+        self.denied("Write", {"file_path": os.path.join(self.home, "clink", "settings.json")},
+                    env_extra=env)
+        self.allowed("Write", {"file_path": os.path.join(self.home, "a.md")}, env_extra=env)
+
+    def test_config_dir_without_a_dot_is_never_a_write_root(self):
+        cfg = os.path.join(self.td.name, "cfgplain")
+        notes = os.path.join(cfg, "notes")
+        os.makedirs(notes)
+        memory = os.path.join(cfg, "projects", "-p", "memory")
+        for root, p in ((cfg, "settings.json"), (notes, "notes/n.md"),
+                        (self.td.name, "settings.json"), (self.td.name, "a.md")):
+            env = {"CLAUDE_CONFIG_DIR": cfg, "CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": root}
+            self.denied("Write", {"file_path": os.path.join(cfg, p)}, env_extra=env)
+            self.allowed("Write", {"file_path": os.path.join(memory, "m.md")}, env_extra=env)
+        os.makedirs(memory)
+        for cwd in (memory, os.path.join(cfg, "projects", "-p", "MEMORY")):
+            self.denied("Bash", {"command": "git status"}, cwd=cwd,
+                        env_extra={"CLAUDE_CONFIG_DIR": cfg})
+
+    def test_case_variants_match_write_roots_and_memory_dirs(self):
+        memory = os.path.join(self.config, "projects", "-p", "memory")
+        sessions = os.path.join(self.home, "vault", "Sessions")
+        os.makedirs(memory)
+        os.makedirs(sessions)
+        env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": sessions}
+        # Memory names match case-insensitively on any file system.
+        for p in ("projects/-p/MEMORY", "PROJECTS/-p/Memory"):
+            self.denied("Bash", {"command": f"git -C {self.config}/{p} status"})
+        variant = os.path.join(self.home, "vault", "SESSIONS")
+        if not os.path.exists(variant):
+            return  # a case-sensitive file system: the variant is another dir
+        self.denied("Bash", {"command": "git status"}, cwd=variant, env_extra=env)
+        self.denied("Bash", {"command": f"git -C {variant} status"}, env_extra=env)
+        self.denied("Bash", {"command": "git status"},
+                    cwd=os.path.join(self.home, ".CLAUDE", "projects", "-p", "MEMORY"))
+        self.allowed("Write", {"file_path": os.path.join(variant, "s.md")}, env_extra=env)
+        self.denied("Write", {"file_path": os.path.join(variant, ".GIT", "x.md")},
+                    env_extra=env)
+
     def test_bash_handoff_commands(self):
         for cmd in (":", "  :  ", "git status", "git diff --stat", "git log --oneline -3",
                     "git add -A", "git commit -m 'wip; handoff && more'", "git push -u origin b",
@@ -629,7 +683,7 @@ class TestExemptions(Base):
         with open(HOOK) as src, open(os.path.join(hooks, "context-budget-gate.py"), "w") as dst:
             dst.write(src.read())
         payload = {"hook_event_name": "PreToolUse", "transcript_path": t,
-                   "tool_name": "Write", "tool_input": {"file_path": "/tmp/x"}}
+                   "tool_name": "Write", "tool_input": {"file_path": "/tmp/x.md"}}
         proc = subprocess.run([sys.executable, os.path.join(hooks, "context-budget-gate.py")],
                               input=json.dumps(payload), capture_output=True, text=True,
                               env=dict(os.environ, HOME=self.home), timeout=30)

@@ -578,14 +578,21 @@ prefixes match:
   `$CLAUDE_CONFIG_DIR`, the crew config's `handoffs_dir` (default
   `~/repos/work/handoffs`) and `delivery_dir`, or a dir in
   `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS`, with no path component below that dir starting
-  with `.` and no `.git` component anywhere (so no git metadata such as `HEAD`,
-  `config`, `objects/` or a `.git` file can be planted); and Bash that is `:`, one simple
-  `git status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`), or `python3 -I
-  <script> <args>` for a script listed in `CLAUDE_CONTEXT_BUDGET_SCRIPTS`, written as
-  the exact normalized absolute path or `~/...`. A handoffs, delivery or extra dir with a
-  component starting with `.`, as written or with symlinks resolved (`~/.claude`,
-  `~/.config/notes`), is ignored, so no write dir can open a config dir. Memory dirs are
-  matched on their own and still take writes.
+  with `.` once symlinks are resolved and no `.git` component anywhere, as written or
+  resolved (so no git metadata such as `HEAD`, `config`, `objects/` or a `.git` file can
+  be planted, and no symlink inside the dir leads out of it); and Bash that is `:`, one
+  simple `git status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`), or
+  `python3 -I <script> <args>` for a script listed in `CLAUDE_CONTEXT_BUDGET_SCRIPTS`,
+  written as the exact normalized absolute path or `~/...`. A handoffs, delivery or
+  extra dir is ignored when it has a component starting with `.`, as written or with
+  symlinks resolved (`~/.claude`, `~/.config/notes`), or when it is, holds or lies in the
+  config dir (`$CLAUDE_CONFIG_DIR`, default `~/.claude`), so no write dir can open a
+  config dir. Memory dirs are matched on their own and still take writes. "In a dir"
+  is judged by file identity: each ancestor of the path, symlinks resolved, is compared
+  with the dir by device and inode, so a symlinked spelling or a case variant
+  (`vault/SESSIONS` on case-insensitive APFS) is the same dir; a part that does not
+  exist yet compares by resolved path. The `projects` and `memory` names of a memory dir
+  match case-insensitively.
 - **The Bash command is checked as raw text**, before it is split into words, against
   a grammar that bash, zsh and POSIX shlex read the same way, with these shell options:
   bash with its defaults or `extglob`, `failglob`, `nocaseglob`, `dotglob`;
@@ -609,10 +616,10 @@ prefixes match:
   shell passes on.
 - **git** must run outside every dir the handoff may write: any `git ...` is denied
   when the payload's `cwd`, or the `-C <dir>` joined to that `cwd` (an absolute `<dir>`
-  replaces it), taken as given or with symlinks resolved, is or lies in a memory dir or
-  one of the write dirs above. Every git word must match
-  `[\w@%+=:,./~^-]+`, except a message on `commit`, `stash push`, `stash save` or a bare
-  `git stash` whose next word is an option or absent (the word after `-m`, `-<flags>m`
+  replaces it), is or lies in a memory dir or one of the write dirs above, by the same
+  file-identity match (so through a symlink or a case variant too). Every git word must
+  match `[\w@%+=:,./~^-]+`, except a message on `commit`, `stash push`, `stash save` or a
+  bare `git stash` whose next word is an option or absent (the word after `-m`, `-<flags>m`
   or `--message`, or a `--message=` word). A message may hold any single-quoted text,
   which reaches git as written, but must not itself be a denied argument. `stash list`
   and `stash show` get no exception: git passes their `-m` to `log` and `diff`, where
@@ -638,7 +645,7 @@ Environment:
 | Variable | Effect |
 |---|---|
 | `CLAUDE_CONTEXT_BUDGET_GATE=off` | Turns the gate off. |
-| `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS` | Extra dirs the handoff may write at the ceiling, `os.pathsep`-separated, `~` allowed (for example a notes vault's session folder). Only `.md` and `.json` files with no hidden path component, and git is denied inside them. |
+| `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS` | Extra dirs the handoff may write at the ceiling, `os.pathsep`-separated, `~` allowed (for example a notes vault's session folder). Only `.md` and `.json` files with no hidden path component, and git is denied inside them. A dir that is, holds or lies in the config dir is ignored. |
 | `CLAUDE_CONTEXT_BUDGET_SCRIPTS` | Absolute script paths, `os.pathsep`-separated, `~` allowed, that may run at the ceiling as `python3 -I <path> <args>`. The command's path may start with an unquoted `~/`, which expands to `$HOME`; the result must equal a listed path exactly, with no `.`, `..` or `//` segment. |
 
 `read-budget-gate.py` denies the third read-only call in a row and points to a dispatch,

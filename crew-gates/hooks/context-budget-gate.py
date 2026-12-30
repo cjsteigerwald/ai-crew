@@ -212,31 +212,45 @@ def _load_coordinator_gate():
     return mod
 
 
-def _under(path, root):
-    root = os.path.normpath(root)
-    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+def _same(a, b):
+    """`a` and `b` are one file: compared by identity when both exist, so a case variant
+    (APFS is case-insensitive) or a symlinked spelling matches, else by resolved path."""
+    try:
+        return os.path.samestat(os.stat(a), os.stat(b))
+    except OSError:
+        return os.path.realpath(a) == os.path.realpath(b)
 
 
-def _memory_root(path):
-    """The `projects/<project>/memory` dir of a Claude config dir (~/.claude*, or
-    $CLAUDE_CONFIG_DIR) that is or holds `path`, else None. Each base is also tried with
-    its symlinks resolved, so a realpath'd `path` matches too."""
-    home = os.path.expanduser("~")
-    bases = []
-    for h in {home, os.path.realpath(home)}:
-        if _under(path, h):
-            first = os.path.relpath(path, h).split(os.sep)[0]
-            if first.startswith(".claude"):
-                bases.append(os.path.join(h, first))
-    if os.environ.get("CLAUDE_CONFIG_DIR"):
-        config = os.path.normpath(os.environ["CLAUDE_CONFIG_DIR"])
-        bases += [config, os.path.realpath(config)]
-    for base in bases:
-        if _under(path, base):
-            parts = os.path.relpath(path, base).split(os.sep)
-            if len(parts) >= 3 and parts[0] == "projects" and parts[2] == "memory":
-                return os.path.join(base, *parts[:3])
+def _below(path, root):
+    """The components of `path`, symlinks resolved, below `root` ([] for `root` itself),
+    or None when it is neither. Each ancestor of the resolved path is compared with
+    `root` by _same, so a part that does not exist yet still counts."""
+    parts = os.path.realpath(path).split(os.sep)
+    for i in range(len(parts), 0, -1):
+        if _same(os.sep.join(parts[:i]) or os.sep, root):
+            return parts[i:]
     return None
+
+
+def _config_dir():
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+
+
+def _memory_dirs(path):
+    """Each `<config>/projects/<project>/memory` dir that `path`, as written or with
+    symlinks resolved, is or lies in. `<config>` is $CLAUDE_CONFIG_DIR or a `.claude*`
+    dir of $HOME, matched by _same; the other names match case-insensitively."""
+    out = []
+    for p in {os.path.normpath(path), os.path.realpath(path)}:
+        parts = p.split(os.sep)
+        for i in range(3, len(parts)):
+            if parts[i].casefold() == "memory" and parts[i - 2].casefold() == "projects":
+                base = os.sep.join(parts[:i - 2]) or os.sep
+                if (os.path.basename(base).casefold().startswith(".claude")
+                        and _same(os.path.dirname(base), os.path.expanduser("~"))) \
+                        or _same(base, _config_dir()):
+                    out.append(os.sep.join(parts[:i + 1]))
+    return out
 
 
 def _hidden(path):
@@ -245,8 +259,9 @@ def _hidden(path):
 
 def _write_roots():
     """The handoffs, delivery and WRITE_DIRS_ENV dirs. A dir that, as given or with
-    symlinks resolved, has a component starting with `.` is ignored, so no root can open a
-    config dir such as ~/.claude (memory dirs are matched apart, by _memory_root)."""
+    symlinks resolved, has a component starting with `.`, or that is, holds or lies in
+    the config dir, is ignored, so no root can open a config dir such as ~/.claude
+    (memory dirs are matched apart, by _memory_dirs)."""
     cg = _load_coordinator_gate()
     roots = [cg.load_layout()["handoffs_dir"]]
     try:
@@ -261,34 +276,38 @@ def _write_roots():
         d = d.strip()
         if d:
             roots.append(cg._expand_tilde(d))
+    config = _config_dir()
     return [r for r in roots if os.path.isabs(r) and not _hidden(os.path.normpath(r))
-            and not _hidden(os.path.realpath(r))]
+            and not _hidden(os.path.realpath(r)) and _below(r, config) is None
+            and _below(config, r) is None]
 
 
 def _write_allowed(file_path):
     """A handoff-shaped file (HANDOFF_SUFFIXES) in a memory dir or a write root, with no
-    hidden component below that root and no `.git` component anywhere, so no git
-    metadata (HEAD, config, objects/, refs/, a .git file or dir) can be planted."""
+    hidden component below that root once symlinks are resolved and no `.git` component
+    anywhere, as written or resolved, so no git metadata (HEAD, config, objects/, refs/,
+    a .git file or dir) can be planted and no symlink leads out of the root."""
     if not isinstance(file_path, str) or not file_path:
         return False
     path = os.path.normpath(os.path.expanduser(file_path))
     if not os.path.isabs(path):
         return False
-    roots = [_memory_root(path)] + _write_roots()
-    if not path.endswith(HANDOFF_SUFFIXES) or \
-            any(p.lower() == ".git" for p in path.split(os.sep)):
+    real = os.path.realpath(path)
+    if not (path.endswith(HANDOFF_SUFFIXES) and real.endswith(HANDOFF_SUFFIXES)) or \
+            any(p.lower() == ".git" for p in path.split(os.sep) + real.split(os.sep)):
         return False
-    return any(root and _under(path, root) and not _hidden(os.path.relpath(path, root))
-               for root in roots)
+    for root in _memory_dirs(path) + _write_roots():
+        below = _below(path, root)
+        if below and not any(p.startswith(".") for p in below):
+            return True
+    return False
 
 
 def _in_write_root(path):
-    """`path`, as given or with symlinks resolved, is or lies in a memory dir or a write
-    root: a place the handoff may write, so git must not run there."""
-    roots = _write_roots()
-    roots += [os.path.realpath(r) for r in roots]
-    return any(_memory_root(p) or any(_under(p, r) for r in roots)
-               for p in {os.path.normpath(path), os.path.realpath(path)})
+    """`path` is or lies in a memory dir or a write root (by _below, so also through a
+    symlink or a case variant): a place the handoff may write, so git must not run
+    there."""
+    return any(_below(path, r) is not None for r in _memory_dirs(path) + _write_roots())
 
 
 def _allowed_script(word):
