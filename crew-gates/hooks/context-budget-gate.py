@@ -26,9 +26,11 @@ A T3 `delegate_task` child is its own session with its own transcript, so it is 
 like any main session.
 
 Off switch: CLAUDE_CONTEXT_BUDGET_GATE=off. A missing or unreadable transcript, or one
-with no usage record yet, is a silent no-op. Any other internal error after the payload
-parsed prints `context-budget-gate: internal error, gate inactive: ...` and exits 1
-(non-blocking: the call proceeds and the user sees it).
+with no usage record yet, is a silent no-op. At the ceiling, an error while deciding
+whether a PreToolUse call is a handoff call denies it, and the deny reason names the
+error. Any other internal error after the payload parsed prints
+`context-budget-gate: internal error, gate inactive: ...` and exits 1 (non-blocking: the
+call proceeds and the user sees it).
 """
 import fcntl
 import hashlib
@@ -236,10 +238,20 @@ def _config_dir():
     return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 
 
+def _fs_path(p):
+    """`p` is a str the OS takes as a path: os.fsencode encodes it (no lone surrogate)
+    and it holds no NUL. Anything else makes os.stat and realpath raise."""
+    try:
+        return isinstance(p, str) and b"\0" not in os.fsencode(p)
+    except UnicodeError:
+        return False
+
+
 def _memory_dirs(path):
     """Each `<config>/projects/<project>/memory` dir that `path`, as written or with
-    symlinks resolved, is or lies in. `<config>` is $CLAUDE_CONFIG_DIR or a `.claude*`
-    dir of $HOME, matched by _same; the other names match case-insensitively."""
+    symlinks resolved, is or lies in, by its name alone. `<config>` is $CLAUDE_CONFIG_DIR
+    or a `.claude*` dir of $HOME, matched by _same; the other names match
+    case-insensitively. Writes go only to the ones _contained accepts."""
     out = []
     for p in {os.path.normpath(path), os.path.realpath(path)}:
         parts = p.split(os.sep)
@@ -257,11 +269,45 @@ def _hidden(path):
     return any(p.startswith(".") for p in path.split(os.sep))
 
 
+def _config_entries():
+    """The config dir and every `.claude*` entry of $HOME (~/.claude-personal,
+    ~/.claude.json, a case variant): what no write may reach."""
+    home = os.path.expanduser("~")
+    try:
+        names = [n for n in os.listdir(home) if n.casefold().startswith(".claude")]
+    except OSError:
+        names = []
+    return [_config_dir()] + [os.path.join(home, n) for n in names]
+
+
+def _is_memory_slot(parts):
+    return len(parts) == 3 and parts[0].casefold() == "projects" and \
+        parts[2].casefold() == "memory"
+
+
+def _contained(root, memory=False):
+    """`root` may take handoff writes: an absolute path that, with symlinks resolved, is,
+    holds and lies in no config entry (_config_entries, by identity through _below) and
+    has no component starting with `.`, as given or resolved. A memory dir's own
+    `<config>` (from _memory_dirs) is a config entry too, even before it exists. A memory
+    dir is checked resolved only, and may lie in a config entry at its own place,
+    projects/<project>/memory, where the hidden check does not apply."""
+    if not os.path.isabs(root):
+        return False
+    entries = _config_entries()
+    if memory:
+        entries.append(os.path.dirname(os.path.dirname(os.path.dirname(root))))
+    if any(_below(c, root) is not None for c in entries):
+        return False
+    homes = [b for b in (_below(root, c) for c in entries) if b is not None]
+    if homes:
+        return memory and all(_is_memory_slot(b) for b in homes)
+    return (memory or not _hidden(os.path.normpath(root))) and \
+        not _hidden(os.path.realpath(root))
+
+
 def _write_roots():
-    """The handoffs, delivery and WRITE_DIRS_ENV dirs. A dir that, as given or with
-    symlinks resolved, has a component starting with `.`, or that is, holds or lies in
-    the config dir, is ignored, so no root can open a config dir such as ~/.claude
-    (memory dirs are matched apart, by _memory_dirs)."""
+    """The handoffs, delivery and WRITE_DIRS_ENV dirs that _contained accepts."""
     cg = _load_coordinator_gate()
     roots = [cg.load_layout()["handoffs_dir"]]
     try:
@@ -276,18 +322,16 @@ def _write_roots():
         d = d.strip()
         if d:
             roots.append(cg._expand_tilde(d))
-    config = _config_dir()
-    return [r for r in roots if os.path.isabs(r) and not _hidden(os.path.normpath(r))
-            and not _hidden(os.path.realpath(r)) and _below(r, config) is None
-            and _below(config, r) is None]
+    return [r for r in roots if _contained(r)]
 
 
 def _write_allowed(file_path):
-    """A handoff-shaped file (HANDOFF_SUFFIXES) in a memory dir or a write root, with no
-    hidden component below that root once symlinks are resolved and no `.git` component
-    anywhere, as written or resolved, so no git metadata (HEAD, config, objects/, refs/,
-    a .git file or dir) can be planted and no symlink leads out of the root."""
-    if not isinstance(file_path, str) or not file_path:
+    """A handoff-shaped file (HANDOFF_SUFFIXES) in a memory dir or a write root that
+    _contained accepts, with no hidden component below that root once symlinks are
+    resolved and no `.git` component anywhere, as written or resolved, so no git metadata
+    (HEAD, config, objects/, refs/, a .git file or dir) can be planted and no symlink
+    leads out of the root."""
+    if not file_path or not _fs_path(file_path):
         return False
     path = os.path.normpath(os.path.expanduser(file_path))
     if not os.path.isabs(path):
@@ -296,7 +340,8 @@ def _write_allowed(file_path):
     if not (path.endswith(HANDOFF_SUFFIXES) and real.endswith(HANDOFF_SUFFIXES)) or \
             any(p.lower() == ".git" for p in path.split(os.sep) + real.split(os.sep)):
         return False
-    for root in _memory_dirs(path) + _write_roots():
+    memory = [m for m in _memory_dirs(path) if _contained(m, memory=True)]
+    for root in memory + _write_roots():
         below = _below(path, root)
         if below and not any(p.startswith(".") for p in below):
             return True
@@ -304,9 +349,9 @@ def _write_allowed(file_path):
 
 
 def _in_write_root(path):
-    """`path` is or lies in a memory dir or a write root (by _below, so also through a
-    symlink or a case variant): a place the handoff may write, so git must not run
-    there."""
+    """`path` is or lies in a memory dir, even one _contained refuses, or a write root
+    (by _below, so also through a symlink or a case variant): a place the handoff may
+    write, so git must not run there."""
     return any(_below(path, r) is not None for r in _memory_dirs(path) + _write_roots())
 
 
@@ -421,7 +466,7 @@ def _bash_allowed(cmd, cwd):
         return True
     if len(words) >= 3 and words[:2] == ["python3", "-I"]:
         return _allowed_script(words[2])
-    if words[0] != "git":
+    if words[0] != "git" or not _fs_path(cwd):
         return False
     rest, gitdir = words[1:], ""
     if len(rest) >= 2 and rest[0] == "-C":
@@ -582,14 +627,21 @@ def main():
             emit_context(event, warning(ctx, model, trigger, ceiling))
         sys.exit(0)
     if event == "PreToolUse" and ctx >= ceiling:
-        tool = payload.get("tool_name")
-        tool_input = payload.get("tool_input")
-        cwd = payload.get("cwd")
-        if not isinstance(cwd, str) or not os.path.isabs(cwd):
-            cwd = os.getcwd()
-        if handoff_allowed(tool, tool_input if isinstance(tool_input, dict) else {}, cwd):
+        reason = deny_reason(ctx, model, ceiling)
+        try:
+            tool = payload.get("tool_name")
+            tool_input = payload.get("tool_input")
+            cwd = payload.get("cwd")
+            if not isinstance(cwd, str) or not os.path.isabs(cwd):
+                cwd = os.getcwd()
+            allowed = handoff_allowed(tool, tool_input if isinstance(tool_input, dict)
+                                      else {}, cwd)
+        except Exception as exc:  # not proven a handoff call, so it does not run
+            deny(f"{reason} {GATE}: internal error, call denied: "
+                 f"{type(exc).__name__}: {exc}")
+        if allowed:
             sys.exit(0)
-        deny(deny_reason(ctx, model, ceiling))
+        deny(reason)
     sys.exit(0)
 
 

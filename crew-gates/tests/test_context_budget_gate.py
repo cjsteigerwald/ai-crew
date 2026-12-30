@@ -389,11 +389,17 @@ class TestHandoffAllowlist(Base):
         self.allowed("Write", {"file_path": os.path.join(notes, "inner", "a.md")},
                      env_extra=env)
         # A root that holds a symlink into a `.` dir: the resolved path is checked.
-        env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": "~",
+        other = os.path.join(self.td.name, "other")
+        os.makedirs(other)
+        os.symlink(self.config, os.path.join(other, "clink"))
+        env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": other,
                "CLAUDE_CONFIG_DIR": os.path.join(self.td.name, "elsewhere")}
-        self.denied("Write", {"file_path": os.path.join(self.home, "clink", "settings.json")},
+        self.denied("Write", {"file_path": os.path.join(other, "clink", "settings.json")},
                     env_extra=env)
-        self.allowed("Write", {"file_path": os.path.join(self.home, "a.md")}, env_extra=env)
+        self.allowed("Write", {"file_path": os.path.join(other, "a.md")}, env_extra=env)
+        # A root that holds a `.claude*` dir, such as $HOME, is ignored.
+        env["CLAUDE_CONTEXT_BUDGET_WRITE_DIRS"] = "~"
+        self.denied("Write", {"file_path": os.path.join(self.home, "a.md")}, env_extra=env)
 
     def test_config_dir_without_a_dot_is_never_a_write_root(self):
         cfg = os.path.join(self.td.name, "cfgplain")
@@ -409,6 +415,62 @@ class TestHandoffAllowlist(Base):
         for cwd in (memory, os.path.join(cfg, "projects", "-p", "MEMORY")):
             self.denied("Bash", {"command": "git status"}, cwd=cwd,
                         env_extra={"CLAUDE_CONFIG_DIR": cfg})
+
+    def test_symlinked_memory_dir_cannot_open_a_config_dir(self):
+        # P88-P91: a memory dir that is, holds or lies in a config dir takes no write;
+        # git there stays denied.
+        cfg = os.path.join(self.td.name, "cfgplain")
+        personal = os.path.join(self.home, ".claude-personal")
+        for d in (os.path.join(self.config, "projects", "-a", "memory"),
+                  os.path.join(self.config, "plugins"), os.path.join(cfg, "projects", "-r"),
+                  os.path.join(personal, "projects", "-p"),
+                  os.path.join(self.home, ".docker"), os.path.join(self.home, "vault", "mem")):
+            os.makedirs(d)
+        for name, target in (("-q", self.config), ("-l", os.path.join(self.config, "plugins")),
+                             ("-h", self.home), ("-d", os.path.join(self.home, ".docker")),
+                             ("-x", os.path.join(self.config, "projects", "-a")),
+                             ("-v", os.path.join(self.home, "vault", "mem")),
+                             ("-m", os.path.join(self.config, "projects", "-a", "memory"))):
+            os.makedirs(os.path.join(self.config, "projects", name), exist_ok=True)
+            os.symlink(target, os.path.join(self.config, "projects", name, "memory"))
+        os.symlink(self.td.name, os.path.join(cfg, "projects", "-r", "memory"))
+        os.symlink(personal, os.path.join(personal, "projects", "-p", "memory"))
+        mem = os.path.join(self.config, "projects", "{}", "memory")
+        for p in (mem.format("-q") + "/settings.json",
+                  mem.format("-q") + "/plugins/installed_plugins.json",
+                  mem.format("-l") + "/installed_plugins.json",
+                  mem.format("-h") + "/notes.md",
+                  mem.format("-d") + "/config.json",
+                  mem.format("-x") + "/settings.json",
+                  os.path.join(personal, "projects", "-p", "memory", "settings.json")):
+            self.denied("Write", {"file_path": p})
+        self.denied("Write", {"file_path": os.path.join(
+            cfg, "projects", "-r", "memory", "cfgplain", "settings.json")},
+            env_extra={"CLAUDE_CONFIG_DIR": cfg})
+        self.denied("Bash", {"command": f"git -C {mem.format('-q')} status"})
+        self.denied("Bash", {"command": "git status"}, cwd=mem.format("-q"))
+        # A memory dir that resolves to another memory dir or a plain dir still takes them.
+        self.allowed("Write", {"file_path": mem.format("-m") + "/resume.md"})
+        self.allowed("Write", {"file_path": mem.format("-v") + "/resume.md"})
+
+    def test_paths_the_os_cannot_take_are_denied(self):
+        # P95, P96: a lone surrogate or a NUL is denied, not an internal error.
+        memory = os.path.join(self.config, "projects", "-p", "memory")
+        for p in (os.path.join(self.config, "settings\ud800.json"),
+                  os.path.join(memory, "r\ud800.md"),
+                  os.path.join(self.config, "settings.json\x00.md"),
+                  os.path.join(memory, "r.md\x00"), 12, None, ["x.md"]):
+            for tool in ("Write", "Edit"):
+                self.denied(tool, {"file_path": p})
+        for cwd in (self.td.name + "\ud800", self.td.name + "\x00"):
+            self.denied("Bash", {"command": "git status"}, cwd=cwd)
+        # A surrogate-escaped byte is a real path: it is judged like any other.
+        self.allowed("Write", {"file_path": os.path.join(memory, "r\udcff.md")})
+
+    def test_an_error_while_deciding_denies_the_call(self):
+        out = self.pre(self.t, ["Write"], {"file_path": "/tmp/x.md"})
+        self.assertIn("context-budget-gate: internal error, call denied: TypeError",
+                      self.assertDenied(out))
 
     def test_case_variants_match_write_roots_and_memory_dirs(self):
         memory = os.path.join(self.config, "projects", "-p", "memory")
@@ -676,7 +738,8 @@ class TestExemptions(Base):
         self.assertEqual((proc.returncode, proc.stdout), (0, ""))
 
     def test_internal_error_is_surfaced_not_silent(self):
-        # A sibling gate it reuses is missing: exit 1 with the internal-error line.
+        # At the ceiling, a sibling gate it reuses is missing: the Write is denied and the
+        # reason names the internal error.
         t = self.transcript(400_000)
         hooks = os.path.join(self.td.name, "hooks")
         os.makedirs(hooks)
@@ -687,9 +750,19 @@ class TestExemptions(Base):
         proc = subprocess.run([sys.executable, os.path.join(hooks, "context-budget-gate.py")],
                               input=json.dumps(payload), capture_output=True, text=True,
                               env=dict(os.environ, HOME=self.home), timeout=30)
-        self.assertEqual(proc.returncode, 1)
-        self.assertIn("context-budget-gate: internal error", proc.stderr)
-        self.assertEqual(proc.stdout, "")
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        out = json.loads(proc.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("context-budget-gate: internal error, call denied",
+                      out["permissionDecisionReason"])
+        # Before the context is known there is nothing to block on: a transcript path the
+        # OS cannot open exits 1 with the internal-error line and the call proceeds.
+        payload["transcript_path"] = t + "\x00"
+        proc = subprocess.run([sys.executable, HOOK], input=json.dumps(payload),
+                              capture_output=True, text=True,
+                              env=dict(os.environ, HOME=self.home), timeout=30)
+        self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+        self.assertIn("context-budget-gate: internal error, gate inactive", proc.stderr)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@ everything itself, plus a UserPromptSubmit hook that keeps the routing policy in
 of the model every turn, and `context-budget-gate.py`, which makes a session hand off
 before its context outgrows the model's budget. Every hook except `merge-gate.py` fails
 open (a broken gate must never brick a session); `merge-gate.py` fails closed for a call
-that is a PR merge, and open for every other call. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
+that is a PR merge, and open for every other call, and `context-budget-gate.py` denies a
+call at the ceiling when deciding whether it is a handoff call fails. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
 never fire inside a subagent or a T3 `delegate_task` child (see § T3 sessions), while
 `lane-model-gate.py` and `routing-table.py` apply to
 the main session's Agent dispatches and prompts. `coordinator-gate.py` also never fires
@@ -583,11 +584,17 @@ prefixes match:
   be planted, and no symlink inside the dir leads out of it); and Bash that is `:`, one
   simple `git status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`), or
   `python3 -I <script> <args>` for a script listed in `CLAUDE_CONTEXT_BUDGET_SCRIPTS`,
-  written as the exact normalized absolute path or `~/...`. A handoffs, delivery or
-  extra dir is ignored when it has a component starting with `.`, as written or with
-  symlinks resolved (`~/.claude`, `~/.config/notes`), or when it is, holds or lies in the
-  config dir (`$CLAUDE_CONFIG_DIR`, default `~/.claude`), so no write dir can open a
-  config dir. Memory dirs are matched on their own and still take writes. "In a dir"
+  written as the exact normalized absolute path or `~/...`. Every one of these dirs,
+  memory dirs included, is ignored when, with symlinks resolved, it is, holds or lies in
+  a config dir: `$CLAUDE_CONFIG_DIR` (default `~/.claude`) or any `.claude*` entry of
+  `$HOME` (`~/.claude-personal`, `~/.claude.json`). The one exception is a memory dir at
+  its own place, `<config>/projects/<project>/memory`. A dir is also ignored when it has
+  a component starting with `.` with symlinks resolved, and a handoffs, delivery or
+  extra dir also as written (`~/.claude`, `~/.config/notes`); a memory dir at its own
+  place is exempt. So no write dir can open a config dir, not even a memory dir that is
+  a symlink to `~/.claude`, `~/.docker` or a parent of the config dir. Git stays denied
+  in every memory dir, ignored or not. A `file_path` or `cwd` the OS cannot take as a
+  path (a lone surrogate or a NUL) is denied. "In a dir"
   is judged by file identity: each ancestor of the path, symlinks resolved, is compared
   with the dir by device and inode, so a symlinked spelling or a case variant
   (`vault/SESSIONS` on case-insensitive APFS) is the same dir; a part that does not
@@ -659,8 +666,10 @@ readable there: a payload with a non-empty `agent_id`, or a transcript directly 
 warned or blocked. `agent_type` alone does not exempt (a main session started with a
 settings agent carries it). A T3 `delegate_task` child is its own session with its own
 transcript and is measured like any other. A missing transcript, or one with no usage
-yet, is a silent no-op; any other internal error prints
-`context-budget-gate: internal error, gate inactive` and lets the call through.
+yet, is a silent no-op. At the ceiling, an error while deciding whether a PreToolUse call
+is a handoff call denies the call, and the reason names it
+(`context-budget-gate: internal error, call denied: ...`). Any other internal error
+prints `context-budget-gate: internal error, gate inactive` and lets the call through.
 
 ### T3 sessions
 
