@@ -11,9 +11,11 @@
 # `thread <threadId>` and `generation <n>` (n a positive integer).
 #
 # claim, release and move-stale run under the mutex <docdir>/owner.lock.mutex
-# (a directory made with mkdir, holding the file `pid`), so the check and the
-# change of one call never interleave with another call's: a release and a new
-# claim can never land between move-stale's re-read and its move. hold takes
+# (a directory made with mkdir, holding the file `pid`; the holder is the call
+# that creates `pid`, with O_EXCL, since some mkdir builds report success to
+# more than one racing caller), so the check and the change of one call never
+# interleave with another call's: a release and a new claim can never land
+# between move-stale's re-read and its move. hold takes
 # no mutex and writes nothing: it only reads the owner file, which claim writes
 # whole (temp file, then mv). A call waits for the mutex up to
 # INTAKE_LOCK_MUTEX_TRIES tries 0.1 s apart (default 100, about 10 s), then
@@ -124,26 +126,46 @@ mutex_busy() {
   exit 1
 }
 
+# take_mutex — the holder is the call that creates `pid` in the mutex. A
+# successful mkdir does not prove this call made the directory: some mkdir
+# builds (uutils coreutils, the default mkdir on Ubuntu 26.04) report success
+# to every caller that races to make one path. Creating `pid` with O_EXCL
+# (bash noclobber) succeeds for exactly one caller, whatever mkdir does.
 take_mutex() {
   tries="${INTAKE_LOCK_MUTEX_TRIES:-100}"
   valid_gen "$tries" || usage "INTAKE_LOCK_MUTEX_TRIES must be a positive integer: '$tries'"
-  n=0; absent=0
-  while ! err="$(mkdir "$MUTEX" 2>&1)"; do
-    if [ ! -e "$MUTEX" ] && [ ! -L "$MUTEX" ]; then
+  n=0; absent=0; nopid=0
+  while :; do
+    if err="$(mkdir "$MUTEX" 2>&1)"; then
+      if (set -C; echo "$$" > "$MUTEX/pid") 2>/dev/null; then
+        HAVE_MUTEX=1
+        return 0
+      fi
+      # A mutex with no pid after the failed create: the pid file cannot be
+      # written, or a holder removed its pid and not yet the directory. rmdir
+      # removes only an empty directory, so it never takes a holder's mutex;
+      # a second time in a row rules out the release.
+      if [ -d "$MUTEX" ] && [ ! -e "$MUTEX/pid" ] && [ ! -L "$MUTEX/pid" ]; then
+        rmdir "$MUTEX" 2>/dev/null || true
+        nopid=$((nopid + 1))
+        [ "$nopid" -lt 2 ] || die "cannot write $MUTEX/pid"
+        continue
+      fi
+      # Otherwise another caller holds it, or released it: wait as if busy.
+    elif [ ! -e "$MUTEX" ] && [ ! -L "$MUTEX" ]; then
       # Not busy: mkdir failed for its own reason. A second try rules out a
       # holder that released it between the mkdir and this test.
       absent=$((absent + 1))
       [ "$absent" -lt 2 ] || die "cannot create $MUTEX: $err"
       continue
+    else
+      [ -d "$MUTEX" ] || die "$MUTEX exists and is not a directory"
     fi
-    absent=0
-    [ -d "$MUTEX" ] || die "$MUTEX exists and is not a directory"
+    absent=0; nopid=0
     n=$((n + 1))
     [ "$n" -lt "$tries" ] || mutex_busy "$n"
     sleep 0.1 2>/dev/null || sleep 1
   done
-  HAVE_MUTEX=1
-  echo "$$" > "$MUTEX/pid" || die "cannot write $MUTEX/pid"
 }
 
 # --- owner file --------------------------------------------------------------
