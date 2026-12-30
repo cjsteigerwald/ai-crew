@@ -133,7 +133,9 @@ def first_prompt_predecessor(self_id):
     m = MARK_RE.search(prompt)
     if not m:
         tid = loose_predecessor(prompt, title)
-        return tid if tid and tid != self_id and t3_show(tid) is not None else ""
+        # A leading "-" would reach the t3 CLI as a flag and fail closed on every tool.
+        ok = tid and not tid.startswith("-") and tid != self_id
+        return tid if ok and t3_show(tid) is not None else ""
     if m.group(1) == self_id:
         return ""
     pred = t3_show(m.group(1))

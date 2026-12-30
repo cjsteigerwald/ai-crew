@@ -30,6 +30,9 @@ class ThreadLineageGate(unittest.TestCase):
                 #!{sys.executable}
                 import json, os, sys
                 tid = sys.argv[3]
+                if tid.startswith("-"):  # the real CLI reads it as a flag
+                    print("Unrecognized flag: " + tid, file=sys.stderr)
+                    sys.exit(1)
                 err = {self.threads!r} + ".err"
                 if os.path.exists(err):
                     print(open(err).read(), file=sys.stderr)
@@ -272,7 +275,7 @@ class ThreadLineageGate(unittest.TestCase):
 
     def test_first_prompt_ignores_missing_loose_predecessor(self):
         self.set_threads({CONT: "Next"})
-        for value in ("<id>", "…", PRED, CONT):
+        for value in ("<id>", "…", "-none", PRED, CONT):
             with self.subTest(value=value):
                 prompt = f"Resume: work\nPredecessor thread: {value}"
                 reason, marks = self.loose_predecessor_call(prompt)
