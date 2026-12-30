@@ -177,3 +177,47 @@ A-<n>: commit <sha, 7+ hex> Slice: <S<id> | docs>: <why> (owner, <YYYY-MM-DD>)
 A single-word `+<path>` (a glob, or a path ending in `/`, also works) allows that path for S<id>;
 a `+<behaviour>` with spaces records the approval and allows no file. A `commit` line tags a commit
 that was pushed without a `Slice:` trailer, since history is never rewritten.
+
+## Coordinator files
+
+The coordinator ([operations/coordinator.md](operations/coordinator.md)) writes these under its
+hold. `<intake-root>/coordinator.md` is rewritten whole at each claim and handoff step; the lock
+owner file, not `Current:`, is the authority for who is coordinator.
+
+```markdown
+# pstack-intake coordinator
+
+Current: <threadId>
+Generation: <g>
+State: active | handing-off
+Title: <this thread's title>
+Slug: <coord-slug>
+Successor-title: <title> (N+1)       (handing-off only)
+Lock: released | left-held gen <g>   (handing-off only)
+```
+
+`<coord-dir>/registry.md`: one row per item. States: `queued`, `running`, `moving`, `offered`,
+`landed`, `Delivered`. The scripts append the `## Mail log` (ack, handling, seen, question,
+nudged, checked) in their own format; an adopted item's row is the one `intake-adopt.sh` writes.
+
+```markdown
+# <coord-slug> registry
+
+| Item | State | Dir | Worker, PR, notes |
+|---|---|---|---|
+| <item-slug> | running | <item-dir> | worker t3-thread://v1/<threadId> gen <g>; PR <owner>/<repo>#<n> |
+```
+
+`<coord-dir>/handoff.md` (H2): the coordinator's handoff record and S5's vault source.
+
+```markdown
+Role: coordinator. Load dev-workflow:coordinate-threads first.
+Predecessor: t3-thread://v1/<threadId> gen <g>
+vault: pending
+Offered: <item-slug> #<n>, ...   (or none)
+Nudged: <item-slug> <threadId> <pass>, ...   (open records, or none)
+Checked: <item-slug> <pass>, ...   (each moving row's last, or none)
+Pending owner questions: <M-id or Q-id>, ...
+Queued and running items: <the registry rows>
+Owner rules in force: <...>
+```

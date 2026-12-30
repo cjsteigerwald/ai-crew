@@ -115,10 +115,14 @@ lock** before it writes anything.
 
 Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |`, `<n>`
 the generation this thread just claimed, when another thread held the run before, and remove
-that thread's line from `<handoffs_dir>/active-coordinators.md` (step 0 registered this one). After a pending-handoff
-takeover, run the gap check in `dev-workflow:coordinate-threads` "Resuming" step 5 before any other
-action: the old thread already re-pointed the helpers `handoff.md` lists (step 6),
-so re-send "Coordinator moved" only to a helper whose re-point the Run log, `handoff.md` or the
-old thread shows failed or never went out. Record helper ACKs and close out the old thread as
-"Resuming" step 5 says, ticking the `new:` lines of the `handoff.md` checklist as each completes.
-For the old thread's `delegate_task` children, apply **Another owner's task** instead of that step's `task_status` drain check. A child that rule finds live keeps the old thread undrained: this thread never runs `t3-delete-thread` on the old thread while it has a live child, reports the child's link, and re-checks it at the next drain check.
+that thread's line from `<handoffs_dir>/active-coordinators.md` (step 0 registered this one).
+
+**Successor bootstrap** (AC-59): a thread whose launch prompt has a `predecessor-thread:` line
+runs the ordered protocol instead of a pending-handoff takeover: a coordinator successor
+S1-S5 ([coordinator.md](coordinator.md) **Coordinator handoff**), a worker successor WS1-WS3
+(the worker handoff). The predecessor writes nothing after its release: it does not rewrite
+`Current` and sends no wakes. The successor publishes `Current` (coordinator) or `MOVED: now`
+(worker) after its claim; nothing is forwarded or re-pointed, and workers find the coordinator
+by reading `Current` before each send. Before the delete, the successor runs only the calls the
+lineage gate allows (thread reads and waits, settle, the delete tool from
+`intake-config.sh delete-tool`). For the old thread's `delegate_task` children, apply **Another owner's task** instead of that step's `task_status` drain check. A child that rule finds live keeps the old thread undrained: this thread never runs `t3-delete-thread` on the old thread while it has a live child, reports the child's link, and re-checks it at the next drain check.

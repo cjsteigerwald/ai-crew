@@ -14,18 +14,34 @@ description: >
 
 # pstack intake
 
-Turn an existing ticket into a settled, testable requirements doc before any design or code,
-then drive it to a draft PR with t3-pstack's skills as bounded steps. Run the steps in order;
-the gate in step 3 is hard.
+Router. Read the role's file whole before acting in that role.
 
-Built for T3 Claude threads. In plain `claude` the skill is discoverable, but pstack's
-delegating skills need T3's `delegate_task` and will not run there (`t3-pstack:poteto-help`).
+Built for T3 Claude threads: pstack's delegating skills need T3's `delegate_task` and do not run
+in plain `claude` (`t3-pstack:poteto-help`).
 
-## When to enter
+## Roles
 
-Enter on a ticket reference or pasted issue URL ("intake PROJ-571", "pick up owner/repo#N",
-"start work on #12"), on "continue <docKey>", on "is this ticket ready", or on any other input
-that invokes this skill. Whatever the input, **Invariants** item 1 runs first.
+- **Coordinator**: the one standing thread. It holds the lock on `<intake-root>`
+  (`<handoffs_dir>/pstack-intake/`), talks to the owner, queues one item per owner prompt,
+  launches workers, relays, merges and cleans up. It reads no repo content.
+  [operations/coordinator.md](operations/coordinator.md).
+- **Worker**: a `t3_thread_launch` thread per item (the integration worker) or per piece. It
+  plans, implements through poteto-mode and reports to the coordinator through its outbox; it
+  never asks the owner. The **Stages** below.
+- **Entrant**: any thread this skill is invoked in, until its entry decision says what it is.
+
+## Entry
+
+Whatever the input (a plain prompt, a ticket reference or URL, "continue <docKey>", "is this
+ticket ready"):
+
+1. A prompt with a `predecessor-thread:` line is a successor: it runs the successor bootstrap
+   (coordinator S1-S5, worker WS1-WS3) and never forwards.
+2. A thread launched with a worker brief is a worker.
+3. Otherwise the entrant runs the `:` marker with description `solo: D4`, writes its entry files
+   and runs `intake-entry.sh`, which prints `COORDINATOR`, `RESUME <step>`, `FORWARD <id>`,
+   `STALE <thread> <gen>` or `CLAIM` (coordinator.md **Entry**). A forward makes no item file,
+   worktree or launch.
 
 **Requires:** the t3-pstack plugin (`poteto-mode`, `interrogate`, `thermos`, `architect`,
 `figure-it-out`, `fix-ci`); for a large item, a `gh` whose `gh issue create --help` lists
@@ -33,18 +49,12 @@ that invokes this skill. Whatever the input, **Invariants** item 1 runs first.
 
 ## Invariants
 
-1. **Pin first, then register, for every input.** The first action of every entry, first entry
-   or Resume, is step 0's pin: `t3_thread_organize` with action `pin` and no `threadId`. The
-   pin always runs. Registration in `<handoffs_dir>/active-coordinators.md` (step 0, item 2)
-   runs once step 0's path checks pass (all config values and `<pstack-intake path>`). Both run
-   before this skill decides whether the input is a ticket, a readiness question, a resume or
-   anything else, and neither is skipped because the input looks unusual, malformed or
-   read-only: the pin is how the owner identifies parent and coordinator threads. A stop before
-   those checks pass (coexistence, a missing config library, a missing or invalid config value,
-   a missing `<pstack-intake path>`) leaves only the pin: the thread is pinned, not registered,
-   and the run ends there. Otherwise finish step 0
-   ([stages/preflight.md](stages/preflight.md)).
-2. **Hold.** One thread owns a run at a time, through `<handoffs_dir>/<docKey>/owner.lock/`
+1. **Pin.** The coordinator pins when it claims and stays pinned, through close-out. A successor
+   pins itself only after it deletes its predecessor (the lineage gate allows nothing else
+   first). A worker pins first (step 0, [stages/preflight.md](stages/preflight.md)); only a
+   worker unpins, at its own terminal stop. An entrant that forwards does not pin.
+2. **Hold.** The coordinator holds `<intake-root>` and runs `hold` before each mutation
+   (coordinator.md **Hold fence**). One worker owns a run at a time, through `<handoffs_dir>/<docKey>/owner.lock/`
    (`<lock>`). Before every write to the run state, poteto-mode invocation, delegate dispatch,
    PR or ticket write, and git write, the lock script's `hold` must pass for this thread and
    the generation it claimed; otherwise write and dispatch nothing, name the owner and stop
@@ -75,6 +85,7 @@ file, in this file, or in the operation file the second table lists for it.
 
 | Operation file | Covers | When |
 |---|---|---|
+| [operations/coordinator.md](operations/coordinator.md) | entry, each pass, new prompt, launch, relay, merge, worker moved, coordinator handoff, `coordinate-threads` precedence | the coordinator and every entrant, always |
 | [operations/ownership.md](operations/ownership.md) | **Owner lock** (Claim, Hold, Release, Stale lock), **Takeover** | step 1 claims; Hold before every write; Resume, Cancel, Start over and the handoff claim or release |
 | [operations/handoff.md](operations/handoff.md) | step 6, item 7: `handoff.md`, resume memory, this thread or a fresh thread, Continue here | after Approval, before step 7 |
 | [operations/resume.md](operations/resume.md) | **Resume**: refetch, reconstruct, status block | "continue <docKey>", or step 1 finds `requirements.md` |
@@ -198,27 +209,15 @@ not a stall: surface it to the owner or coordinator instead of cancelling.
   `step <n> | skip refused, run stopped (user) | head <sha> |`, `task_cancel` this thread's tasks running that stage (the tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet; confirmed terminal per **Helper wait**, stages/implement.md), handle the rest per **Another owner's task** (operations/ownership.md), naming each live task by its link, and deregister and release (step 0). The
   run does not continue; Resume restarts at that stage. Optional offers and individual gap
   questions stay skippable.
-- External writes: the live yes per write is replaced in U6/U7 (AC-28, AC-77). After each
-  ticket write, apply **Own ticket writes** (step 5).
-- Use `AskUserQuestion` for every question: one question per message, 2-3 concrete options,
-  the recommendation first and labelled, plus Skip. If the harness has no question tool, ask
-  one question in prose. A coordinator's child sends each question to its coordinator
-  instead (step 0).
-- **After Approval** (step 6, item 6), only four kinds of question reach the user: a
-  **deviation** batch (step 8, **Plan conformance**); a blocker the run cannot pass alone (a
-  stop-and-ask this skill names, such as a **Worktree identity** (stages/implement.md)
-  mismatch, a second PR, a Prohibited playbook, a Non-skippable stop, or a step a helper
-  returned because it raises an approval prompt: name the gate and the exact command, and after
-  a yes say the user must approve that prompt where it appears); external writes; and a
-  **manual AC** confirmation (step 9). Only the owner answers a manual AC: a coordinator's
-  child sends it as `OWNER QUESTION: manual AC-<n>`, and its coordinator relays it and never
-  answers it from context. Steps 5
-  and 11 each ask all of their offers as ONE multi-select question, one option per write, the
-  exceptions to the 2-3 options rule; a selected option is that write's live yes. A question
-  poteto-mode or a helper raises from step 7 on reaches the user only when it is one of these
-  kinds. Otherwise this thread answers it from `plan.md`, `amendments.md` and `requirements.md`
-  and logs the answer. A write a helper proposes outside the target repo (a ticket, an issue,
-  another repo) still needs its own live yes.
+- External writes: each has one named gate, run by the worker; no per-write yes.
+- **Owner-only asks.** Only these reach the owner: packet approval; a product batch; a real
+  permission barrier (tofu apply, a prod command, a prod check); identity stops (worktree
+  identity, more than one PR, wrong head or base, stale lock); a manual AC only the owner can
+  judge; the follow-up list; the typed `merge`. The coordinator answers every other question
+  from context and verifies doc or content manual AC itself.
+- Only the coordinator asks the owner, one question per message (`AskUserQuestion`: 2-3
+  concrete options, the recommendation first and labelled, plus Skip; prose when the harness
+  has no question tool). A worker posts an `OWNER QUESTION:` to its outbox and sends it instead.
 
 ## Run log
 

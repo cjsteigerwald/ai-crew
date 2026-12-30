@@ -1925,6 +1925,330 @@ tm_has 'A dialog answer never approves a merge'
 tm_not 'once it is ready and CI is green, merge it (live yes'
 echo "ok: close-out typed-merge asserts ran (#94)"
 
+echo "== pstack-intake coordinator =="
+# U6 prose asserts on pi:operations/coordinator.md (the coordinator), the whole pi: tree
+# (budget numbers, snooze, the AC-81 argument allowlist) and ct: (AC-49, AC-72). Every failure
+# reads "FAIL: U6 <check>: ..." so it names its check. Sections are cut from the raw file, then
+# whitespace-joined with bdocs_join, so a re-wrapped phrase still matches.
+PC_PI="$ROOT/skills/pstack-intake"
+PC_F="$PC_PI/operations/coordinator.md"
+PC_CT="$ROOT/skills/coordinate-threads/SKILL.md"
+pc_fail() { fail "U6 $1: $2"; }
+# pc_cut <start prefix> <end prefix>: the lines from the first line starting with <start>
+# up to (not including) the next line starting with <end>.
+pc_cut() { awk -v s="$1" -v e="$2" 'on&&index($0,e)==1{exit} index($0,s)==1{on=1} on' "$PC_F"; }
+# pc_item <step>: the `- **<step>**` (H/S steps) or `- <step> ` (M steps) bullet with its
+# continuation lines, joined; it ends at the next bullet, a blank line or a bold paragraph.
+pc_item() { bdocs_join "$(awk -v s="- **$1**" -v m="- $1 " 'on&&(/^- /||/^$/||/^\*\*/){exit} index($0,s)==1||index($0,m)==1{on=1} on' "$PC_F")"; }
+# pc_has <check> <label> <joined content> <phrase>: fixed string must be present.
+pc_has() { printf '%s\n' "$3" | grep -qF -- "$4" || pc_fail "$1" "$2 missing '$4'"; }
+# pc_line <fixed string>: first line number in coordinator.md holding it, or empty.
+pc_line() { grep -nF -- "$1" "$PC_F" | head -1 | cut -d: -f1; }
+# pc_before <check> <a> <b>: the first line holding <a> precedes the first holding <b>.
+pc_before() {
+  local la lb
+  la="$(pc_line "$2")"; lb="$(pc_line "$3")"
+  if [ -z "$la" ] || [ -z "$lb" ]; then pc_fail "$1" "coordinator.md lacks '$2' (line '$la') or '$3' (line '$lb')"
+  elif [ "$la" -ge "$lb" ]; then pc_fail "$1" "coordinator.md: '$2' (line $la) must precede '$3' (line $lb)"; fi
+}
+
+if [ ! -f "$PC_F" ]; then
+  pc_fail "file" "$PC_F not found"
+else
+PC_ALL="$(bdocs_join "$(cat "$PC_F")")"
+PC_PASS="$(bdocs_join "$(pc_cut '## Each pass' '**Ceiling entry path.**')")"
+PC_CEIL="$(bdocs_join "$(pc_cut '**Ceiling entry path.**' '## ')")"
+PC_ENTRY="$(bdocs_join "$(pc_cut '## Entry' '## Each pass')")"
+PC_PEND="$(bdocs_join "$(pc_cut '**Pending workers.**' '## ')")"
+PC_LIVE="$(bdocs_join "$(pc_cut '**Live offer.**' '## ')")"
+PC_VAULT="$(pc_cut '## Vault' '## ')"
+PC_PROD="$(bdocs_join "$(pc_cut '## Prod check' '## ')")"
+PC_TABLE="$(pc_cut '## coordinate-threads precedence' '## ' | grep '^|')"
+
+# per-pass: AC-26, AC-32 -- budget, hold and the unacked drain, in that order, every pass.
+pc_has "per-pass-budget" "Each pass" "$PC_PASS" '`intake-budget.py`, by exit code'
+pc_has "per-pass-hold" "Each pass" "$PC_PASS" '`intake-lock.sh hold <intake-root> <self-id> <g>`'
+pc_has "per-pass-unacked" "Each pass" "$PC_PASS" '`intake-mail.sh unacked <coord-dir>`, drained whole'
+pc_before "per-pass-order" '1. `intake-budget.py`, by exit code' '2. `intake-lock.sh hold'
+pc_before "per-pass-order" '2. `intake-lock.sh hold' '4. `intake-mail.sh unacked'
+# ceiling-signals: AC-71 -- both hook texts start the ceiling form.
+pc_has "ceiling-signals" "Ceiling entry path" "$PC_CEIL" '"ceiling is reached"'
+pc_has "ceiling-signals" "Ceiling entry path" "$PC_CEIL" '"BLOCKED by context-budget-gate"'
+# predecessor-thread: the successor's entry row and the H5 launch line (AC-3, AC-59).
+pc_has "predecessor-thread" "Entry" "$PC_ENTRY" 'The prompt has a `predecessor-thread:` line: this thread is a successor.'
+pc_has "predecessor-thread" "H5" "$(pc_item H5)" 'its prompt holding the line `predecessor-thread: <P>`'
+# hs-step-order: AC-59, AC-63 -- H1..H6 then S1..S5, each once, in order.
+pc_prev=0
+for pc_step in H1 H2 H3 H4 H5 H6 S1 S2 S3 S4 S5; do
+  pc_n="$(grep -c "^- \*\*$pc_step\*\* (" "$PC_F")"
+  pc_l="$(grep -n "^- \*\*$pc_step\*\* (" "$PC_F" | head -1 | cut -d: -f1)"
+  if [ "$pc_n" != 1 ]; then pc_fail "hs-step-order" "coordinator.md has $pc_n '- **$pc_step** (' bullets, want 1"
+  elif [ "$pc_l" -le "$pc_prev" ]; then pc_fail "hs-step-order" "$pc_step (line $pc_l) is out of order"
+  else pc_prev="$pc_l"; fi
+done
+# ready-line, match-head: AC-41 -- today's offer line and the canonical merge command.
+pc_has "ready-line" "M3" "$(pc_item M3)" '`Ready to merge: #<n>`'
+pc_has "match-head" "M6" "$(pc_item M6)" '`gh pr merge <n> -R <owner>/<repo> --match-head-commit <sha40>`'
+# wait-or-watch: AC-55 -- t3_thread_wait or watch_pull_request beside the send rule and the no-wait line.
+pc_has "wait-or-watch" "Pending workers" "$PC_PEND" 'accepts its sends and either waits on `t3_thread_wait` or watches its PR with `watch_pull_request`'
+pc_has "wait-or-watch" "Pending workers" "$PC_PEND" 'While any registry row is `offered` it never blocks in `t3_thread_wait`'
+# no-snooze: AC-54 -- `snooze` in pi: only on a "never snooze" line.
+pc_has "no-snooze" "Pending workers" "$PC_PEND" 'never snooze a worker'
+pc_snz="$(grep -rn snooze "$PC_PI" | grep -v 'never snooze')"
+[ -z "$pc_snz" ] || pc_fail "no-snooze" "pi: says snooze outside a 'never snooze' line: $pc_snz"
+# no-budget-number: AC-31 grep over pi: (grep -r, so untracked files count too).
+# Deviation 6 (owner-approved 2026-12-30): at U6 operations/handoff.md is excluded, since
+# its budget wording is U7's to rewrite (plan fence). U7 removes this --exclude so the
+# check covers all of pi: again.
+pc_bud="$(grep -rnE --exclude=handoff.md '[0-9]+ ?K\b|[0-9]{2,3},000|[0-9]+%' "$PC_PI")"
+[ -z "$pc_bud" ] || pc_fail "no-budget-number" "pi: holds a budget number: $pc_bud"
+# avd-doc: AC-53.
+pc_has "avd-doc" "Prod check" "$PC_PROD" '`docs/avd-prod-checks.md`'
+pc_has "avd-doc" "Prod check" "$PC_PROD" '`environmentId`'
+# solo-d4: AC-64 -- the coordinator marker and the entrant marker before its first Write.
+pc_has "solo-d4" "coordinator.md intro" "$PC_ALL" 'Before its first write in a turn it runs the `:` marker with description `solo: D4`'
+pc_has "solo-d4" "Entry step 2" "$PC_ENTRY" 'then the `:` marker with description `solo: D4` before the first Write below'
+pc_before "solo-d4-before-self-title" 'description `solo: D4` before' 'entry/<self-id>/self-title.md'
+# live-offer: AC-79 (1)-(3) -- re-offer, offer format and no-wait-while-offered.
+pc_has "live-offer-reoffer" "Live offer" "$PC_LIVE" '**Re-offer at every turn end.** After `hold`, re-run gate `land` for each offered row'
+pc_has "live-offer-reoffer" "Live offer" "$PC_LIVE" 'the turn'"'"'s last message ends with its own paragraph `Ready to merge: #a, #b` naming every still-offered row'
+pc_has "live-offer-format" "Live offer" "$PC_LIVE" '**Offer format.** That last message is written after the turn'"'"'s last tool call'
+pc_has "live-offer-format" "Live offer" "$PC_LIVE" 'no fence line, and its last non-blank line is the Ready line at column 0 with a blank line before it'
+pc_has "live-offer-no-wait" "Live offer" "$PC_LIVE" '**No wait while offered.** No blocking `t3_thread_wait` (S1 is exempt)'
+pc_has "live-offer-s4" "S4" "$(pc_item S4)" 'keep every `offered` row and re-offer them at the end of this turn'
+# no-ready-after-h4: AC-79 (4) -- P's text after H4 (H3 at the ceiling) holds no Ready line
+# except the H5 abort report below the ceiling.
+pc_has "no-ready-after-h4" "H6" "$(pc_item H6)" 'Every P message after H4 (after H3 at the ceiling) holds no Ready line, the H5 abort report excepted'
+pc_has "no-ready-after-h4" "H5" "$(pc_item H5)" 'below the ceiling the report re-runs gate `land` for offered rows and ends with the Ready line'
+pc_has "no-ready-after-h4" "Live offer" "$PC_LIVE" 'P'"'"'s last message holds no Ready line'
+# orphan-markers: AC-80 -- both marker lines.
+pc_has "orphan-markers" "H5" "$(pc_item H5)" 'post the line `handoff launching: <successor title>`'
+pc_has "orphan-markers" "H5" "$(pc_item H5)" 'post `handoff aborted: <successor title>`'
+# h2-records: AC-73, AC-35 -- handoff.md carries nudged and checked records, and vault: pending.
+PC_H2="$(pc_item H2)"
+pc_has "h2-records" "H2" "$PC_H2" 'the open `nudged` records'
+pc_has "h2-records" "H2" "$PC_H2" 'each moving row'"'"'s last `checked` record'
+pc_has "h2-vault-pending" "H2" "$PC_H2" '`vault: pending`'
+# s2-stale-asked: section 5a -- S never re-asks an open Stale question.
+pc_has "s2-stale-asked" "S2" "$(pc_item S2)" '`stale-asked.md`, no re-ask'
+# vault-brief: AC-35 -- the writer brief's three lines and Source:, inside its fence.
+PC_VB="$(printf '%s\n' "$PC_VAULT" | awk '/^```/{n++;next} n==1')"
+for pc_vl in 'Session threadId: ' 'Session link: ' 'Predecessor note: ' 'Source: '; do
+  printf '%s\n' "$PC_VB" | grep -q "^$pc_vl" || pc_fail "vault-brief" "Vault brief fence lacks a line starting '$pc_vl'"
+done
+# precedence-table: AC-72 -- each row's quoted phrase is in ct: (grep -F, so a moved line still
+# passes and a reworded one fails) and in the table; no ct:<digits> line cite in coordinator.md.
+# The phrases are the AC-72 rows (redesign-requirements.md:194).
+while IFS= read -r pc_ph; do
+  [ -n "$pc_ph" ] || continue
+  grep -qF -- "$pc_ph" "$PC_CT" || pc_fail "precedence-table" "ct: lacks the AC-72 phrase '$pc_ph'"
+  printf '%s\n' "$PC_TABLE" | grep -qF -- "$pc_ph" || pc_fail "precedence-table" "coordinator.md table lacks the AC-72 phrase '$pc_ph'"
+done <<'EOF'
+until a handoff ("Resuming" step 5) unpins it
+**Credentials.**
+**Pull main.**
+**One-shot job**
+so snooze it with `t3_thread_organize`
+**Register each worker**
+When a child is over budget, tell it
+`<docKey lowercase>/main`
+A child is in one of four cases
+Merge only when the user said who merges
+every owner pre-approval in force
+Write the handoff note
+**Re-point every running child**
+**Take over.**
+schedule a `CronCreate` check about every 10 minutes
+Block on `t3_thread_wait` instead only when the user is waiting in this turn
+**On `DONE:`**
+**Launch the new coordinator**
+EOF
+if grep -nE 'ct:[0-9]' "$PC_F"; then pc_fail "precedence-table" "coordinator.md cites a ct: line number (A7)"; fi
+fi
+
+# ct-content: AC-49 -- the budget line reads the gate; section 1 item 2 is gone.
+if grep -nE '20% by default|200K|Ask the user|Finish all four' "$PC_CT"; then pc_fail "ct-content" "ct: still holds a removed budget or Ask-the-user line"; fi
+grep -q 'context-budget-gate' "$PC_CT" || pc_fail "ct-content" "ct: budget line does not name context-budget-gate"
+grep -qF 'Finish all three' "$PC_CT" || pc_fail "ct-content" "ct: lacks 'Finish all three'"
+
+# arg-allowlist: AC-81 (Revision 4.3, D2). The checker reads every code span in the given
+# markdown files: each inline code span (a backtick run to the same-length run, newlines
+# folded) and each logical line of a fenced block (``` or ~~~; a line ending in \, | or &&
+# joins the next). A span calls a script when a whitespace token is `intake-*.sh` (an optional
+# path before it). Each argument after the script token must be a subcommand, mode or flag from
+# that script's own `# usage:` header (dev-workflow/scripts/<name>, the `# usage:` line and its
+# continuation lines that start with the script name, `[`, `<` or `-`), a protocol word, `-`, a
+# digit run, or an AC-81 placeholder (redesign-requirements.md:213). A span that calls an
+# intake script or `shasum` must hold no `<<`, no `|` before the called command (placeholders
+# such as `<head|->` masked first) and no `printf` or `echo`.
+PC_CHK="$(mktemp "${TMPDIR:-/tmp}/u6-allowlist.XXXXXX")"
+cat > "$PC_CHK" <<'PY'
+import os, re, sys
+
+scripts_dir, files = sys.argv[1], sys.argv[2:]
+PLACEHOLDERS = set("""<intake-root> <coord-dir> <item-dir> <dir> <docdir> <root> <worktree>
+<self-id> <id> <ids> <threadId> <origin-threadId> <M-id> <R-id> <item> <piece> <name> <g>
+<gen> <k> <n> <pass> <base> <head> <head|-> <sha12> <packet-sha12> <plan-sha12|-> <file>
+<text-file> <written-file> <readback-file> <path>""".split())
+PROTOCOL = {"OWNER", "QUESTION", "DONE", "MOVED", "LANDED", "APPROVED", "ANSWER"}
+# intake-log.sh kinds: intake-log.sh:5-6,11-12 (owner, resume, freshness, pause, cancel,
+# dispatch, step-N); they sit outside its usage line, so they are listed here.
+LOG_KINDS = {"owner", "resume", "freshness", "pause", "cancel", "dispatch"}
+# intake-readback.sh:4 writes its modes as one placeholder, `<edit|comment|state>`.
+EXTRA = {"intake-readback.sh": {"edit", "comment", "state"}}
+SCRIPT_RE = re.compile(r"^(?:\S*/)?(intake-[a-z-]+\.sh)$")
+SHASUM_RE = re.compile(r"^(?:\S*/)?shasum$")
+WORD_RE = re.compile(r"-|--?[A-Za-z][\w-]*|[A-Za-z][\w-]*")
+
+_usage = {}
+def usage_words(name):
+    if name in _usage:
+        return _usage[name]
+    words, on = set(EXTRA.get(name, ())), False
+    path = os.path.join(scripts_dir, name)
+    if os.path.isfile(path):
+        for line in open(path, encoding="utf-8"):
+            if not line.startswith("#"):
+                break
+            body = line[1:]
+            if re.match(r"\s*usage:", body):
+                on, body = True, re.sub(r"^\s*usage:", "", body)
+            elif on and re.match(r"\s+(intake-[a-z-]+\.sh\s|[\[<-])", body):
+                pass
+            elif on:
+                break
+            else:
+                continue
+            for t in re.split(r"[\s|]+", re.sub(r"<[^>]*>", " ", body)):
+                t = t.replace("...", "").strip("[]")
+                if t and t != name and WORD_RE.fullmatch(t):
+                    words.add(t)
+    _usage[name] = words
+    return words
+
+def arg_ok(name, a):
+    return (a in usage_words(name) or a in PROTOCOL or a in LOG_KINDS or a == "-"
+            or re.fullmatch(r"step-\d+|\d+", a) is not None or a in PLACEHOLDERS)
+
+def spans(path):
+    lines = open(path, encoding="utf-8").read().split("\n")
+    prose, out, fence, block = [], [], None, []
+    for i, l in enumerate(lines, 1):
+        m = re.match(r"^\s*(`{3,}|~{3,})", l)
+        if fence is None and m:
+            fence, block = m.group(1), []
+            prose.append("")
+            continue
+        if fence is not None:
+            if re.match(r"^\s*" + re.escape(fence[0]) + r"{%d,}\s*$" % len(fence), l):
+                cur, start = "", 0
+                for j, bl in block:
+                    if not cur:
+                        start = j
+                    cur = (cur + " " + bl.rstrip("\\")).strip() if cur else bl.rstrip("\\")
+                    if re.search(r"(\\|\||&&)\s*$", bl):
+                        continue
+                    out.append((start, cur))
+                    cur = ""
+                if cur:
+                    out.append((start, cur))
+                fence = None
+            else:
+                block.append((i, l))
+            prose.append("")
+            continue
+        prose.append(l)
+    text = "\n".join(prose)
+    for m in re.finditer(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", text, re.S):
+        if re.search(r"\n\s*\n", m.group(2)):
+            continue
+        out.append((text.count("\n", 0, m.start()) + 1, " ".join(m.group(2).split())))
+    return out
+
+def check(span):
+    toks = span.split()
+    calls = [k for k, t in enumerate(toks) if SCRIPT_RE.match(t) or SHASUM_RE.match(t)]
+    if not calls:
+        return None
+    errs = []
+    if "<<" in span:
+        errs.append("heredoc or here-string `<<`")
+    if re.search(r"(?<![\w-])(printf|echo)(?![\w-])", span):
+        errs.append("printf/echo")
+    masked = re.sub(r"<[^<>\s]*>", "<>", span).split()
+    mcalls = [k for k, t in enumerate(masked) if SCRIPT_RE.match(t) or SHASUM_RE.match(t)]
+    if mcalls and any("|" in t for t in masked[:mcalls[-1]]):
+        errs.append("a pipe into the called command")
+    for n, k in enumerate(calls):
+        m = SCRIPT_RE.match(toks[k])
+        if not m:
+            continue
+        end = calls[n + 1] if n + 1 < len(calls) else len(toks)
+        bad = [a for a in toks[k + 1:end] if not arg_ok(m.group(1), a)]
+        if bad:
+            errs.append("argument(s) outside the %s allowlist: %s" % (m.group(1), " ".join(bad)))
+    return errs
+
+checked, failed = 0, 0
+for f in files:
+    for line, span in spans(f):
+        errs = check(span)
+        if errs is None:
+            continue
+        checked += 1
+        for e in errs:
+            failed += 1
+            print("BAD %s:%d: %s in span `%s`" % (f, line, e, span))
+print("CHECKED %d spans" % checked)
+sys.exit(1 if failed else 0)
+PY
+# pc_chk <file>...: run the checker over the given files against dev-workflow/scripts.
+pc_chk() { python3 -I "$PC_CHK" "$ROOT/scripts" "$@"; }
+# Self-test: each bad sample alone must be rejected, naming its offence; the good one accepted.
+PC_ST="$(mktemp -d "${TMPDIR:-/tmp}/u6-allowlist-st.XXXXXX")"
+pc_bad() { # <name> <expected text in the BAD line> <markdown>
+  printf '%s\n' "$3" > "$PC_ST/$1.md"
+  local out
+  if out="$(pc_chk "$PC_ST/$1.md")"; then pc_fail "arg-allowlist-selftest" "checker accepted bad sample $1: $out"
+  elif ! printf '%s\n' "$out" | grep '^BAD ' | grep -qF -- "$2"; then pc_fail "arg-allowlist-selftest" "checker rejected sample $1 without naming '$2': $out"; fi
+}
+pc_bad note '<note>' 'Post with `intake-mail.sh post <dir> <threadId> <g> DONE <note>`.'
+pc_bad merge-word 'merge-now' 'Run `intake-gate.sh <item-dir> - merge-now` then stop.'
+pc_bad merge-wrapped 'MERGED' 'Reply with `intake-mail.sh reply <item-dir> <self-id>
+<g> <M-id> MERGED <text-file>` across a wrapped line.'
+pc_bad title '<successor' 'Claim with `intake-lock.sh claim <intake-root> <successor title>`.'
+pc_bad heredoc 'heredoc' 'Log it:
+
+```bash
+intake-log.sh <root> <id> 3 owner - <<EOF
+claimed gen 3
+EOF
+```'
+pc_bad pipe-script 'a pipe into the called command' 'Hash `cat <file> | intake-mail.sh fwd-id <id> -` here.'
+pc_bad shasum-printf 'printf/echo' 'Hash `printf %s x | shasum -a 256` here.'
+pc_bad shasum-pipe 'a pipe into the called command' 'Hash `cat <file> | shasum -a 256` here.'
+pc_bad echo 'printf/echo' '```sh
+echo done && intake-mail.sh unacked <coord-dir>
+```'
+printf '%s\n' 'Gate with `intake-gate.sh <item-dir> - land`; hash with `shasum -a 256 <file>`.' \
+  'Read `intake-mail.sh status <coord-dir> --gone <ids> --successor <item> <id>` and' \
+  '`intake-mail.sh reply <item-dir> <self-id> <g> <M-id>' 'LANDED <text-file>` (wrapped).' \
+  '' '```bash' 'intake-lock.sh hold <intake-root> <self-id> <g>' '```' > "$PC_ST/good.md"
+if ! pc_out="$(pc_chk "$PC_ST/good.md")"; then pc_fail "arg-allowlist-selftest" "checker rejected the good sample: $pc_out"
+elif [ "$pc_out" != "CHECKED 5 spans" ]; then pc_fail "arg-allowlist-selftest" "good sample: want 'CHECKED 5 spans', got '$pc_out'"; fi
+rm -rf "$PC_ST"
+# The real run over every markdown file in pi:; at least 20 spans, so an extraction that finds
+# nothing cannot pass.
+pc_mds="$(find "$PC_PI" -name '*.md' | sort)"
+# shellcheck disable=SC2086
+if ! pc_out="$(pc_chk $pc_mds)"; then pc_fail "arg-allowlist" "$(printf '%s\n' "$pc_out" | grep '^BAD ')"
+else
+  pc_cnt="$(printf '%s\n' "$pc_out" | sed -n 's/^CHECKED \([0-9][0-9]*\) spans$/\1/p')"
+  [ "${pc_cnt:-0}" -ge 20 ] || pc_fail "arg-allowlist" "only '${pc_cnt:-0}' spans calling an intake script or shasum found in pi:"
+fi
+rm -f "$PC_CHK"
+echo "ok: pstack-intake coordinator asserts ran (U6)"
+
 echo "== Result =="
 if [ "$FAIL" -ne 0 ]; then
   echo "FAILED"
