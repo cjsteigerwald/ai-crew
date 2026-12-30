@@ -283,10 +283,21 @@ out="$(CREW_CODEX_REAL_BIN="$SHIM" "$SHIM" x 2>&1)" && rc=0 || rc=$?
 out="$(env -u CREW_CODEX_REAL_BIN "$SHIM" x 2>&1)" && rc=0 || rc=$?
 [[ $rc -eq 127 ]] && ok "shim refuses a missing real binary" || bad "shim unset" "rc=$rc"
 
+# stub_companion <path>: write a stub codex-companion.mjs from stdin, then give
+# it the upstream parse step (tests/fixtures/companion-parse) that
+# lib/effective-model.mjs reads to decide a dispatch's model. The stub's own
+# top-level code is all that runs; the appended declarations never execute.
+stub_companion() {
+  cat > "$1"
+  cat "$HERE/fixtures/companion-parse/parse-step.mjs" >> "$1"
+  mkdir -p "$(dirname "$1")/lib"
+  cp "$HERE/fixtures/companion-parse/args.mjs" "$(dirname "$1")/lib/args.mjs"
+}
+
 # ---- crew-codex wiring -----------------------------------------------------
 # A companion that records how it was started and what `codex` resolves to.
 mkdir -p "$TMP/cc/plugins" "$TMP/cc/install/scripts" "$TMP/bin"
-cat > "$TMP/cc/install/scripts/codex-companion.mjs" <<'EOF'
+stub_companion "$TMP/cc/install/scripts/codex-companion.mjs" <<'EOF'
 import { execFileSync } from "node:child_process";
 console.log("COMPANION-RAN " + process.argv.slice(2).join(","));
 console.log("CODEX-SAYS " + execFileSync("codex", ["app-server"], { encoding: "utf8" }));

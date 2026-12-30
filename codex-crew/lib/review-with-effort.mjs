@@ -149,7 +149,11 @@ const ALIAS_MAP = { m: "model", C: "cwd" };
 // an UNRECOGNIZED --flag becomes a positional (i.e. review focus text) rather
 // than an error. crew-codex's guard tests depend on that shape, and diverging
 // here would make --effort dispatches reject argv the vendor path accepts.
-function parseArgv(argv) {
+//
+// Exported for lib/effective-model.mjs, which decides the dispatch model with
+// this exact parser. `fail` lets that caller see a missing value as a thrown
+// error instead of this process's usage exit.
+export function parseArgv(argv, fail = usageFailure) {
   const options = {};
   const positionals = [];
   let passthrough = false;
@@ -181,7 +185,7 @@ function parseArgv(argv) {
       if (VALUE_OPTIONS.has(key)) {
         const nextValue = inlineValue ?? argv[index + 1];
         if (nextValue === undefined) {
-          usageFailure(`Missing value for --${rawKey}.`);
+          fail(`Missing value for --${rawKey}.`);
         }
         options[key] = nextValue;
         if (inlineValue === undefined) {
@@ -202,7 +206,7 @@ function parseArgv(argv) {
     if (VALUE_OPTIONS.has(key)) {
       const nextValue = argv[index + 1];
       if (nextValue === undefined) {
-        usageFailure(`Missing value for -${shortKey}.`);
+        fail(`Missing value for -${shortKey}.`);
       }
       options[key] = nextValue;
       index += 1;
@@ -1388,7 +1392,22 @@ async function main() {
   await runForeground(vendor, job, request, Boolean(options.json));
 }
 
-main().catch((error) => {
-  errorLines([error instanceof Error ? error.message : String(error)]);
-  process.exit(1);
-});
+// Run only as a script: lib/effective-model.mjs imports parseArgv and must not
+// start a review. realpath on both sides so a symlinked install still runs.
+function invokedDirectly() {
+  if (!process.argv[1]) {
+    return false;
+  }
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(SELF_PATH);
+  } catch {
+    return false;
+  }
+}
+
+if (invokedDirectly()) {
+  main().catch((error) => {
+    errorLines([error instanceof Error ? error.message : String(error)]);
+    process.exit(1);
+  });
+}

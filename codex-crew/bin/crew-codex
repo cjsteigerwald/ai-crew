@@ -129,8 +129,9 @@ Validator ceiling is xhigh — the registry's max/ultra tiers are refused here.
 Practical FLOOR on the gpt-5.6 family (sol/terra/luna), gpt-6.3-astra (and
 the retired gpt-6-astra), gpt-6.2-sol (and the retired gpt-6-sol) and
 gpt-6-luna is low: those models return a 400 on reasoning.effort for 'none'
-and 'minimal' (gpt-6.3-astra, gpt-6.2-sol: the gateway catalog lists neither), so those two are accepted (other model families may take them) but warned
-about, and the job fails at the API rather than in the wrapper.
+and 'minimal' (gpt-6.3-astra, gpt-6.2-sol: the gateway catalog lists
+neither), so those two are accepted (other model families may take them) but
+warned about, and the job fails at the API rather than in the wrapper.
 
 EFFORT IS THE CALLER'S. The turn runs at exactly the --effort you pass; WITHOUT
 --effort it runs at medium, sent explicitly — never at model_reasoning_effort
@@ -295,39 +296,43 @@ fi
 # companion still carries a `spark` alias (codex-companion.mjs MODEL_ALIASES)
 # that rewrites `--model spark` to gpt-5.3-codex-spark on the task path, and
 # the review paths forward the raw value. Either way the job would start and
-# then fail at the gateway. Refuse it here, before the companion is resolved,
-# on every forwarded subcommand whose companion parser takes a model.
-crew_model_unserved() { # $1 = a model value; true when the gateway cannot serve it
+# then fail at the gateway. crew_guard_dispatch_model refuses it before
+# dispatch. It does not parse argv here: lib/effective-model.mjs runs the
+# parser the downstream process runs, on the argv it will receive, and prints
+# the model that parser settles on, already trimmed and alias-normalized.
+crew_model_unserved() { # $1 = a normalized model; true when the gateway cannot serve it
   local v
-  v="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  v="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
   [[ "$v" == "spark" || "$v" == "gpt-5.3-codex-spark" ]]
 }
 crew_refuse_unserved_model() { # $1 = subcommand, $2 = the model value given
   echo "crew-codex: $1 refused --model '$2': the AIDEA gateway does not serve GPT-5.3 Codex Spark (gpt-5.3-codex-spark, the model the upstream 'spark' alias names). Use a model from the gateway catalog (${CODEX_HOME:-$HOME/.codex}/ai-gateway-aidea-*.models.json), for example gpt-6.2-sol." >&2
   exit 2
 }
-case "$1" in
-  task|review|adversarial-review)
-    # Mirrors the companion's parser (lib/args.mjs parseArgs): `--model X`,
-    # `--model=X`, and the `m` alias as `-m X`, `--m X` or `--m=X`; nothing
-    # after `--` is an option. Every model value is checked, not only the
-    # last, so a refused id is never let through by a later override.
-    model_pending=0
-    for arg in "${@:2}"; do
-      if [[ $model_pending -eq 1 ]]; then
-        if crew_model_unserved "$arg"; then crew_refuse_unserved_model "$1" "$arg"; fi
-        model_pending=0
-        continue
-      fi
-      [[ "$arg" == "--" ]] && break
-      case "$arg" in
-        --model|--m|-m) model_pending=1 ;;
-        --model=*|--m=*)
-          if crew_model_unserved "${arg#*=}"; then crew_refuse_unserved_model "$1" "${arg#*=}"; fi ;;
-      esac
-    done
-    ;;
-esac
+# $1 = the subcommand to name in a refusal; $2.. = the effective-model.mjs
+# arguments (`companion <root> <task|review> argv...` or `driver argv...`).
+# Exits 2 when the model is unserved or cannot be decided for argv that may
+# carry one; returns when the dispatch may proceed.
+crew_guard_dispatch_model() {
+  local label="$1" out err rc=0
+  shift
+  err="$(mktemp)"
+  out="$(node "$CREW_LIB_DIR/effective-model.mjs" "$@" 2>"$err")" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    if [[ $rc -eq 3 ]]; then
+      echo "crew-codex: $label refused: these arguments may set a model, and the companion's parser could not be loaded to decide which, so a GPT-5.3 Codex Spark request could not be ruled out. No Codex job was started." >&2
+    else
+      echo "crew-codex: $label refused: lib/effective-model.mjs failed (exit $rc). No Codex job was started." >&2
+    fi
+    cat "$err" >&2
+    rm -f "$err"
+    exit 2
+  fi
+  rm -f "$err"
+  if [[ -n "$out" ]] && crew_model_unserved "$out"; then
+    crew_refuse_unserved_model "$label" "$out"
+  fi
+}
 
 if ! command -v node >/dev/null 2>&1; then
   echo "crew-codex: node is required (the codex companion runtime is a Node script)" >&2
@@ -1485,11 +1490,17 @@ if [[ "${1:-}" == "redirect" ]]; then
   fi
   shift
 
-  R_MODEL="" R_EFFORT="" INSTRUCTION=""
+  # redirect's own flags, in every spelling the companion's task parser takes
+  # for them, so `--model=X` or `-m X` is an override and never instruction
+  # text. Anything else, and everything after `--`, is the instruction.
+  R_MODEL="" R_MODEL_SET=0 R_EFFORT="" INSTRUCTION=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --model) R_MODEL="${2:-}"; shift 2 ;;
-      --effort) R_EFFORT="${2:-}"; shift 2 ;;
+      --) shift; INSTRUCTION="${INSTRUCTION:+$INSTRUCTION }$*"; break ;;
+      --model|--m|-model|-m) R_MODEL="${2:-}"; R_MODEL_SET=1; shift; [[ $# -gt 0 ]] && shift ;;
+      --model=*|--m=*) R_MODEL="${1#*=}"; R_MODEL_SET=1; shift ;;
+      --effort|-effort) R_EFFORT="${2:-}"; shift; [[ $# -gt 0 ]] && shift ;;
+      --effort=*) R_EFFORT="${1#*=}"; shift ;;
       *) INSTRUCTION="${INSTRUCTION:+$INSTRUCTION }$1"; shift ;;
     esac
   done
@@ -1498,9 +1509,9 @@ if [[ "${1:-}" == "redirect" ]]; then
     echo "crew-codex: redirect needs the new instruction text — usage: crew-codex redirect <job-id> \"<instruction>\"" >&2
     exit 2
   fi
-  # The relaunch is a companion `task`, so the unserved-model guard applies.
-  if [[ -n "$R_MODEL" ]] && crew_model_unserved "$R_MODEL"; then
-    crew_refuse_unserved_model redirect "$R_MODEL"
+  if [[ $R_MODEL_SET -eq 1 && -z "$R_MODEL" ]]; then
+    echo "crew-codex: redirect --model was given without a value" >&2
+    exit 2
   fi
 
   # --resume-last resumes the newest task thread for THIS cwd, so the job being
@@ -1511,12 +1522,24 @@ if [[ "${1:-}" == "redirect" ]]; then
     echo "crew-codex: job $JOB_ID not found in codex state (pruned, session-cleaned, or wrong id)$(crew_cwd_hint "$JOB_ID")" >&2
     exit 2
   fi
-  # With no --model the relaunch inherits the job's recorded model, which a job
-  # launched before this guard may have stored as gpt-5.3-codex-spark.
+  # The relaunch argv, built before anything is cancelled. With no --model it
+  # inherits the job's recorded model, which a job launched before this guard
+  # may have stored as gpt-5.3-codex-spark. `--` keeps the instruction text a
+  # prompt: without it the companion's parser reads an option-shaped
+  # instruction as an option, a later --model included.
+  relaunch=(task --background --resume-last)
+  [[ "$jwrite" == "true" ]] && relaunch+=(--write)
+  use_model="${R_MODEL:-$jmodel}"
+  use_effort="${R_EFFORT:-$jeffort}"
+  [[ -n "$use_model" ]] && relaunch+=(--model "$use_model")
+  [[ -n "$use_effort" ]] && relaunch+=(--effort "$use_effort")
+  relaunch+=(-- "$INSTRUCTION")
+  # The relaunch is a companion task, so it gets the dispatch guard on the
+  # exact argv it will run with, before the running job is touched.
   if [[ -z "$R_MODEL" ]] && crew_model_unserved "$jmodel"; then
     echo "crew-codex: job $JOB_ID ran on $jmodel; pass redirect --model <a served model> to relaunch it" >&2
-    crew_refuse_unserved_model redirect "$jmodel"
   fi
+  crew_guard_dispatch_model redirect companion "$COMPANION_ROOT" "${relaunch[@]}"
   if [[ -n "$jcwd" && "$jcwd" != "$PWD" ]]; then
     echo "crew-codex: job $JOB_ID belongs to cwd $jcwd; re-run redirect from that directory so --resume-last targets its thread" >&2
     exit 2
@@ -1585,14 +1608,6 @@ if [[ "${1:-}" == "redirect" ]]; then
   if [[ -n "$RED_EP" ]]; then
     export CODEX_COMPANION_APP_SERVER_ENDPOINT="$RED_EP"
   fi
-
-  relaunch=(task --background --resume-last)
-  [[ "$jwrite" == "true" ]] && relaunch+=(--write)
-  use_model="${R_MODEL:-$jmodel}"
-  use_effort="${R_EFFORT:-$jeffort}"
-  [[ -n "$use_model" ]] && relaunch+=(--model "$use_model")
-  [[ -n "$use_effort" ]] && relaunch+=(--effort "$use_effort")
-  relaunch+=("$INSTRUCTION")
 
   rrc=0
   relaunch_out="$(node "$COMPANION" "${relaunch[@]}" 2>&1)" || rrc=$?
@@ -3533,6 +3548,13 @@ if [[ "${1:-}" == "adversarial-review" ]]; then
   # way the companion's parser would, `--` sentinel and all.
   RUN_CMD=(node "$DRIVER" --plugin-root "$COMPANION_ROOT" "${@:2}")
 fi
+
+# Decide the model from the argv RUN_CMD forwards, with that process's parser,
+# before the session project, the broker or the lock.
+case "${1:-}" in
+  task|review) crew_guard_dispatch_model "$1" companion "$COMPANION_ROOT" "${RUN_CMD[@]:2}" ;;
+  adversarial-review) crew_guard_dispatch_model "$1" driver "${RUN_CMD[@]:2}" ;;
+esac
 
 # Bounded retry on model-capacity rejection. The capacity error is an
 # admission-time rejection (the turn never starts), so retrying is write-safe.
