@@ -6,18 +6,6 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CREW="$HERE/../bin/crew-codex"
 REPO="$(cd "$HERE/.." && pwd)"
-
-# stub_companion <path>: write a stub codex-companion.mjs from stdin, then give
-# it the upstream parse step (tests/fixtures/companion-parse) that
-# lib/effective-model.mjs reads to decide a dispatch's model. The stub's own
-# top-level code is all that runs; the appended declarations never execute.
-stub_companion() {
-  cat > "$1"
-  cat "$HERE/fixtures/companion-parse/parse-step.mjs" >> "$1"
-  mkdir -p "$(dirname "$1")/lib"
-  cp "$HERE/fixtures/companion-parse/args.mjs" "$(dirname "$1")/lib/args.mjs"
-}
-
 TMP="$(mktemp -d)"
 # chmod before rm: several cases create mode-000 fixtures to prove that
 # "unreadable" never reads as "absent", and rm -rf cannot descend into one.
@@ -79,7 +67,7 @@ export CODEX_HOME="$TMP/no-codex-home"
 # loudly rather than pass against a companion that does nothing. Cases that
 # need a working companion keep pinning their own CLAUDE_CONFIG_DIR.
 mkdir -p "$TMP/resolvable/plugins" "$TMP/resolvable/install/scripts"
-stub_companion "$TMP/resolvable/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/resolvable/install/scripts/codex-companion.mjs" <<'EOF'
 console.error("crew tests: the shared resolvable fixture's companion was invoked — this case must pin its own CLAUDE_CONFIG_DIR");
 process.exit(97);
 EOF
@@ -307,7 +295,7 @@ out="$(CLAUDE_CONFIG_DIR="$TMP/happy" bash "$CREW" --resolve 2>&1)" && rc=0 || r
 check "happy path resolve" 0 "$TMP/happy/install/scripts/codex-companion.mjs" "$rc" "$out"
 
 # Case 5: happy path forwards argv to the companion (exec node <companion> <args>)
-stub_companion "$TMP/happy/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/happy/install/scripts/codex-companion.mjs" <<'EOF'
 console.log("ARGS:" + process.argv.slice(2).join(","));
 console.log("DATA:" + (process.env.CLAUDE_PLUGIN_DATA || "unset"));
 EOF
@@ -318,7 +306,7 @@ check "CLAUDE_PLUGIN_DATA default" 0 "DATA:$TMP/happy/plugins/data/codex-openai-
 # --- Capacity-retry cases: fake companion whose behavior depends on attempt count ---
 mkdir -p "$TMP/retry/plugins" "$TMP/retry/install/scripts"
 echo "{\"version\":2,\"plugins\":{\"codex@openai-codex\":[{\"installPath\":\"$TMP/retry/install\"}]}}" > "$TMP/retry/plugins/installed_plugins.json"
-stub_companion "$TMP/retry/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/retry/install/scripts/codex-companion.mjs" <<'EOF'
 import fs from "node:fs";
 const counter = process.env.CREW_TEST_COUNTER;
 const failuresBeforeSuccess = Number(process.env.CREW_TEST_FAILURES ?? 0);
@@ -376,7 +364,7 @@ fi
 # --- await cases: fake companion serving status/result for a synthetic job ---
 mkdir -p "$TMP/await/plugins" "$TMP/await/install/scripts"
 echo "{\"version\":2,\"plugins\":{\"codex@openai-codex\":[{\"installPath\":\"$TMP/await/install\"}]}}" > "$TMP/await/plugins/installed_plugins.json"
-stub_companion "$TMP/await/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/await/install/scripts/codex-companion.mjs" <<'EOF'
 import fs from "node:fs";
 const [cmd, jobId, flag] = process.argv.slice(2);
 if (jobId === "task-missing") { console.log("{}"); process.exit(0); }
@@ -478,7 +466,7 @@ out="$(CLAUDE_CONFIG_DIR="$TMP/await" CREW_CODEX_POLL_SECS=0 \
 check "stale job detected" 3 "died without reporting" "$rc" "$out"
 
 # restore the plain fake for any later cases
-stub_companion "$TMP/await/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/await/install/scripts/codex-companion.mjs" <<'EOF'
 import fs from "node:fs";
 const [cmd, jobId, flag] = process.argv.slice(2);
 if (jobId === "task-missing") { console.log("{}"); process.exit(0); }
@@ -491,7 +479,7 @@ out="$(CLAUDE_CONFIG_DIR="$TMP/await" bash "$CREW" await --for 5 2>&1)" && rc=0 
 check "await without job id" 2 "needs a job id" "$rc" "$out"
 
 # --- hung-turn await: pid alive but the job log stopped moving ---------------
-stub_companion "$TMP/await/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/await/install/scripts/codex-companion.mjs" <<'EOF'
 import fs from "node:fs";
 const [cmd, jobId, flag] = process.argv.slice(2);
 if (cmd === "result") { console.log("FINAL-RESULT"); process.exit(0); }
@@ -531,7 +519,7 @@ kill "$HUNG_PID" 2>/dev/null || true
 SECRET="AKIAZZTESTSECRET42"
 mkdir -p "$TMP/meta/plugins" "$TMP/meta/install/scripts"
 echo "{\"version\":2,\"plugins\":{\"codex@openai-codex\":[{\"installPath\":\"$TMP/meta/install\"}]}}" > "$TMP/meta/plugins/installed_plugins.json"
-stub_companion "$TMP/meta/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/meta/install/scripts/codex-companion.mjs" <<'EOF'
 const [cmd, jobId, flag] = process.argv.slice(2);
 const secret = process.env.CREW_TEST_SECRET;
 const summaryOf = (id) =>
@@ -961,7 +949,7 @@ echo "{\"version\":2,\"plugins\":{\"codex@openai-codex\":[{\"installPath\":\"$TM
 # A companion whose result --json payload the CASE supplies verbatim, so each
 # case below pins one exact shape instead of adding another env branch to a
 # fixture five cases already share.
-stub_companion "$TMP/struct/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/struct/install/scripts/codex-companion.mjs" <<'EOF'
 const [cmd, jobId, flag] = process.argv.slice(2);
 if (cmd === "result") {
   if (flag !== "--json") { console.log("FINAL-RESULT-KEEP"); process.exit(0); }
@@ -1441,7 +1429,7 @@ fi
 # assertion about the file being empty rather than about the output text.
 mkdir -p "$TMP/guard/plugins" "$TMP/guard/install/scripts"
 echo "{\"version\":2,\"plugins\":{\"codex@openai-codex\":[{\"installPath\":\"$TMP/guard/install\"}]}}" > "$TMP/guard/plugins/installed_plugins.json"
-stub_companion "$TMP/guard/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/guard/install/scripts/codex-companion.mjs" <<'EOF'
 import fs from "node:fs";
 fs.appendFileSync(process.env.CREW_TEST_INVOKED, process.argv.slice(2).join("|") + "\n");
 console.log("COMPANION-RAN:" + process.argv.slice(2).join("|"));
@@ -1531,121 +1519,6 @@ check "bare 'help' still forwards as a task prompt" 0 "COMPANION-RAN:task|help" 
 out="$(run_guard task --effort high "do the thing")" && rc=0 || rc=$?
 check "task --effort forwards untouched" 0 "COMPANION-RAN:task|--effort|high|do the thing" "$rc" "$out"
 
-# Case 27b: the AIDEA gateway does not serve GPT-5.3 Codex Spark, and the
-# upstream companion's `spark` alias maps to it. Every spelling the companion's
-# parser accepts must be refused BEFORE dispatch: exit 2, a message naming the
-# gateway, and an empty invocation record.
-for spark_args in "task --model spark" "task --model=spark" "task -m spark" \
-                  "task --m spark" "task --m=spark" "task --model SPARK" \
-                  "task --model gpt-5.3-codex-spark" "task --background --write --model gpt-6.2-sol --model spark" \
-                  "review --model spark" "review -m gpt-5.3-codex-spark" "review --model=spark"; do
-  # shellcheck disable=SC2086  # word-splitting the case string is the point
-  out="$(run_guard $spark_args "do the thing")" && rc=0 || rc=$?
-  check "crew-codex $spark_args is refused" 2 "AIDEA gateway does not serve GPT-5.3 Codex Spark" "$rc" "$out"
-  check_no_dispatch "crew-codex $spark_args did not dispatch" "$INVOKED"
-done
-# redirect's model guard needs a job record; it is covered in the redirect
-# cases (Case 26b), against the running-job fixture.
-
-# Case 27c: the model is decided by the parser the companion runs, on the argv
-# it will receive (lib/effective-model.mjs), so spellings a hand-written list
-# missed are refused too: single-dash names, a value with a second `=`, a
-# single raw string the companion splits into argv, and a value option that
-# consumes the `--` so the tokens after it still parse as options.
-refuse_spark() { # $1 = case name; $2.. = crew-codex argv
-  local name="$1"
-  shift
-  out="$(run_guard "$@")" && rc=0 || rc=$?
-  check "$name is refused" 2 "AIDEA gateway does not serve GPT-5.3 Codex Spark" "$rc" "$out"
-  check_no_dispatch "$name did not dispatch" "$INVOKED"
-}
-refuse_spark "task -model spark" task -model spark x
-refuse_spark "task --model=spark=extra" task --model=spark=extra x
-refuse_spark "task with one raw string '--model spark fix x'" task "--model spark fix x"
-refuse_spark "task with prose that passes --model spark" task "fix it then pass --model spark"
-refuse_spark "task --cwd -- --model spark" task --cwd -- --model spark x
-refuse_spark "review --base -- --model spark" review --base -- --model spark
-refuse_spark "review -model spark" review -model spark
-refuse_spark "review --model=spark=extra" review --model=spark=extra
-refuse_spark "review with one raw string '--model spark'" review "--model spark"
-# Not models: a positional prompt that says spark, and a raw string whose `--`
-# the companion's split turns into a real terminator.
-out="$(run_guard task --cwd x "spark")" && rc=0 || rc=$?
-check "task --cwd x spark forwards spark as the prompt" 0 "COMPANION-RAN:task|--cwd|x|spark" "$rc" "$out"
-out="$(run_guard task "-- --model spark")" && rc=0 || rc=$?
-check "task '-- --model spark' as one raw string forwards as prompt text" 0 "COMPANION-RAN:task|-- --model spark" "$rc" "$out"
-# The companion only trims a model value; it does not delete inner whitespace.
-out="$(run_guard task --model "spa rk" x)" && rc=0 || rc=$?
-check "task --model 'spa rk' is not read as spark" 0 "COMPANION-RAN:task|--model|spa rk|x" "$rc" "$out"
-out="$(run_guard task --model " spark " x)" && rc=0 || rc=$?
-check "task --model ' spark ' is trimmed to spark and refused" 2 "AIDEA gateway does not serve GPT-5.3 Codex Spark" "$rc" "$out"
-
-# Case 27d: when the companion's parse step cannot be loaded, argv that may set
-# a model is refused, and argv that cannot is forwarded unchanged.
-mkdir -p "$TMP/guard-bare/plugins" "$TMP/guard-bare/install/scripts"
-echo "{\"version\":2,\"plugins\":{\"codex@openai-codex\":[{\"installPath\":\"$TMP/guard-bare/install\"}]}}" > "$TMP/guard-bare/plugins/installed_plugins.json"
-cp "$TMP/guard/install/scripts/codex-companion.mjs" "$TMP/guard-bare/install/scripts/codex-companion.mjs"
-run_bare() {
-  : > "$INVOKED"
-  CLAUDE_CONFIG_DIR="$TMP/guard-bare" CREW_TEST_INVOKED="$INVOKED" bash "$CREW" "$@" 2>&1
-}
-out="$(run_bare task --model gpt-6.2-sol x)" && rc=0 || rc=$?
-check "no companion parser: a model flag is refused" 2 "could not be loaded" "$rc" "$out"
-check_no_dispatch "no companion parser: a model flag did not dispatch" "$INVOKED"
-out="$(run_bare task "fix it")" && rc=0 || rc=$?
-check "no companion parser: a single raw string is refused" 2 "could not be loaded" "$rc" "$out"
-check_no_dispatch "no companion parser: a single raw string did not dispatch" "$INVOKED"
-out="$(run_bare task --write fix it)" && rc=0 || rc=$?
-check "no companion parser: argv with no model forwards" 0 "COMPANION-RAN:task|--write|fix|it" "$rc" "$out"
-
-# Case 27e: the fixture parse step must decide what the installed companion
-# decides. Runs only where a codex plugin is installed for this user.
-REAL_INSTALLED="${CREW_TEST_REAL_CLAUDE_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
-REAL_ROOT="$(node -e '
-  try {
-    const e = (JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).plugins || {})["codex@openai-codex"];
-    process.stdout.write((e && e[0] && e[0].installPath) || "");
-  } catch {}
-' "$REAL_INSTALLED" 2>/dev/null || true)"
-if [[ -n "$REAL_ROOT" && -f "$REAL_ROOT/scripts/codex-companion.mjs" ]]; then
-  agree=1
-  while IFS= read -r line; do
-    eval "set -- $line"
-    want="$(node "$HERE/../lib/effective-model.mjs" companion "$TMP/guard/install" "$@" 2>&1)" || want="exit $?: $want"
-    got="$(node "$HERE/../lib/effective-model.mjs" companion "$REAL_ROOT" "$@" 2>&1)" || got="exit $?: $got"
-    if [[ "$want" != "$got" ]]; then
-      echo "FAIL: fixture and installed companion disagree on [$line]: fixture '$want', installed '$got'"; fail=$((fail + 1)); agree=0
-    fi
-  done <<'ARGV'
-task -model spark x
-task --model=spark=extra x
-task "--model spark fix x"
-task "fix it then pass --model spark"
-task --cwd -- --model spark x
-task --cwd x spark
-task -- --model spark
-task "-- --model spark"
-task --model "spa rk" x
-task --model gpt-6.2-sol --model SPARK x
-task --background --resume-last --model gpt-5.6-terra -- --model spark
-review --base -- --model spark
-review -model spark
-review "--model spark"
-review -m gpt-6.1-terra --base main
-ARGV
-  [[ $agree -eq 1 ]] && { echo "PASS: fixture parse step agrees with the installed companion at $REAL_ROOT"; pass=$((pass + 1)); }
-else
-  echo "SKIP: no installed codex plugin to compare the fixture parse step against"; skipped=$((skipped + 1))
-fi
-# A served model still passes through untouched, on both companion paths...
-out="$(run_guard task --model gpt-6.2-sol "do the thing")" && rc=0 || rc=$?
-check "task --model gpt-6.2-sol forwards untouched" 0 "COMPANION-RAN:task|--model|gpt-6.2-sol|do the thing" "$rc" "$out"
-out="$(run_guard review -m gpt-6.1-terra --base main)" && rc=0 || rc=$?
-check "review -m gpt-6.1-terra forwards untouched" 0 "COMPANION-RAN:review|-m|gpt-6.1-terra|--base|main" "$rc" "$out"
-# ...and `spark` after the `--` sentinel is prompt text, not a model.
-out="$(run_guard task -- --model spark)" && rc=0 || rc=$?
-check "task -- --model spark forwards as prompt text" 0 "COMPANION-RAN:task|--|--model|spark" "$rc" "$out"
-
 # Case 28: bare crew-codex and top-level help print usage, forward nothing
 out="$(run_guard)" && rc=0 || rc=$?
 check "bare crew-codex exits 0" 0 "Subcommands crew-codex handles itself" "$rc" "$out"
@@ -1660,7 +1533,7 @@ done
 mkdir -p "$TMP/stamp/plugins" "$TMP/stamp/install/scripts" "$TMP/stamp/codex-home"
 echo "{\"version\":2,\"plugins\":{\"codex@openai-codex\":[{\"installPath\":\"$TMP/stamp/install\"}]}}" > "$TMP/stamp/plugins/installed_plugins.json"
 printf 'model_reasoning_effort = "xhigh"\n\n[profiles.cheap]\nmodel_reasoning_effort = "low"\n' > "$TMP/stamp/codex-home/config.toml"
-stub_companion "$TMP/stamp/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/stamp/install/scripts/codex-companion.mjs" <<'EOF'
 const line = process.env.CREW_TEST_LAUNCH_LINE ?? "";
 if (line) console.log(line);
 process.exit(Number(process.env.CREW_TEST_EXIT ?? 0));
@@ -2130,7 +2003,7 @@ echo '{"title":"stub-review-schema","type":"object"}' > "$TMP/effort/install/sch
 
 # The companion stub records every invocation, so "routed to the driver, NOT to
 # the vendor" is an assertion about this file staying empty.
-stub_companion "$TMP/effort/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/effort/install/scripts/codex-companion.mjs" <<'EOF'
 import fs from "node:fs";
 fs.appendFileSync(process.env.CREW_TEST_INVOKED, process.argv.slice(2).join("|") + "\n");
 console.log("COMPANION-RAN:" + process.argv.slice(2).join("|"));
@@ -2415,29 +2288,6 @@ done
 out="$(run_effort adversarial-review --effort)" && rc=0 || rc=$?
 check "bare --effort with no value refused" 2 "without a value" "$rc" "$out"
 check_no_dispatch "valueless --effort did not dispatch" "$INVOKED_E"
-
-# Case 46b: adversarial-review runs on crew-codex's own driver, which forwards
-# the raw model to the turn. A spark request must stop before the driver too:
-# no companion invocation and no turn record.
-# The driver's own parser (lib/review-with-effort.mjs parseArgv) decides it, so
-# its single-dash, second-`=` and swallowed-`--` readings are refused as well.
-for spark_args in "--model spark" "--model=gpt-5.3-codex-spark" "-m spark" \
-                  "-model spark" "--model=spark=extra" "--base -- --model spark"; do
-  # shellcheck disable=SC2086
-  out="$(run_effort adversarial-review --effort low $spark_args "focus")" && rc=0 || rc=$?
-  check "adversarial-review $spark_args is refused" 2 "AIDEA gateway does not serve GPT-5.3 Codex Spark" "$rc" "$out"
-  check_no_dispatch "adversarial-review $spark_args did not reach the companion" "$INVOKED_E"
-  if [[ ! -e "$TMP/effort/turn.json" ]]; then
-    echo "PASS: adversarial-review $spark_args started no turn"; pass=$((pass + 1))
-  else
-    echo "FAIL: adversarial-review $spark_args reached runAppServerTurn ($(cat "$TMP/effort/turn.json"))"; fail=$((fail + 1))
-  fi
-done
-
-# The driver does not split a single argument, so a raw string that mentions
-# spark is focus text there and the review dispatches.
-out="$(run_effort adversarial-review --effort low "--model spark")" && rc=0 || rc=$?
-check "adversarial-review '--model spark' as one string is focus text" 0 "RENDERED Adversarial Review" "$rc" "$out"
 
 # Case 47: none/minimal are ACCEPTED (the runtime takes them) but warned about
 # on gpt-5.6 models, which 400 on reasoning.effort for those two values. The
@@ -4089,7 +3939,7 @@ check_no_dispatch "background dispatch bypassed the vendor companion" "$INVOKED_
 mkdir -p "$TMP/redir/plugins" "$TMP/redir/install/scripts" "$TMP/redir/data/state/lab-1/jobs"
 echo "{\"version\":2,\"plugins\":{\"codex@openai-codex\":[{\"installPath\":\"$TMP/redir/install\"}]}}" > "$TMP/redir/plugins/installed_plugins.json"
 # Fake companion: records argv, and answers `task` with a new job id.
-stub_companion "$TMP/redir/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/redir/install/scripts/codex-companion.mjs" <<'EOF'
 import fs from "node:fs";
 const argv = process.argv.slice(2);
 fs.appendFileSync(process.env.CREW_TEST_ARGV_LOG,
@@ -4140,30 +3990,6 @@ log="$TMP/redir/argv2"; : > "$log"
 out="$(run_redirect "$log" task-old1-bbb1 --model gpt-5.6-sol --effort high "escalate this")" && rc=0 || rc=$?
 check "redirect honours model override" 0 "\-\-model gpt-5.6-sol --effort high" "$rc" "$(cat "$log")"
 
-# Case 26b: the relaunch model is decided before anything is cancelled. An
-# override in any spelling the companion's task parser takes is an override,
-# never instruction text, and a spark override stops the redirect with the
-# running job untouched: no cancel and no relaunch.
-for spark_args in "--model=spark" "-m spark" "--m=spark" "-model spark" "--model spark"; do
-  log="$TMP/redir/argv-spark"; : > "$log"
-  # shellcheck disable=SC2086
-  out="$(run_redirect "$log" task-old1-bbb1 $spark_args "change course")" && rc=0 || rc=$?
-  check "redirect $spark_args is refused" 2 "AIDEA gateway does not serve GPT-5.3 Codex Spark" "$rc" "$out"
-  if [[ ! -s "$log" ]]; then
-    echo "PASS: redirect $spark_args neither cancelled nor relaunched"; pass=$((pass + 1))
-  else
-    echo "FAIL: redirect $spark_args reached the companion: $(cat "$log")"; fail=$((fail + 1))
-  fi
-done
-# The instruction follows `--` in the relaunch, so instruction text shaped like
-# an option stays text and the job keeps its recorded model.
-log="$TMP/redir/argv-dd"; : > "$log"
-out="$(run_redirect "$log" task-old1-bbb1 "--model spark")" && rc=0 || rc=$?
-check "redirect passes an option-shaped instruction after --" 0 "\-\-model gpt-5.6-terra --effort xhigh -- --model spark" "$rc" "$(cat "$log")"
-log="$TMP/redir/argv-dd2"; : > "$log"
-out="$(run_redirect "$log" task-old1-bbb1 -- --model=spark now)" && rc=0 || rc=$?
-check "redirect treats everything after its own -- as the instruction" 0 "\-\-model gpt-5.6-terra --effort xhigh -- --model=spark now" "$rc" "$(cat "$log")"
-
 # Case 27: refuse when the target is not the newest task job for this cwd
 write_job "$JOBS" task-new2-ccc2 running thread-B 2026-06-01T00:00:00.000Z gpt-5.6-terra xhigh true
 log="$TMP/redir/argv3"; : > "$log"
@@ -4175,27 +4001,10 @@ log="$TMP/redir/argv4"; : > "$log"
 out="$(run_redirect "$log" task-zzz9-zzz9 "nothing to redirect")" && rc=0 || rc=$?
 check "redirect on unknown job" 2 "not found in codex state" "$rc" "$out"
 
-# Case 28b: with no --model the relaunch inherits the job's recorded model. A
-# job recorded on gpt-5.3-codex-spark is refused before the cancel; a served
-# override relaunches it.
-write_job "$JOBS" task-spk1-fff1 running thread-S 2026-07-01T00:00:00.000Z gpt-5.3-codex-spark high true
-log="$TMP/redir/argv-rec"; : > "$log"
-out="$(run_redirect "$log" task-spk1-fff1 "keep going")" && rc=0 || rc=$?
-check "redirect of a job recorded on spark is refused" 2 "AIDEA gateway does not serve GPT-5.3 Codex Spark" "$rc" "$out"
-check "redirect of a job recorded on spark names the override" 2 "pass redirect --model <a served model>" "$rc" "$out"
-if [[ ! -s "$log" ]]; then
-  echo "PASS: redirect of a spark-recorded job neither cancelled nor relaunched"; pass=$((pass + 1))
-else
-  echo "FAIL: redirect of a spark-recorded job reached the companion: $(cat "$log")"; fail=$((fail + 1))
-fi
-log="$TMP/redir/argv-rec2"; : > "$log"
-out="$(run_redirect "$log" task-spk1-fff1 --model gpt-6.2-sol "keep going")" && rc=0 || rc=$?
-check "redirect of a spark-recorded job with a served override relaunches" 0 "\-\-model gpt-6.2-sol --effort high -- keep going" "$rc" "$(cat "$log")"
-
 # --- await exit 4: a cancelled job whose thread was picked up by a successor -
 mkdir -p "$TMP/sup/plugins" "$TMP/sup/install/scripts" "$TMP/sup/data/state/lab-1/jobs"
 echo "{\"version\":2,\"plugins\":{\"codex@openai-codex\":[{\"installPath\":\"$TMP/sup/install\"}]}}" > "$TMP/sup/plugins/installed_plugins.json"
-stub_companion "$TMP/sup/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/sup/install/scripts/codex-companion.mjs" <<'EOF'
 const [cmd, jobId] = process.argv.slice(2);
 if (cmd === "result") { console.log("FINAL-RESULT"); process.exit(0); }
 console.log(JSON.stringify({ job: { id: jobId, status: "cancelled", elapsed: "9s", logFile: "-", pid: null, progressPreview: ["stopped"] } }));
@@ -4413,7 +4222,7 @@ done
 # and the real queue/await paths run against a scripted server.
 mkdir -p "$TMP/q/plugins" "$TMP/q/install/scripts/lib" "$TMP/q/data/state/lab-1/jobs" "$TMP/q/arc"
 echo "{\"version\":2,\"plugins\":{\"codex@openai-codex\":[{\"installPath\":\"$TMP/q/install\"}]}}" > "$TMP/q/plugins/installed_plugins.json"
-stub_companion "$TMP/q/install/scripts/codex-companion.mjs" <<'EOF'
+cat > "$TMP/q/install/scripts/codex-companion.mjs" <<'EOF'
 const [cmd, jobId] = process.argv.slice(2);
 if (cmd === "cancel" && process.env.CREW_TEST_CANCEL_FAIL) {
   console.error("cancel failed: " + process.env.CREW_TEST_CANCEL_FAIL);

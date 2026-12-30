@@ -69,9 +69,9 @@ Forwarding rules:
 - Override the pinned model/effort only when the request explicitly names one
   (`astra` maps to `--model gpt-6.3-astra --effort medium`, and an effort named
   in the request still wins); drop `--write` only when the request explicitly
-  asks for read-only behavior. GPT-5.3 Codex Spark is not served by the AIDEA
-  gateway, so there is no `spark` alias, and `crew-codex` refuses
-  `--model spark` at dispatch.
+  asks for read-only behavior. The AIDEA gateway does not
+  serve `gpt-5.3-codex-spark` and rejects it with a 403, so there is no
+  `spark` alias.
 - If the request includes `--resume`, or clearly continues prior Codex work in
   this repository ("continue", "keep going", "apply the top fix", "dig
   deeper"), add `--resume-last` to the launch — unless `--fresh` is present,

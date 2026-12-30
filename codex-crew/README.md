@@ -40,16 +40,8 @@ defaults — a dispatch brief that explicitly names a model or effort overrides
 them (`astra` → `gpt-6.3-astra` at medium unless the brief also names an
 effort). GPT-5.4 Mini was retired on 2026-08-31, so its `mini` alias is gone;
 Luna is its replacement. The AIDEA gateway does not serve
-`gpt-5.3-codex-spark`, so its `spark` alias is gone too, and `crew-codex`
-refuses `--model spark` (or `gpt-5.3-codex-spark`) before dispatch, with exit 2.
-`lib/effective-model.mjs` decides the model with the parser the downstream
-process runs on the argv it will receive: the companion's for `task`, `review`
-and a `redirect` relaunch, the review driver's for `adversarial-review`. So
-every spelling that parser takes is caught, and nothing else is. A `redirect`
-decides its relaunch model, override or recorded, before it cancels the
-running job. If the companion's parse step cannot be loaded, `crew-codex`
-refuses argv that may set a model (a model-flag token, or a single argument,
-which the companion splits) and forwards all other argv unchanged. The gateway
+`gpt-5.3-codex-spark` and rejects it with a 403, so there is no `spark` alias
+either. The gateway
 catalog lists `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`,
 `gpt-6-luna`, and `gpt-5.6-terra`. Codex CLI 0.159.3 still lists `gpt-5.6-sol`,
 `gpt-5.6-terra`, and `gpt-5.6-luna`; of those three the AIDEA gateway serves

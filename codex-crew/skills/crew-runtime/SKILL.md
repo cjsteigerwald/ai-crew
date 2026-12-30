@@ -263,8 +263,8 @@ Execution rules:
 - Each agent's model/effort/write pins are defaults; only an explicit
   model or effort named in the request overrides them. Sol, Terra and Luna
   pin `xhigh`; Astra and the reviewer pin `medium`. There is no `spark`
-  alias: the AIDEA gateway does not serve `gpt-5.3-codex-spark`, and
-  `crew-codex` refuses `--model spark` before dispatch. `astra` maps to
+  alias: the AIDEA gateway does not serve `gpt-5.3-codex-spark` and rejects it
+  with a 403. `astra` maps to
   `--model gpt-6.3-astra --effort medium`, and an effort named in the request
   still wins.
 - `cancel`, `redirect` and cross-job triage belong to the main thread
@@ -398,9 +398,8 @@ lane's pin, kept on purpose even though the AIDEA gateway also serves
 **gpt-6.1-terra**; it is not cheaper than GPT-6 Sol, so choose it only when the
 brief names Terra. The gateway catalog also lists gpt-6.1-sol. The Codex CLI
 also lists gpt-5.6-sol, gpt-5.6-luna, gpt-5.5 and gpt-5.3-codex-spark
-(ultra-fast, not in the API); the AIDEA gateway serves none of those four, so
-this plugin has no `spark` alias and `crew-codex` refuses `--model spark` and
-`--model gpt-5.3-codex-spark` before dispatch.
+(ultra-fast, not in the API); the AIDEA gateway serves none of those four (it
+rejects gpt-5.3-codex-spark with a 403), so this plugin has no `spark` alias.
 GPT-5.4 Mini was retired on 2026-08-31 in favour of Luna and is no longer
 listed. These models accept up to `xhigh` (Luna's ceiling is `max`; Astra and
 Sol also list `ultra`). The companion runtime still rejects `max`/`ultra`, so

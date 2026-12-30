@@ -149,11 +149,7 @@ const ALIAS_MAP = { m: "model", C: "cwd" };
 // an UNRECOGNIZED --flag becomes a positional (i.e. review focus text) rather
 // than an error. crew-codex's guard tests depend on that shape, and diverging
 // here would make --effort dispatches reject argv the vendor path accepts.
-//
-// Exported for lib/effective-model.mjs, which decides the dispatch model with
-// this exact parser. `fail` lets that caller see a missing value as a thrown
-// error instead of this process's usage exit.
-export function parseArgv(argv, fail = usageFailure) {
+function parseArgv(argv) {
   const options = {};
   const positionals = [];
   let passthrough = false;
@@ -185,7 +181,7 @@ export function parseArgv(argv, fail = usageFailure) {
       if (VALUE_OPTIONS.has(key)) {
         const nextValue = inlineValue ?? argv[index + 1];
         if (nextValue === undefined) {
-          fail(`Missing value for --${rawKey}.`);
+          usageFailure(`Missing value for --${rawKey}.`);
         }
         options[key] = nextValue;
         if (inlineValue === undefined) {
@@ -206,7 +202,7 @@ export function parseArgv(argv, fail = usageFailure) {
     if (VALUE_OPTIONS.has(key)) {
       const nextValue = argv[index + 1];
       if (nextValue === undefined) {
-        fail(`Missing value for -${shortKey}.`);
+        usageFailure(`Missing value for -${shortKey}.`);
       }
       options[key] = nextValue;
       index += 1;
@@ -1007,8 +1003,8 @@ async function executeAdversarialReviewRun(vendor, request) {
     // `spark` alias on the task path (handleTask, :773), and
     // handleReviewCommand forwards options.model untouched (:748). Matching
     // that keeps the two paths interchangeable. This plugin advertises no
-    // `spark` alias: the AIDEA gateway does not serve gpt-5.3-codex-spark,
-    // and bin/crew-codex refuses `--model spark` before this driver runs.
+    // `spark` alias: the AIDEA gateway does not serve gpt-5.3-codex-spark
+    // and rejects it with a 403.
     model: request.model,
     sandbox: "read-only",
     outputSchema: vendor.readOutputSchema(
@@ -1392,22 +1388,7 @@ async function main() {
   await runForeground(vendor, job, request, Boolean(options.json));
 }
 
-// Run only as a script: lib/effective-model.mjs imports parseArgv and must not
-// start a review. realpath on both sides so a symlinked install still runs.
-function invokedDirectly() {
-  if (!process.argv[1]) {
-    return false;
-  }
-  try {
-    return fs.realpathSync(process.argv[1]) === fs.realpathSync(SELF_PATH);
-  } catch {
-    return false;
-  }
-}
-
-if (invokedDirectly()) {
-  main().catch((error) => {
-    errorLines([error instanceof Error ? error.message : String(error)]);
-    process.exit(1);
-  });
-}
+main().catch((error) => {
+  errorLines([error instanceof Error ? error.message : String(error)]);
+  process.exit(1);
+});
