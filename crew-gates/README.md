@@ -594,7 +594,17 @@ prefixes match:
   place is exempt. So no write dir can open a config dir, not even a memory dir that is
   a symlink to `~/.claude`, `~/.docker` or a parent of the config dir. Git stays denied
   in every memory dir, ignored or not. A `file_path` or `cwd` the OS cannot take as a
-  path (a lone surrogate or a NUL) is denied. "In a dir"
+  path (a lone surrogate or a NUL) is denied, and so is one with a `..` component: the
+  OS applies `..` after the symlink before it (`<dir>/link/../settings.json` with `link`
+  pointing into `~/.claude`), where a textual normalization would drop both. A file that
+  exists must be a regular file with one link, so a hard link to a config file is never
+  written. A memory dir's config dir must already exist, so no write creates a new
+  `.claude*` entry. Git is also denied wherever it could reach a config entry: when the
+  `-C` dir (or the cwd, with no `-C`) is in or holds one, or the repo git finds from
+  there has its work tree, its git dir (a `gitdir:` file followed) or that git dir's
+  `commondir` in or holding one, or its `config` or `config.worktree` sets
+  `core.worktree` or an include, or one of those metadata files is not a plain file of
+  at most 1 MiB (a FIFO would hang the hook). "In a dir"
   is judged by file identity: each ancestor of the path, symlinks resolved, is compared
   with the dir by device and inode, so a symlinked spelling or a case variant
   (`vault/SESSIONS` on case-insensitive APFS) is the same dir; a part that does not
@@ -670,6 +680,10 @@ yet, is a silent no-op. At the ceiling, an error while deciding whether a PreToo
 is a handoff call denies the call, and the reason names it
 (`context-budget-gate: internal error, call denied: ...`). Any other internal error
 prints `context-budget-gate: internal error, gate inactive` and lets the call through.
+JSON the model shapes (a `tool_use` input in a transcript record or in the hook payload)
+that nests past the json module's recursion limit is no such error: only its outer
+levels are read, so the count still comes from that record and a too-deep `tool_input`
+is judged as empty.
 
 ### T3 sessions
 

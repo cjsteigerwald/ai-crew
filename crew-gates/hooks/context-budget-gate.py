@@ -38,6 +38,7 @@ import importlib.util
 import json
 import os
 import re
+import stat
 import sys
 import time
 
@@ -88,6 +89,9 @@ UNQUOTED_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 # Every git word but a commit or stash message keeps to the option, ref and path alphabet.
 RE_GIT_WORD = re.compile(r"^[\w@%+=:,./~^-]+$")
 RE_MESSAGE_FLAG = re.compile(r"^(-[A-Za-z]*m|--message)$")
+# A repo config line that can put the work tree somewhere else: core.worktree, or an
+# include that could set it.
+RE_GIT_CONFIG_MOVES = re.compile(r"^\s*(worktree\s*=|\[\s*include)", re.I | re.M)
 # File names the handoff may write at the ceiling: no git metadata name ends this way.
 HANDOFF_SUFFIXES = (".md", ".json")
 RE_SESSION = re.compile(r"^[\w.-]{1,128}$")  # same as read-budget-gate.py
@@ -146,6 +150,45 @@ def _lines_backward(path):
             yield line
 
 
+def _shallow(text, keep):
+    """`text` (JSON) with every array or object nested deeper than `keep` levels replaced
+    by null, scanned without recursion."""
+    out, depth, in_str, esc = [], 0, False, False
+    for c in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c in "[{":
+            depth += 1
+            if depth == keep + 1:
+                out.append("null")
+        elif c in "]}":
+            depth -= 1
+            if depth == keep:
+                continue
+        if depth <= keep:
+            out.append(c)
+    return "".join(out)
+
+
+def _loads(text, keep):
+    """json.loads(text). Model-shaped JSON (a tool_use input, in a transcript record or a
+    hook payload) can nest past the json module's recursion limit, which would raise
+    RecursionError; then only the outer `keep` levels are read, deeper values as null."""
+    try:
+        return json.loads(text)
+    except RecursionError:
+        if isinstance(text, bytes):
+            text = text.decode("utf-8", "replace")
+        return json.loads(_shallow(text, keep))
+
+
 def recent_usage(path, want):
     """[(context, model)] for the newest `want` distinct main-chain assistant messages
     with usage, newest first. A message streamed as several records (one message.id) is
@@ -156,7 +199,7 @@ def recent_usage(path, want):
         if not boundary and (b'"usage"' not in raw or b'"assistant"' not in raw):
             continue
         try:
-            rec = json.loads(raw)
+            rec = _loads(raw, 3)  # record, message, usage: the counters are at level 3
         except ValueError:
             continue
         if not isinstance(rec, dict) or rec.get("isSidechain"):
@@ -249,15 +292,18 @@ def _fs_path(p):
 
 def _memory_dirs(path):
     """Each `<config>/projects/<project>/memory` dir that `path`, as written or with
-    symlinks resolved, is or lies in, by its name alone. `<config>` is $CLAUDE_CONFIG_DIR
-    or a `.claude*` dir of $HOME, matched by _same; the other names match
-    case-insensitively. Writes go only to the ones _contained accepts."""
+    symlinks resolved, is or lies in, by its name alone. `<config>` is an existing dir,
+    $CLAUDE_CONFIG_DIR or a `.claude*` dir of $HOME, matched by _same, so no write creates
+    a new `.claude*` entry; the other names match case-insensitively. Writes go only to
+    the ones _contained accepts."""
     out = []
     for p in {os.path.normpath(path), os.path.realpath(path)}:
         parts = p.split(os.sep)
         for i in range(3, len(parts)):
             if parts[i].casefold() == "memory" and parts[i - 2].casefold() == "projects":
                 base = os.sep.join(parts[:i - 2]) or os.sep
+                if not os.path.isdir(base):
+                    continue
                 if (os.path.basename(base).casefold().startswith(".claude")
                         and _same(os.path.dirname(base), os.path.expanduser("~"))) \
                         or _same(base, _config_dir()):
@@ -330,15 +376,26 @@ def _write_allowed(file_path):
     _contained accepts, with no hidden component below that root once symlinks are
     resolved and no `.git` component anywhere, as written or resolved, so no git metadata
     (HEAD, config, objects/, refs/, a .git file or dir) can be planted and no symlink
-    leads out of the root."""
+    leads out of the root. A `..` component is refused: the OS applies it after the
+    symlink before it, where normpath would drop both. An existing file must be a regular
+    file with one link, so it is no hard link to a config file."""
     if not file_path or not _fs_path(file_path):
         return False
-    path = os.path.normpath(os.path.expanduser(file_path))
-    if not os.path.isabs(path):
+    raw = os.path.expanduser(file_path)
+    if not os.path.isabs(raw) or os.pardir in raw.split(os.sep):
         return False
+    path = os.path.normpath(raw)
     real = os.path.realpath(path)
     if not (path.endswith(HANDOFF_SUFFIXES) and real.endswith(HANDOFF_SUFFIXES)) or \
             any(p.lower() == ".git" for p in path.split(os.sep) + real.split(os.sep)):
+        return False
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            return False
+    except FileNotFoundError:
+        pass
+    except OSError:
         return False
     memory = [m for m in _memory_dirs(path) if _contained(m, memory=True)]
     for root in memory + _write_roots():
@@ -353,6 +410,73 @@ def _in_write_root(path):
     (by _below, so also through a symlink or a case variant): a place the handoff may
     write, so git must not run there."""
     return any(_below(path, r) is not None for r in _memory_dirs(path) + _write_roots())
+
+
+def _touches_config(path):
+    """`path`, symlinks resolved, is in or holds a config entry (_config_entries)."""
+    return any(_below(path, c) is not None or _below(c, path) is not None
+               for c in _config_entries())
+
+
+def _git_file(path):
+    """The text of a git metadata file: "" when it does not exist, None when it is not a
+    regular file of at most 1 MiB (a FIFO would block the hook) or cannot be read."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or st.st_size > 1 << 20:
+        return None
+    try:
+        with open(path, "r", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def _git_reaches_config(d):
+    """git run in `d` could read or change a config entry: `d` touches one
+    (_touches_config), or so does the repo git finds from it, that is the nearest dir at
+    or above `d` that holds `.git` (its work tree, the git dir a `gitdir:` file names, and
+    that git dir's commondir) or is a git dir itself. A repo config that could move the
+    work tree elsewhere (core.worktree, an include), or git metadata that cannot be read
+    as a plain file, counts as reaching config too."""
+    p = os.path.realpath(d)
+    paths = [p]
+    while True:
+        dotgit = os.path.join(p, ".git")
+        gitdir = None
+        if os.path.lexists(dotgit):
+            gitdir = dotgit
+            if not os.path.isdir(dotgit):
+                text = _git_file(dotgit)
+                if text is None:
+                    return True
+                first = text.split("\n", 1)[0]
+                if first.startswith("gitdir:"):
+                    gitdir = os.path.join(p, first[len("gitdir:"):].strip())
+            paths.append(p)
+        elif all(os.path.lexists(os.path.join(p, n)) for n in ("HEAD", "objects", "refs")):
+            gitdir = p
+        if gitdir is not None:
+            common = _git_file(os.path.join(gitdir, "commondir"))
+            if common is None:
+                return True
+            gitdirs = [gitdir] + ([os.path.join(gitdir, common.strip())]
+                                  if common.strip() else [])
+            paths += gitdirs
+            for text in (_git_file(os.path.join(g, n))
+                         for g in gitdirs for n in ("config", "config.worktree")):
+                if text is None or RE_GIT_CONFIG_MOVES.search(text):
+                    return True
+            break
+        parent = os.path.dirname(p)
+        if parent == p:
+            break
+        p = parent
+    return any(_touches_config(x) for x in paths)
 
 
 def _allowed_script(word):
@@ -456,7 +580,8 @@ def shell_words(cmd):
 def _bash_allowed(cmd, cwd):
     """`:` alone, or ONE simple command whose words shell_words() reads: git
     status/diff/log/add/commit/push/stash (optionally `git -C <dir> ...`), run outside
-    every memory dir and write root, with no file-writing, program-running, config or
+    every memory dir and write root and where it cannot reach a config entry
+    (_git_reaches_config), with no file-writing, program-running, config or
     remote-ref-overwriting argument (_git_words_denied), or `python3 -I <script listed
     in SCRIPTS_ENV> <args>`."""
     words = shell_words(cmd)
@@ -479,7 +604,9 @@ def _bash_allowed(cmd, cwd):
     # planted repo metadata (core.fsmonitor runs a program), and a shell glob there could
     # turn a planted file name into a git option. So neither the payload cwd nor the -C
     # dir (an absolute -C drops the cwd from the join) may be in one.
-    if _in_write_root(cwd) or _in_write_root(os.path.join(cwd, gitdir)):
+    # Nor may git run where it could read or change a config entry (_git_reaches_config).
+    gitcwd = os.path.join(cwd, gitdir)
+    if _in_write_root(cwd) or _in_write_root(gitcwd) or _git_reaches_config(gitcwd):
         return False
     # -m takes a message on commit and stash push/save, and on a bare `git stash [-<opt>]`,
     # which git runs as push. stash list/show hand -m to log/diff, where it takes none.
@@ -516,7 +643,7 @@ def deny_reason(ctx, model, ceiling):
     return (f"BLOCKED by {GATE}: context {ctx:,} tokens is at or past the {ceiling:,} "
             f"ceiling for {model or 'an unknown model'}. Only handoff tools run now: "
             f"Read/Grep/Glob/Skill, .md/.json memory and handoff writes, git status/diff/"
-            f"log/add/commit/push/stash outside those dirs, scripts listed in "
+            f"log/add/commit/push/stash outside those dirs and config, scripts listed in "
             f"{SCRIPTS_ENV}, and T3 thread tools. "
             f"Hand off now; this looks like {SESSION_NAMES[kind]}. {paths} "
             f"Off switch: relaunch with {OFF_ENV}=off.")
@@ -587,7 +714,7 @@ def main():
     if os.environ.get(OFF_ENV, "").lower() == "off":
         sys.exit(0)
     try:
-        payload = json.loads(sys.stdin.read())
+        payload = _loads(sys.stdin.read(), 1)  # a too-deep tool_input reads as null
     except Exception:
         sys.exit(0)
     if not isinstance(payload, dict):

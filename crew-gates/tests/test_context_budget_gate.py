@@ -47,6 +47,9 @@ class Base(unittest.TestCase):
         self.config = os.path.join(self.home, ".claude")
         os.makedirs(self.config)
         self.handoffs = os.path.join(self.home, "repos", "work", "handoffs")
+        # The default cwd: a dir that holds no config entry, unlike td.name (it holds home).
+        self.work = os.path.join(self.td.name, "work")
+        os.makedirs(self.work)
 
     def tearDown(self):
         self.td.cleanup()
@@ -74,7 +77,7 @@ class Base(unittest.TestCase):
         # A fresh session per call unless the test names one: PostToolUse keeps a
         # per-session record of the message it last warned for.
         payload = {"hook_event_name": event, "transcript_path": transcript,
-                   "session_id": "s-" + uuid.uuid4().hex, "cwd": self.td.name}
+                   "session_id": "s-" + uuid.uuid4().hex, "cwd": self.work}
         if tool is not None:
             payload["tool_name"] = tool
             payload["tool_input"] = tool_input or {}
@@ -328,6 +331,7 @@ class TestHandoffAllowlist(Base):
         self.denied("mcp__other__t3_thread_launch")
 
     def test_memory_writes_under_any_claude_config_dir(self):
+        os.makedirs(os.path.join(self.home, ".claude-personal"))
         for base in (".claude", ".claude-personal"):
             p = os.path.join(self.home, base, "projects", "-p", "memory", "resume.md")
             for tool in ("Write", "Edit", "MultiEdit"):
@@ -599,7 +603,7 @@ class TestHandoffAllowlist(Base):
                     "git stash push -m 'wip a'", "git commit -m '$(rm -rf x)'",
                     "git commit -m 'a `id` b'", "git commit -m 'pick {a,b} *'",
                     "git commit --message='$HOME'",
-                    "git -C ~/repo diff HEAD~1 -- a/b.py", "git -C ~ status",
+                    "git -C ~/repo diff HEAD~1 -- a/b.py", "git -C ~/repo status",
                     "git log -1 'HEAD^'", "git diff 'HEAD^' HEAD~2", "git log 'a=b:=c' x=y",
                     f"python3 -I {hub} plain-arg 'quoted arg with spaces'",
                     f"python3 -I {hub} --vault ~/v 'H.md' '- 2026-12-29 — [[a|b]] $x'"):
@@ -691,10 +695,140 @@ class TestHandoffAllowlist(Base):
                          (f"git -C {self.td.name} push {sessions}/^zz origin main",
                           self.td.name)):
             self.denied("Bash", {"command": cmd}, env_extra=env, cwd=cwd)
-        # Outside every write root git still runs.
-        for cmd, cwd in (("git status", self.td.name),
-                         (f"git -C {os.path.dirname(memory)} status", self.td.name)):
+        # Outside every write root and config entry git still runs.
+        for cmd, cwd in (("git status", self.work), (f"git -C {self.work} log", self.work)):
             self.allowed("Bash", {"command": cmd}, env_extra=env, cwd=cwd)
+        self.denied("Bash", {"command": f"git -C {os.path.dirname(memory)} status"})
+
+    def test_hard_link_to_a_config_file_is_never_written(self):
+        # P126-P128: a hard link in a memory dir or write root is the config file itself.
+        memory = os.path.join(self.config, "projects", "-p", "memory")
+        sessions = os.path.join(self.home, "vault", "Sessions")
+        env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": sessions}
+        for d in (memory, sessions, self.handoffs):
+            os.makedirs(d)
+        settings = os.path.join(self.config, "settings.json")
+        claude_json = os.path.join(self.home, ".claude.json")
+        for p in (settings, claude_json):
+            with open(p, "w") as fh:
+                fh.write("{}")
+        for src, link in ((settings, os.path.join(memory, "hl.json")),
+                          (claude_json, os.path.join(sessions, "hl.json")),
+                          (settings, os.path.join(self.handoffs, "hl.json"))):
+            os.link(src, link)
+            for tool in ("Write", "Edit", "MultiEdit"):
+                self.denied(tool, {"file_path": link}, env_extra=env)
+        # A plain file there, existing or new, still takes the write.
+        with open(os.path.join(memory, "resume.md"), "w") as fh:
+            fh.write("x")
+        for p in (os.path.join(memory, "resume.md"), os.path.join(sessions, "new.md")):
+            self.allowed("Write", {"file_path": p}, env_extra=env)
+
+    def test_dotdot_after_a_symlink_is_denied(self):
+        # P129-P131: the OS applies `..` after the symlink before it, so
+        # WR/projlink/../settings.json is ~/.claude/settings.json, not WR/settings.json.
+        memory = os.path.join(self.config, "projects", "-p", "memory")
+        sessions = os.path.join(self.home, "vault", "Sessions")
+        env = {"CLAUDE_CONTEXT_BUDGET_WRITE_DIRS": sessions}
+        for d in (memory, sessions, os.path.join(sessions, "sub")):
+            os.makedirs(d, exist_ok=True)
+        projects = os.path.join(self.config, "projects")
+        os.symlink(projects, os.path.join(sessions, "projlink"))
+        os.symlink(projects, os.path.join(memory, "plink"))
+        for p in (os.path.join(sessions, "projlink", "..", "settings.json"),
+                  os.path.join(memory, "plink", "..", "settings.json"),
+                  os.path.join(sessions, "projlink", "-p", "memory", "..", "..", "..",
+                               "settings.json"),
+                  os.path.join(sessions, "sub", "..", "a.md")):
+            self.denied("Write", {"file_path": p}, env_extra=env)
+        self.allowed("Write", {"file_path": os.path.join(sessions, "sub", "a.md")},
+                     env_extra=env)
+
+    def test_memory_write_never_creates_a_claude_entry(self):
+        # P136: memory under a profile that does not exist yet would create ~/.claude-new.
+        for name in (".claude-new", ".Claude-Late"):
+            self.denied("Write", {"file_path": os.path.join(
+                self.home, name, "projects", "p", "memory", "x.md")})
+        self.denied("Write", {"file_path": os.path.join(
+            self.td.name, "nocfg", "projects", "p", "memory", "x.md")},
+            env_extra={"CLAUDE_CONFIG_DIR": os.path.join(self.td.name, "nocfg")})
+
+    def test_git_never_runs_where_it_reaches_config(self):
+        # P200-P206, M1: git in, or in a repo that holds or points into, a config entry.
+        personal = os.path.join(self.home, ".claude-personal")
+        mkt = os.path.join(self.config, "plugins", "marketplaces", "mkt")
+        for d in (os.path.join(self.config, ".git"), os.path.join(mkt, ".git"),
+                  os.path.join(personal, ".git"), os.path.join(self.home, "notes")):
+            os.makedirs(d)
+        for cmd, cwd in (("git -C ~/.claude add settings.json", self.work),
+                         (f"git -C {self.config} stash", self.work),
+                         ("git stash", self.config),
+                         (f"git -C {self.config} stash pop", self.work),
+                         (f"git -C {self.config} commit -am x", self.work),
+                         (f"git -C {mkt} stash", self.work),
+                         ("git commit --allow-empty -m x", personal),
+                         ("git -C ~ status", self.work)):
+            self.denied("Bash", {"command": cmd}, cwd=cwd)
+        # A repo whose work tree holds a config entry ($HOME as a dotfiles repo).
+        os.makedirs(os.path.join(self.home, ".git"))
+        self.denied("Bash", {"command": "git stash"}, cwd=os.path.join(self.home, "notes"))
+        # A repo outside config whose git metadata leads into config or cannot be judged.
+        cases = {"gitfile": ("file", f"gitdir: {self.config}/x.git\n"),
+                 "worktree": ("config", f"[core]\n\tworktree = {self.config}\n"),
+                 "include": ("config", "[include]\n\tpath = /x/y\n"),
+                 "fifo": ("commondir", None)}
+        for name, (meta, text) in cases.items():
+            repo = os.path.join(self.work, name)
+            if meta == "file":
+                os.makedirs(repo)
+                with open(os.path.join(repo, ".git"), "w") as fh:
+                    fh.write(text)
+            else:
+                os.makedirs(os.path.join(repo, ".git"))
+                p = os.path.join(repo, ".git", meta)
+                if text is None:
+                    os.mkfifo(p)
+                else:
+                    with open(p, "w") as fh:
+                        fh.write(text)
+            self.denied("Bash", {"command": "git stash"}, cwd=repo)
+        # A plain repo outside config still runs git.
+        repo = os.path.join(self.work, "plain")
+        os.makedirs(os.path.join(repo, ".git"))
+        with open(os.path.join(repo, ".git", "config"), "w") as fh:
+            fh.write("[core]\n\tbare = false\n")
+        for cmd in ("git stash", "git commit -m 'handoff'", "git push origin b"):
+            self.allowed("Bash", {"command": cmd}, cwd=repo)
+        self.allowed("Bash", {"command": f"git -C {repo} status"},
+                     cwd=os.path.join(self.home, "notes"))
+
+    def test_deep_json_never_switches_the_gate_off(self):
+        # P170-P173, M2: a model-shaped value nested past the json recursion limit, in the
+        # newest transcript record or in the hook payload, still leaves the gate on.
+        deep = "[" * 100_000 + "]" * 100_000
+        rec = json.dumps(usage_record(400_000, OPUS, "msg_deep"))
+        rec = rec.replace('"content": []', '"content": [{"type": "tool_use", "input": '
+                          '{"v": ' + deep + '}}]')
+        self.assertIn(deep, rec)
+        # The deep record is the only one past the ceiling: it is read, not skipped.
+        t = self.transcript(250_000, name="deep.jsonl")
+        with open(t, "a") as fh:
+            fh.write(rec + "\n")
+        self.assertDenied(self.pre(t, "Bash", {"command": "touch x"}))
+        self.assertDenied(self.pre(t, "Write", {"file_path": os.path.join(
+            self.config, "settings.json")}))
+        # A deep tool_input in the payload: the call is judged with no input.
+        payload = json.dumps({"hook_event_name": "PreToolUse", "transcript_path": self.t,
+                              "session_id": "s-deep", "cwd": self.work,
+                              "tool_name": "Bash", "tool_input": {"command": "git status"}})
+        payload = payload[:-2] + ', "z": ' + deep + "}}"
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("CLAUDE_CONTEXT_BUDGET") and k != "T3CODE_THREAD_ID"}
+        env.update(HOME=self.home, CLAUDE_CONFIG_DIR=self.config)
+        proc = subprocess.run([sys.executable, HOOK], input=payload, capture_output=True,
+                              text=True, timeout=60, env=env)
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        self.assertDenied(json.loads(proc.stdout)["hookSpecificOutput"])
 
 
 def load_gate():
