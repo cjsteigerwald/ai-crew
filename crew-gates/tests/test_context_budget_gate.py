@@ -27,6 +27,24 @@ COMPACT = {"type": "system", "subtype": "compact_boundary", "content": "Conversa
            "isSidechain": False, "compactMetadata": {"trigger": "manual", "preTokens": 400_000}}
 
 
+ORIGIN = '[remote "origin"]\n\turl = https://example.invalid/r.git\n'
+GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+           "GIT_OBJECT_DIRECTORY", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+           "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS")
+
+
+def git_repo(path, config=ORIGIN):
+    """A minimal repo git accepts at `path` (.git/HEAD, objects/, refs/) with `config`."""
+    g = os.path.join(path, ".git")
+    for d in ("objects", "refs"):
+        os.makedirs(os.path.join(g, d), exist_ok=True)
+    with open(os.path.join(g, "HEAD"), "w") as fh:
+        fh.write("ref: refs/heads/main\n")
+    with open(os.path.join(g, "config"), "w") as fh:
+        fh.write(config)
+    return path
+
+
 def usage_record(ctx, model, mid, sidechain=False):
     """An assistant record whose four usage counters sum to `ctx`."""
     msg = {"id": mid, "role": "assistant", "content": [],
@@ -84,7 +102,8 @@ class Base(unittest.TestCase):
         payload.update(fields)
         env = dict(os.environ)
         for k in ("CLAUDE_CONTEXT_BUDGET_GATE", "CLAUDE_CONTEXT_BUDGET_WRITE_DIRS",
-                  "CLAUDE_CONTEXT_BUDGET_SCRIPTS", "CREW_CONFIG_FILE", "T3CODE_THREAD_ID"):
+                  "CLAUDE_CONTEXT_BUDGET_SCRIPTS", "CREW_CONFIG_FILE", "T3CODE_THREAD_ID",
+                  *GIT_ENV):
             env.pop(k, None)
         env["HOME"] = self.home
         env["CLAUDE_CONFIG_DIR"] = self.config
@@ -308,6 +327,7 @@ class TestHandoffAllowlist(Base):
     def setUp(self):
         super().setUp()
         self.t = self.transcript(400_000)
+        git_repo(self.work)  # git push needs a repo whose remote it can judge
 
     def allowed(self, tool, inp=None, **kw):
         self.assertIsNone(self.pre(self.t, tool, inp, **kw), (tool, inp))
@@ -788,7 +808,7 @@ class TestHandoffAllowlist(Base):
                 with open(os.path.join(repo, ".git"), "w") as fh:
                     fh.write(text)
             else:
-                os.makedirs(os.path.join(repo, ".git"))
+                git_repo(repo, "")  # a valid repo, so only `meta` can deny
                 p = os.path.join(repo, ".git", meta)
                 if text is None:
                     os.mkfifo(p)
@@ -797,14 +817,107 @@ class TestHandoffAllowlist(Base):
                         fh.write(text)
             self.denied("Bash", {"command": "git add -A"}, cwd=repo)
         # A plain repo outside config still runs git.
-        repo = os.path.join(self.work, "plain")
-        os.makedirs(os.path.join(repo, ".git"))
-        with open(os.path.join(repo, ".git", "config"), "w") as fh:
-            fh.write("[core]\n\tbare = false\n")
+        repo = git_repo(os.path.join(self.work, "plain"), "[core]\n\tbare = false\n" + ORIGIN)
         for cmd in ("git add -A", "git commit -m 'handoff'", "git push origin b"):
             self.allowed("Bash", {"command": cmd}, cwd=repo)
         self.allowed("Bash", {"command": f"git -C {repo} status"},
                      cwd=os.path.join(self.home, "notes"))
+
+    def test_one_line_core_worktree_is_denied(self):
+        # NIT-1 (P238-P241): a section header and its key on one line move the work tree.
+        for name, line in (("spaced", f"[core] worktree = {self.config}"),
+                           ("tight", f"[core]worktree={self.config}"),
+                           ("upper", f"[Core]\tWorkTree={self.config}"),
+                           ("include", "[remote \"x\"] url = y [include] path = /z")):
+            repo = git_repo(os.path.join(self.work, name), line + "\n")
+            for cmd in ("git status --short", "git add -A", "git commit -qam x"):
+                self.denied("Bash", {"command": cmd}, cwd=repo)
+
+    def test_git_environment_is_denied(self):
+        # P259/P260: a GIT_* variable the hook inherits moves git where the cwd does not
+        # show; inline assignments never pass the word grammar.
+        for var in GIT_ENV:
+            self.denied("Bash", {"command": "git status"},
+                        env_extra={var: os.path.join(self.config, ".git")})
+        for cmd in (f"GIT_DIR={self.config}/.git git status",
+                    f"env GIT_DIR={self.config}/.git git status",
+                    f"GIT_WORK_TREE={self.config} git add -A"):
+            self.denied("Bash", {"command": cmd})
+        self.allowed("Bash", {"command": "git status"})
+
+    def test_invalid_git_dir_is_never_walked_past(self):
+        # P292-P293: git skips a .git that is no git dir and walks up to $HOME's repo,
+        # whose work tree holds ~/.claude.
+        git_repo(self.home)
+        notes = os.path.join(self.home, "notes")
+        cases = {"empty-dir": None, "empty-file": "", "not-gitdir": "worktree: /x\n",
+                 "bad-head": "HEAD"}
+        for name, text in cases.items():
+            d = os.path.join(notes, name)
+            if text is None:
+                os.makedirs(os.path.join(d, ".git"))
+            elif text == "HEAD":
+                git_repo(d)
+                with open(os.path.join(d, ".git", "HEAD"), "w") as fh:
+                    fh.write("garbage\n")
+            else:
+                os.makedirs(d)
+                with open(os.path.join(d, ".git"), "w") as fh:
+                    fh.write(text)
+            for cmd in ("git status --short", "git add :/.claude"):
+                self.denied("Bash", {"command": cmd}, cwd=d)
+
+    def test_git_push_goes_only_to_a_named_remote_outside_config(self):
+        # SHOULD-1 (P284-P290): the repository argument, and every push URL the repo
+        # config can send to, must not lead into a config entry or a write root.
+        mkt = git_repo(os.path.join(self.config, "plugins", "marketplaces", "mkt"), "")
+        memory = git_repo(os.path.join(self.config, "projects", "-p", "memory"), "")
+        os.symlink(self.config, os.path.join(self.home, "clink"))
+        os.symlink(mkt, os.path.join(self.work, "mk"))
+        for dest in (mkt, "~/.claude/plugins/marketplaces/mkt", f"file://{mkt}",
+                     f"{self.home}/clink/plugins/marketplaces/mkt", self.config, memory,
+                     "mk", "./mk", "ext::sh", "o/x"):
+            self.denied("Bash", {"command": f"git push {dest} main:refs/heads/x"})
+        for cmd in (f"git push --repo={mkt}", f"git push --repo {mkt} main",
+                    "git push --rep=x", "git push --recurse-submodules=on-demand origin main",
+                    "git push --recurse-sub=only origin main", "git push -- origin main",
+                    f"git push --receive-pack={mkt} origin main", "git push -o x origin main"):
+            self.denied("Bash", {"command": cmd})
+        encoded = mkt.replace("/.claude/", "/%2e%63laude/")
+        planted = (f'[remote "origin"]\n\turl = {mkt}\n',
+                   f'[remote "origin"]\n\turl = file://{encoded}\n',
+                   f'[remote "origin"]\n\turl = file://localhost{mkt}\n',
+                   '[remote "origin"]\n\turl = ~/.claude/plugins/marketplaces/mkt\n',
+                   ORIGIN + f"\tpushurl = {mkt}\n",
+                   ORIGIN + "\turl = ../mk\n",
+                   ORIGIN + f'\turl = "{mkt}"\n',
+                   f'[remote.origin]\n\turl = {mkt}\n',
+                   f'\ufeff[remote "origin"]\n\turl = {mkt}\n',
+                   ORIGIN + f'[url "{mkt}"]\n\tpushInsteadOf = https://example.invalid/\n',
+                   ORIGIN + f'[branch "main"]\n\tremote = {mkt}\n',
+                   ORIGIN + f"[remote]\n\tpushDefault = {mkt}\n",
+                   ORIGIN + '[branch "main"]\n\tpushRemote = mk\n',
+                   ORIGIN + "[submodule]\n\trecurse = true\n",
+                   ORIGIN + "[push]\n\trecurseSubmodules = on-demand\n")
+        for i, config in enumerate(planted):
+            repo = git_repo(os.path.join(self.work, f"r{i}"), config)
+            self.denied("Bash", {"command": "git push"}, cwd=repo)
+            if "pushDefault" not in config and "branch" not in config:
+                self.denied("Bash", {"command": "git push origin main"}, cwd=repo)
+        # A normal remote, and a local bare repo outside config, stay allowed.
+        bare = os.path.join(self.td.name, "remote.git")
+        for d in ("objects", "refs"):
+            os.makedirs(os.path.join(bare, d))
+        with open(os.path.join(bare, "HEAD"), "w") as fh:
+            fh.write("ref: refs/heads/main\n")
+        for config in (ORIGIN, f'[remote "origin"]\n\turl = {bare}\n',
+                       ORIGIN + '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n'
+                       '[branch "dev"]\n\tremote = .\n[submodule]\n\trecurse = false\n'
+                       '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n'):
+            repo = git_repo(os.path.join(self.work, "ok"), config)
+            for cmd in ("git push", "git push origin main", "git push -u origin b",
+                        "git push --no-recurse-submodules origin main:main"):
+                self.allowed("Bash", {"command": cmd}, cwd=repo)
 
     def test_deep_json_never_switches_the_gate_off(self):
         # P170-P173, M2: a model-shaped value nested past the json recursion limit, in the

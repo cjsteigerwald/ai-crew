@@ -603,8 +603,14 @@ prefixes match:
   `-C` dir (or the cwd, with no `-C`) is in or holds one, or the repo git finds from
   there has its work tree, its git dir (a `gitdir:` file followed) or that git dir's
   `commondir` in or holding one, or its `config` or `config.worktree` sets
-  `core.worktree` or an include, or one of those metadata files is not a plain file of
-  at most 1 MiB (a FIFO would hang the hook). "In a dir"
+  `core.worktree` or an include (anywhere on a line, so `[core] worktree = ~/.claude`
+  too), or one of those metadata files is not a plain file of at most 1 MiB (a FIFO
+  would hang the hook), or the git dir is one git would not take (no `HEAD` naming a ref
+  or object id, or no `objects/` and `refs/`: git would walk past it to a repo above,
+  such as a `$HOME` dotfiles repo). Git is denied too when the hook's environment sets
+  `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`,
+  `GIT_OBJECT_DIRECTORY`, `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`,
+  `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS`. "In a dir"
   is judged by file identity: each ancestor of the path, symlinks resolved, is compared
   with the dir by device and inode, so a symlinked spelling or a case variant
   (`vault/SESSIONS` on case-insensitive APFS) is the same dir; a part that does not
@@ -643,9 +649,19 @@ prefixes match:
   `--exec`, `--upload-pack`, `--receive-pack`, `--config-env` and any abbreviation of
   them, any short option
   cluster with `c`, and on push `-f`, `-d` (also in a cluster), `--force`,
-  `--force-with-lease`, `--mirror`, `--delete`, `--prune` (and their abbreviations), a
-  `+<refspec>` and a `:<refspec>`; a denied option attached as a value
-  (`--message=--output=X`, `-m=--output=X`) is denied too.
+  `--force-with-lease`, `--mirror`, `--delete`, `--prune`, `--repo`,
+  `--recurse-submodules` (and their abbreviations), a `+<refspec>`, a `:<refspec>` and a
+  `--` word; a denied option attached as a value (`--message=--output=X`,
+  `-m=--output=X`) is denied too. A push names its destination only as a plain remote
+  name (`[A-Za-z0-9_.-]+`) or not at all, never a path or URL. The repo's `config` and
+  `config.worktree` must then show where it goes: the named remote's `pushurl` and `url`
+  (a name with no `url` is a path to git, so it is denied), or with no name every remote
+  that `remote.pushDefault`, `branch.*.remote` or `branch.*.pushRemote` names, and
+  `origin`; and every `url.<base>` with `insteadOf` or `pushInsteadOf`. Each must be a
+  network URL, or an absolute or `~/` path or `file://` URL that, also with `.git`
+  appended, neither reaches a config entry as above nor lies in a write dir. A relative
+  path, a value with a quote, backslash or comment, or `submodule.recurse` or
+  `push.recurseSubmodules` set to push submodules denies the push.
 
 Recovery depends on the session, read from `T3CODE_THREAD_ID`. The warning names the
 one path that fits; the deny message lists all three, the fitting one first:

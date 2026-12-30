@@ -41,6 +41,7 @@ import re
 import stat
 import sys
 import time
+import urllib.parse
 
 GATE = "context-budget-gate"
 OFF_ENV = "CLAUDE_CONTEXT_BUDGET_GATE"
@@ -77,8 +78,15 @@ GIT_SUBCOMMANDS = frozenset(("status", "diff", "log", "add", "commit", "push"))
 # prefix of a long option, so a word that abbreviates one of these is rejected too.
 GIT_DENIED_LONG = ("output", "exec", "upload-pack", "receive-pack", "config-env",
                    "force", "force-with-lease")
-# Push long options that delete or overwrite remote refs (prefixes rejected the same way).
-GIT_PUSH_DENIED_LONG = ("mirror", "delete", "prune")
+# Push long options that delete or overwrite remote refs, name the destination, or push
+# to other repos' remotes too (prefixes rejected the same way).
+GIT_PUSH_DENIED_LONG = ("mirror", "delete", "prune", "repo", "recurse-submodules")
+# Environment that moves git's repo, index, objects or config away from what the cwd shows.
+GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+           "GIT_OBJECT_DIRECTORY", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+           "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS")
+# A push repository argument, and a remote name in config: a plain name, never a path.
+RE_REMOTE_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 # The only characters a Bash command may hold outside single quotes (besides the space
 # that separates words), with shell_words()' rules for `=` and `~`. bash (default
 # options, or extglob, failglob, nocaseglob, dotglob) and zsh (default options,
@@ -90,9 +98,14 @@ UNQUOTED_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 # Every git word but a commit message keeps to the option, ref and path alphabet.
 RE_GIT_WORD = re.compile(r"^[\w@%+=:,./~^-]+$")
 RE_MESSAGE_FLAG = re.compile(r"^(-[A-Za-z]*m|--message)$")
-# A repo config line that can put the work tree somewhere else: core.worktree, or an
-# include that could set it.
-RE_GIT_CONFIG_MOVES = re.compile(r"^\s*(worktree\s*=|\[\s*include)", re.I | re.M)
+# Repo config that can put the work tree somewhere else: core.worktree, or an include
+# that could set it, anywhere on a line (`[core] worktree = x` is one line).
+RE_GIT_CONFIG_MOVES = re.compile(r"worktree\s*=|\[\s*include", re.I)
+# A HEAD git accepts (validate_headref): a symbolic ref into refs/, or an object id.
+RE_GIT_HEAD = re.compile(r"ref:\s*refs/|[0-9a-fA-F]{40}")
+# A git config section header and a `key [= value]` line.
+RE_CONFIG_SECTION = re.compile(r'\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]')
+RE_CONFIG_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)\s*(?:=(.*))?$")
 # File names the handoff may write at the ceiling: no git metadata name ends this way.
 HANDOFF_SUFFIXES = (".md", ".json")
 RE_SESSION = re.compile(r"^[\w.-]{1,128}$")  # same as read-budget-gate.py
@@ -437,14 +450,17 @@ def _git_file(path):
         return None
 
 
-def _git_reaches_config(d):
-    """git run in `d` could read or change a config entry: `d` touches one
-    (_touches_config), or so does the repo git finds from it, that is the nearest dir at
-    or above `d` that holds `.git` (its work tree, the git dir a `gitdir:` file names, and
-    that git dir's commondir) or is a git dir itself. A repo config that could move the
-    work tree elsewhere (core.worktree, an include), or git metadata that cannot be read
-    as a plain file, counts as reaching config too."""
+def _repo_configs(d):
+    """The config texts (`config`, `config.worktree`) of the repo git finds from `d`, [] for
+    none, or None when git run in `d` could read or change a config entry: `d` touches
+    one (_touches_config), or so does that repo, the nearest dir at or above `d` that holds
+    `.git` (its work tree, the git dir a `gitdir:` file names, and that git dir's
+    commondir) or is a git dir itself. A repo config that could move the work tree
+    elsewhere (core.worktree, an include), git metadata that cannot be read as a plain
+    file, or a git dir git would not take (no valid HEAD, objects/ or refs/: git would
+    walk past it to a repo above) counts as reaching config too."""
     p = os.path.realpath(d)
+    texts = []
     paths = [p]
     while True:
         dotgit = os.path.join(p, ".git")
@@ -454,7 +470,7 @@ def _git_reaches_config(d):
             if not os.path.isdir(dotgit):
                 text = _git_file(dotgit)
                 if text is None:
-                    return True
+                    return None
                 first = text.split("\n", 1)[0]
                 if first.startswith("gitdir:"):
                     gitdir = os.path.join(p, first[len("gitdir:"):].strip())
@@ -464,20 +480,116 @@ def _git_reaches_config(d):
         if gitdir is not None:
             common = _git_file(os.path.join(gitdir, "commondir"))
             if common is None:
-                return True
+                return None
             gitdirs = [gitdir] + ([os.path.join(gitdir, common.strip())]
                                   if common.strip() else [])
+            head = _git_file(os.path.join(gitdir, "HEAD"))
+            if not (head and RE_GIT_HEAD.match(head)) or not all(
+                    os.path.isdir(os.path.join(gitdirs[-1], n)) for n in ("objects", "refs")):
+                return None
             paths += gitdirs
             for text in (_git_file(os.path.join(g, n))
                          for g in gitdirs for n in ("config", "config.worktree")):
                 if text is None or RE_GIT_CONFIG_MOVES.search(text):
-                    return True
+                    return None
+                texts.append(text)
             break
         parent = os.path.dirname(p)
         if parent == p:
             break
         p = parent
-    return any(_touches_config(x) for x in paths)
+    return None if any(_touches_config(x) for x in paths) else texts
+
+
+def _config_values(texts):
+    """{(section, subsection, key): [value, ...]} of git config texts, section and key
+    lowercased. A value git would unquote, unescape, continue or cut at a comment (it
+    holds `"`, `\\`, `#` or `;`), and a key with no `=`, is None: the caller denies it."""
+    out = {}
+    for text in texts:
+        sec = None
+        for line in text.lstrip("\ufeff\ufffd").splitlines():  # git skips a BOM
+            line = line.strip()
+            m = RE_CONFIG_SECTION.match(line)
+            if m:
+                name, sub = m.group(1).lower(), m.group(2)
+                if sub is None:  # [remote.origin], the old syntax
+                    name, _, sub = name.partition(".")
+                else:
+                    sub = re.sub(r"\\(.)", r"\1", sub)
+                sec, line = (name, sub or None), line[m.end():].strip()
+            m = RE_CONFIG_KEY.match(line)
+            if m and sec:
+                value = m.group(2)
+                if value is not None:
+                    value = value.strip()
+                    if any(c in value for c in '"\\#;'):
+                        value = None
+                out.setdefault(sec + (m.group(1).lower(),), []).append(value)
+    return out
+
+
+def _push_url_allowed(url):
+    """A push URL that leads to no config entry or write root: a network URL (a scheme
+    other than file://, or scp-like `host:path`), or a local path, absolute or `~/`, or a
+    file:// URL, where neither the path nor the `<path>.git` git also tries reaches config
+    (_repo_configs) or is in a write root. A relative path is denied: git resolves it
+    from a dir this hook does not know."""
+    if url is None:
+        return False
+    m = re.match(r"([A-Za-z0-9+.-]+)://", url)
+    if m and m.group(1).lower() != "file":
+        return True
+    if m:
+        path = urllib.parse.unquote(url[m.end():])
+        path = path[path.find("/"):] if "/" in path else ""  # drops a host part
+    elif ":" in url.split("/", 1)[0]:
+        return True
+    else:
+        path = os.path.expanduser(url)
+    if not os.path.isabs(path) or not _fs_path(path):
+        return False
+    return not any(_in_write_root(p) or _repo_configs(p) is None
+                   for p in (path, path + ".git"))
+
+
+def _push_allowed(args, configs):
+    """`git push <args>` sends only where _push_url_allowed lets it, read from the repo's
+    `configs`: the repository argument is a plain remote name (RE_REMOTE_NAME) or absent.
+    Checked are the named remote's pushurl and url values (the name itself when it has no
+    url: git then takes it as a path), or with no argument every remote that
+    remote.pushDefault, branch.*.remote or branch.*.pushRemote names (`.` is this repo)
+    and origin; and every `url.<base>` that insteadOf or pushInsteadOf rewrites to. A push
+    that recurses into submodules by config, or a `--` word, is denied."""
+    if "--" in args:
+        return False
+    cfg = _config_values(configs)
+    for key in (("push", None, "recursesubmodules"), ("submodule", None, "recurse")):
+        if any(v is None or v.lower() not in ("false", "no", "off", "0", "check")
+               for v in cfg.get(key, ())):
+            return False
+    positional = [w for w in args if not w.startswith("-")]
+    if positional:
+        if not RE_REMOTE_NAME.match(positional[0]):
+            return False
+        names = positional[:1]
+    else:
+        names = [v for (sec, sub, key), vals in cfg.items() for v in vals
+                 if (sec, sub, key) == ("remote", None, "pushdefault")
+                 or (sec == "branch" and key in ("remote", "pushremote"))]
+        if ("remote", "origin", "url") in cfg or ("remote", "origin", "pushurl") in cfg:
+            names.append("origin")
+    urls = [sub for (sec, sub, key) in cfg
+            if sec == "url" and key in ("insteadof", "pushinsteadof")]
+    for name in names:
+        if name == ".":
+            continue
+        if name is None or not RE_REMOTE_NAME.match(name):
+            urls.append(name)  # a URL or path in branch.*.remote
+            continue
+        own = cfg.get(("remote", name, "url"), [])
+        urls += cfg.get(("remote", name, "pushurl"), []) + (own or [name])
+    return all(_push_url_allowed(u) for u in urls)
 
 
 def _allowed_script(word):
@@ -582,9 +694,10 @@ def _bash_allowed(cmd, cwd):
     """`:` alone, or ONE simple command whose words shell_words() reads: git
     status/diff/log/add/commit/push (optionally `git -C <dir> ...`), run outside
     every memory dir and write root and where it cannot reach a config entry
-    (_git_reaches_config), with no file-writing, program-running, config or
-    remote-ref-overwriting argument (_git_words_denied), or `python3 -I <script listed
-    in SCRIPTS_ENV> <args>`."""
+    (_repo_configs), with no GIT_ENV variable set, no file-writing, program-running,
+    config or remote-ref-overwriting argument (_git_words_denied), and a push only to a
+    destination _push_allowed accepts; or `python3 -I <script listed in SCRIPTS_ENV>
+    <args>`."""
     words = shell_words(cmd)
     if not words:
         return False
@@ -592,7 +705,7 @@ def _bash_allowed(cmd, cwd):
         return True
     if len(words) >= 3 and words[:2] == ["python3", "-I"]:
         return _allowed_script(words[2])
-    if words[0] != "git" or not _fs_path(cwd):
+    if words[0] != "git" or not _fs_path(cwd) or any(v in os.environ for v in GIT_ENV):
         return False
     rest, gitdir = words[1:], ""
     if len(rest) >= 2 and rest[0] == "-C":
@@ -605,11 +718,15 @@ def _bash_allowed(cmd, cwd):
     # planted repo metadata (core.fsmonitor runs a program), and a shell glob there could
     # turn a planted file name into a git option. So neither the payload cwd nor the -C
     # dir (an absolute -C drops the cwd from the join) may be in one.
-    # Nor may git run where it could read or change a config entry (_git_reaches_config).
+    # Nor may git run where it could read or change a config entry (_repo_configs), and a
+    # push goes only where _push_allowed lets it.
     gitcwd = os.path.join(cwd, gitdir)
-    if _in_write_root(cwd) or _in_write_root(gitcwd) or _git_reaches_config(gitcwd):
+    if _in_write_root(cwd) or _in_write_root(gitcwd):
         return False
-    return not _git_words_denied(rest, message_ok=rest[0] == "commit")
+    configs = _repo_configs(gitcwd)
+    if configs is None or _git_words_denied(rest, message_ok=rest[0] == "commit"):
+        return False
+    return rest[0] != "push" or _push_allowed(rest[1:], configs)
 
 
 def handoff_allowed(tool, tool_input, cwd):
