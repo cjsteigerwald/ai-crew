@@ -998,9 +998,11 @@ async function executeAdversarialReviewRun(vendor, request) {
 
   const result = await vendor.runAppServerTurn(context.repoRoot, {
     prompt,
-    // Raw, NOT alias-normalized: the companion normalizes `spark` only on the
-    // task path (handleTask, :773); handleReviewCommand forwards options.model
-    // untouched (:748). Matching that keeps the two paths interchangeable.
+    // Raw, NOT alias-normalized: the upstream companion still normalizes its
+    // `spark` alias on the task path (handleTask, :773), and
+    // handleReviewCommand forwards options.model untouched (:748). Matching
+    // that keeps the two paths interchangeable. This plugin advertises no
+    // `spark` alias: the AIDEA gateway does not serve gpt-5.3-codex-spark.
     model: request.model,
     sandbox: "read-only",
     outputSchema: vendor.readOutputSchema(

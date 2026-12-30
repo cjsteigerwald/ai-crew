@@ -4049,7 +4049,19 @@ for f in "$AGENT_DIR"/*.md "$SKILL_FILE" "$HERE/../README.md"; do
   else
     echo "PASS: $(basename "$f") no longer offers gpt-5.4-mini"; pass=$((pass + 1))
   fi
+  # The AIDEA gateway does not serve gpt-5.3-codex-spark: no lane may map the
+  # `spark` alias to it.
+  if grep -q '`spark` maps to\|`spark` → ' "$f"; then
+    echo "FAIL: $(basename "$f") still maps the spark alias"; fail=$((fail + 1))
+  else
+    echo "PASS: $(basename "$f") no longer maps the spark alias"; pass=$((pass + 1))
+  fi
 done
+if grep -q 'model|spark' "$HERE/../bin/crew-codex"; then
+  echo "FAIL: crew-codex task help still offers spark"; fail=$((fail + 1))
+else
+  echo "PASS: crew-codex task help no longer offers spark"; pass=$((pass + 1))
+fi
 
 # Case 31: the prompts tell agents how to handle a redirect
 for f in "$AGENT_DIR"/*.md "$SKILL_FILE"; do

@@ -35,9 +35,10 @@ List price per million tokens (input / output): Astra $10 / $50, GPT-6 Sol
 $2 / $10, GPT-5.6 Terra $2 / $12, GPT-6 Luna $0.10 / $0.50. Per token Astra is
 5× Sol and 100× Luna. Terra is not a savings tier against GPT-6 Sol. Pins are
 defaults — a dispatch brief that explicitly names a model or effort overrides
-them (`spark` → `gpt-5.3-codex-spark`; `astra` → `gpt-6.3-astra` at medium unless
-the brief also names an effort). GPT-5.4 Mini was retired on 2026-08-31, so
-its `mini` alias is gone; Luna is its replacement. Codex CLI 0.159.3 still
+them (`astra` → `gpt-6.3-astra` at medium unless the brief also names an
+effort). GPT-5.4 Mini was retired on 2026-08-31, so its `mini` alias is gone;
+Luna is its replacement. The AIDEA gateway does not serve
+`gpt-5.3-codex-spark`, so its `spark` alias is gone too. Codex CLI 0.159.3 still
 lists `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`; this plugin pins Sol
 to `gpt-6.2-sol` (the AIDEA gateway no longer serves `gpt-6-sol`) and Luna to
 `gpt-6-luna`.

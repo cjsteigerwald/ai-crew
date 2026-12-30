@@ -165,7 +165,7 @@ Flags codex-companion parses on the task path:
   --background                  detach and return a job id
   --write                       allow file writes (default: read-only)
   --resume-last | --resume | --fresh
-  --model <model|spark>         model override
+  --model <model>               model override
   --effort <none|minimal|low|medium|high|xhigh>
   --cwd <path>                  workspace root
   --prompt-file <path>          read the prompt from a file
