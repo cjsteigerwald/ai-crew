@@ -104,8 +104,17 @@ class ThreadLineageGate(unittest.TestCase):
         for msg in ("This is the continuation of thread X.", "Please continue cert-rotation now.",
                     "Work handed off at the budget.", "Context:\n  Resume: step 3"):
             self.assertIn("looks like a handoff", self.launch(PRED, "Next", msg=msg), msg)
-        # The bare word "handoff" is not a handoff on its own.
+        # The bare word "handoff" is not a handoff on its own, nor is a longer word.
         self.assertIsNone(self.launch(PRED, "Notes", msg="write a handoff note"))
+        self.assertIsNone(self.launch(PRED, "Notes", msg="the discontinuation of support"))
+        # create_threads items get the same checks.
+        reason = self.run_hook(PRED, {"hook_event_name": "PreToolUse",
+                                      "tool_name": "mcp__t3-code__create_threads",
+                                      "tool_input": {"threads": [
+                                          {"title": "Review", "prompt": "Review A."},
+                                          {"title": "Cert rotation (continued)",
+                                           "prompt": "Do B."}]}})
+        self.assertIn("looks like a handoff", reason)
         # An id on the line after "predecessor-thread:" is not a marker.
         reason = self.launch(PRED, "Next",
                              msg="predecessor-thread:\nmcp:launch:pred\nhanded off")
@@ -189,8 +198,25 @@ class ThreadLineageGate(unittest.TestCase):
                     response=json.dumps({"threadId": CONT}))
         self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
 
+    def test_first_prompt_marker_needs_the_n_plus_1_title(self):
+        # A quoted example in an ordinary thread does not lock it onto a live thread.
+        self.set_threads({PRED: "Cert rotation", CONT: "Review handoff docs"})
+        with open(self.threads + ".prompts", "w") as f:
+            json.dump({CONT: f"Example brief:\npredecessor-thread: {PRED}\n"}, f)
+        self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
+
+    def test_empty_history_is_decided_later(self):
+        # No first message visible yet: allow, but do not record "no predecessor".
+        self.set_threads({PRED: "Cert rotation", CONT: "Cert rotation (1)"})
+        self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
+        with open(self.threads + ".prompts", "w") as f:
+            json.dump({CONT: f"predecessor-thread: {PRED}"}, f)
+        self.assertIn(f"continues {PRED}", self.tool(CONT, "Edit", file_path="/x"))
+
     def test_thread_without_predecessor_is_read_once(self):
         self.set_threads({PRED: "Cert rotation"})
+        with open(self.threads + ".prompts", "w") as f:
+            json.dump({PRED: "Rotate the certs."}, f)
         self.assertIsNone(self.tool(PRED, "Edit", file_path="/x"))
         os.remove(self.cli)  # a second lookup would now fail and deny
         self.assertIsNone(self.tool(PRED, "Edit", file_path="/x"))

@@ -8,16 +8,18 @@ PreToolUse  t3_thread_launch: a launch whose prompt carries the line
             A launch without that line is denied when it still looks like a handoff:
             a title ending in " (N)" or "(continued)", or continuation wording in the
             prompt ("continuation of", "continue <slug>", "handed off", or a line
-            starting "Resume:").
+            starting "Resume:"). Each create_threads item gets the same checks.
 PostToolUse t3_thread_launch: for a handoff, write a marker mapping the new thread id
             to its predecessor.
 PreToolUse  any tool: with no marker yet, read this thread's first prompt once for the
             `predecessor-thread:` line and write the marker from it (the parent's
-            PostToolUse can land after the child's first call). In a thread with a
+            PostToolUse can land after the child's first call); the line counts only
+            when this thread's title is the predecessor's title plus " (N+1)". In a thread with a
             marker, deny every tool except reading, settling and deleting the
             predecessor until `t3 thread show` reports it gone; then mark it done.
 Does nothing outside T3 (no T3CODE_THREAD_ID). Off switch: CLAUDE_THREAD_LINEAGE_GATE=off.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -28,12 +30,13 @@ import sys
 
 T3 = "mcp__t3-code__"
 LAUNCH = T3 + "t3_thread_launch"
+CREATE_THREADS = T3 + "create_threads"
 MARK_RE = re.compile(r"^[ \t]*predecessor-thread:[ \t]*(\S+)[ \t]*$", re.M)
 NUM_RE = re.compile(r"^(.*?) \((\d+)\)$")
 # A launch without the marker that still reads like a handoff is denied.
 LOOKS_HANDOFF_TITLE = re.compile(r" \(\d+\)\s*$|\(continued\)\s*$", re.I)
-LOOKS_HANDOFF_PROMPT = re.compile(r"continuation of|\bcontinue [a-z0-9]+(?:-[a-z0-9]+)+\b"
-                                  r"|handed off|^[ \t]*Resume:", re.I | re.M)
+LOOKS_HANDOFF_PROMPT = re.compile(r"\bcontinuation of\b|\bcontinue [a-z0-9]+(?:-[a-z0-9]+)+\b"
+                                  r"|\bhanded off\b|^[ \t]*Resume:", re.I | re.M)
 ORGANIZE = T3 + "t3_thread_organize"
 READ_ONLY = {T3 + n for n in ("t3_thread_read", "t3_thread_wait", "t3_thread_list",
                               "task_status")} | {"ToolSearch"}
@@ -79,12 +82,23 @@ def t3_show(tid):
 
 
 def first_prompt_predecessor(self_id):
-    """The `predecessor-thread:` id in this thread's first user message, or None.
-    Messages come oldest first, so ask for all of them and take the first user one."""
+    """The predecessor named by this thread's first user message: its id, "" when that
+    message names none, or None when T3 shows no first user message yet (ask again later).
+    Messages come oldest first, so ask for all of them and take the first user one.
+    A marker counts only when this thread is titled exactly the predecessor's title plus
+    " (N+1)", as check_launch requires, so a quoted example does not name a predecessor."""
     d = t3_json(self_id, messages=ALL_MESSAGES) or {}
     first = next((m for m in d.get("messages") or [] if m.get("role") == "user"), None)
-    m = MARK_RE.search(str((first or {}).get("text") or ""))
-    return m.group(1) if m and m.group(1) != self_id else None
+    if first is None:
+        return None
+    m = MARK_RE.search(str(first.get("text") or ""))
+    if not m or m.group(1) == self_id:
+        return ""
+    pred = t3_show(m.group(1))
+    title = str((d.get("thread") or {}).get("title") or "").strip()
+    if pred is None or title != next_title(str(pred.get("title") or "")):
+        return ""
+    return m.group(1)
 
 
 def deny(reason):
@@ -105,9 +119,8 @@ def own_title(self_id):
     return title
 
 
-def check_launch(self_id, tool_input):
-    title = str(tool_input.get("title") or "")
-    prompt = str(tool_input.get("message") or "")
+def check_launch(self_id, title, prompt):
+    title, prompt = str(title or ""), str(prompt or "")
     m = MARK_RE.search(prompt)
     if not m:
         if LOOKS_HANDOFF_TITLE.search(title) or LOOKS_HANDOFF_PROMPT.search(prompt):
@@ -177,15 +190,21 @@ def check_continuation(self_id, tool, tool_input):
         # The parent writes the marker in its PostToolUse, which can land after this
         # thread's first tool call, so the first prompt is read here too.
         pred = first_prompt_predecessor(self_id)
+        if pred is None:
+            return  # no first message visible yet: decide on a later call
         if not pred:
             open(done, "w").close()
             return
         with open(path, "w") as f:
             f.write(pred)
-    pred = open(path).read().strip()
+    try:
+        pred = open(path).read().strip()
+    except FileNotFoundError:
+        return  # a parallel call found the predecessor gone and wrote done first
     if t3_show(pred) is None:
         open(done, "w").close()
-        os.remove(path)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path)
         return
     if tool in READ_ONLY:
         return
@@ -198,7 +217,9 @@ def check_continuation(self_id, tool, tool_input):
          f"Delete it before any other work, whatever the brief's scope says: settle it "
          f"(t3_thread_organize action settle, threadId {pred}), wait until it is idle "
          f"(t3_thread_wait), then run `t3-delete-thread {pred}` from the dev-workflow "
-         f"plugin's bin/.")
+         f"plugin's bin/. If t3-delete-thread refuses it and waiting does not help, ask "
+         f"the owner to delete {pred}, or to relaunch this thread with "
+         f"CLAUDE_THREAD_LINEAGE_GATE=off.")
 
 
 def main():
@@ -216,7 +237,11 @@ def main():
             return
         check_continuation(self_id, tool, tool_input)
         if tool == LAUNCH:
-            check_launch(self_id, tool_input)
+            check_launch(self_id, tool_input.get("title"), tool_input.get("message"))
+        elif tool == CREATE_THREADS:
+            for spec in tool_input.get("threads") or []:
+                if isinstance(spec, dict):
+                    check_launch(self_id, spec.get("title"), spec.get("prompt"))
     except Exception as exc:  # never fail silently: block and say why
         deny(f"BLOCKED by thread-lineage-gate: could not read T3 state ({exc}). "
              f"Fix the t3 CLI, or the owner can set CLAUDE_THREAD_LINEAGE_GATE=off.")

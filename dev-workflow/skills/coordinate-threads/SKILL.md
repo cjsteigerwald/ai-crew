@@ -144,14 +144,14 @@ The **old** (retiring) coordinator does steps 1-4:
 
 The **new** coordinator does step 5 and finishes the protocol:
 
-5. **Take over.** Before any other action, and ticking each `new:` line in the note's checklist as it completes:
-   - Pin this thread as your very first action, before reading the handoff note or anything but this skill, even when step 3 already pinned it (a backstop, per section 1 step 1). Then register it in `<handoffs_dir>/active-coordinators.md` (its ID is `currentThreadId` in any `t3_thread_list` result). Mark the old thread's line `forwarding to <new thread link>` instead of removing it, so a thread tidy never archives the forwarder; remove it at close-out (below).
-   - **Wait for the old side.** The old coordinator may still be pinning or re-pointing. Before the gap check, re-sends or close-out, confirm `old: handoff done` is ticked in the note or the "Handoff complete" message has arrived. If neither, `t3_thread_wait` on the old thread until its turn ends, then re-read the note. A re-point line still unticked once the old thread is idle counts as never sent.
-   - **Gap check.** `t3_thread_read` the old coordinator thread, newest first, for any `OWNER QUESTION:`, `DONE:` or `delegate_task` result a child sent after the handoff note was written, and relay or handle each one as section 4 and section 6 say. Skip any report already received as a forward; a forward of a report this check already handled is ignored, so each report is handled once.
+5. **Take over.** Ticking each `new:` line in the note's checklist as it completes (the first three once the delete lets you write). The old thread is deleted before any other work: `thread-lineage-gate.py` (crew-gates) denies every tool but thread reads and waits, settling and deleting the old thread until it is gone, so the drain uses only those:
+   - **Wait for the old side.** The old coordinator may still be pinning or re-pointing. `t3_thread_wait` on the old thread until its turn ends. A re-point the old thread does not show as sent once it is idle counts as never sent.
+   - **Gap check.** `t3_thread_read` the old coordinator thread, newest first, for any `OWNER QUESTION:`, `DONE:` or `delegate_task` result a child sent after the handoff note was written, and for each re-point's result. Keep each report for handling after the delete; skip any already received as a forward, so each report is handled once.
+   - **Delete the old thread.** Settle it with `t3_thread_organize`, action `settle`, then run `t3-delete-thread <oldThreadId>` from this new thread (this also deletes its side chats; the tool refuses the caller's own thread). A deleted thread needs no unpin. When the tool refuses it for pending background tasks, `t3_thread_wait` on it and retry; when it still refuses, or fails for another reason, ask the owner to delete it. A child report sent to the old thread after the gap check is lost, so the gap check is the drain.
+   - Then pin this thread, even when step 3 already pinned it (a backstop, per section 1 step 1), register it in `<handoffs_dir>/active-coordinators.md` (its ID is `currentThreadId` in any `t3_thread_list` result), and remove the old thread's line. Relay or handle each report the gap check kept, as section 4 and section 6 say.
    - **Re-send only on a gap.** The old coordinator already re-pointed the children. Send "Coordinator moved" again only to a child whose re-point the handoff note or the old thread shows failed or never went out. A duplicate carries the same ID and is harmless.
    - **Record ACKs.** Each `ACK coordinator moved` a child sends here ticks that child's ACK line in the checklist; so does any other message it sends here. When a child's next run finishes (it goes idle, as the section 2 checks see) with no ACK or message here, re-send "Coordinator moved" to it once, mark its ACK line `re-sent`, and tell the owner which child has not ACKed (then mark it `owner told`).
-   - Tell the owner, briefly, that this thread has taken over and what is pending.
-   - **Close out the old thread.** Unpin it first (`t3_thread_organize`, action `unpin`, with the old threadId), so only the live coordinator stays pinned. Then settle it with `t3_thread_organize`, action `settle`. Never archive it. While a child may still send to the old thread, that thread still forwards: settling does not stop forwarding, but deleting would, so tell the owner it will be deleted once drained. If a send to the settled old thread fails to wake it (no forward arrives), read it with `t3_thread_read` during the drain check instead. The old thread is **drained** when every `t3_thread_launch` child has sent `ACK coordinator moved` or at least one other message to this thread, `task_status` shows no `delegate_task` child still running, and a final `t3_thread_read` of the old thread, taken after both hold and while it is idle, shows every report it received either forwarded here or handled by the gap check (handle any it missed now). An acknowledgement alone does not prove an earlier report to the old thread was forwarded, so the final read is required. Until drained, it stays settled and its `active-coordinators.md` line stays: tell the owner "ready to delete once every child has reported here". Once drained (the old thread is already settled and idle by then), remove its line and delete it with `t3-delete-thread <oldThreadId>` (this also deletes its side chats), run from this new thread (the tool refuses the caller's own thread); tell the owner it was deleted. When it refuses the old thread for pending background tasks, apply **Pending children** (section 6, "Then the thread"). When the tool fails for another reason or T3 is not local, tell the owner "ready to delete now".
+   - Tell the owner, briefly, that this thread has taken over, that the old thread was deleted, and what is pending.
 
 **Handoff checklist template.** Copy it into the note right after the role line; keep its lines in step with steps 1-5 above when either changes.
 
@@ -167,15 +167,13 @@ Context at handoff (section 4): <thread link>: <usedTokens>/<maxTokens> or <unre
 - [ ] old: new coordinator pinned (step 3)
 - [ ] old: re-pointed <child thread link>: <sent | error> (step 4; one line per running t3_thread_launch child)
 - [ ] old: handoff done; "Handoff complete" sent to the new coordinator (step 4)
-- [ ] new: pinned (step 5 backstop) and registered in active-coordinators.md; old line marked forwarding
-- [ ] new: old side confirmed done (or old thread idle) before the gap check
-- [ ] new: gap check of the old thread done; anything unhandled relayed or handled
+- [ ] new: old thread idle before the gap check
+- [ ] new: gap check of the old thread done
+- [ ] new: old thread settled and deleted with `t3-delete-thread` (or owner asked to delete it)
+- [ ] new: pinned (step 5 backstop) and registered in active-coordinators.md; old line removed; gap-check reports relayed or handled
 - [ ] new: re-sent "Coordinator moved" where a re-point failed or never went out (or: none needed)
 - [ ] new: ACK from <child thread link>: <acked | re-sent | owner told> (one line per running t3_thread_launch child)
-- [ ] new: owner told of the takeover and what is pending
-- [ ] new: old thread unpinned, then settled
-- [ ] new: owner told the old thread will be deleted once drained
-- [ ] new: old thread drained; its active-coordinators.md line removed; deleted with `t3-delete-thread`, after **Pending children** (section 6) if it refused for pending tasks (or owner told "ready to delete now" if it failed otherwise)
+- [ ] new: owner told of the takeover, the deletion and what is pending
 ```
 
 **Fallbacks still apply.** A re-point can be missed, so the `CronCreate` check and `watch_pull_request` in section 2 stay in force for every child.

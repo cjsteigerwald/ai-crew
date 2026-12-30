@@ -22,7 +22,7 @@ inside a subagent, and is inert unless the session loaded `coordinate-threads`.
 | `coordinator-gate.py` | PreToolUse, `Edit\|MultiEdit\|Write\|NotebookEdit\|Read\|Grep\|Glob\|Bash` | In a coordinator session, keeps the main session out of repo content: denies reading, searching or changing repos, cloud CLIs and CI logs, so workers do that. |
 | `merge-gate.py` | PreToolUse, `Bash` and T3's `pull_request_merge` | Bash may merge only as `gh pr merge N -R owner/repo [flags]`, and any PR merge (that form or the T3 tool) needs the owner's latest genuine message to authorize that PR (`merge #N`, optionally `when green`); every other Bash command that mentions a merge is denied. |
 | `context-budget-gate.py` | UserPromptSubmit, PreToolUse and PostToolUse, every tool | Past the model's trigger, warns the session to finish its pass and hand off; at the model's ceiling, denies every tool except the handoff set. |
-| `thread-lineage-gate.py` | PreToolUse, every tool; PostToolUse, T3's `t3_thread_launch` | A T3 handoff launch must carry the line `predecessor-thread: <this thread>` and be titled `<name> (N+1)` (a plain title is N=0). A launch without that line that still looks like a handoff (a title ending ` (N)` or `(continued)`, or a prompt saying "continuation of", "continue <slug>", "handed off", or a line starting `Resume:`) is denied. The continuation may only read, settle and delete its predecessor until T3 reports it gone. Off switch: `CLAUDE_THREAD_LINEAGE_GATE=off`. |
+| `thread-lineage-gate.py` | PreToolUse, every tool; PostToolUse, T3's `t3_thread_launch` | A T3 handoff launch must carry the line `predecessor-thread: <this thread>` and be titled `<name> (N+1)` (a plain title is N=0). A launch without that line that still looks like a handoff (a title ending ` (N)` or `(continued)`, or a prompt saying "continuation of", "continue <slug>", "handed off", or a line starting `Resume:`) is denied. Until T3 reports the predecessor gone, the continuation may only read and wait on threads, and settle and delete its predecessor. Each `create_threads` item gets the same launch checks. Off switch: `CLAUDE_THREAD_LINEAGE_GATE=off`. |
 | `routing-table.py` | UserPromptSubmit | Injects a compact routing table (lane names, disqualifiers, evidence rules) into context every turn, so the policy doesn't rely on a large doc the model has to remember to read. T3 threads get a T3 variant and `delegate_task` children a leaf notice (see § T3 sessions). |
 
 ### Classification tokens (`delegation-gate.py`)
@@ -768,6 +768,7 @@ session:
 - `CLAUDE_LANE_MODEL_GATE=off`
 - `CLAUDE_COORDINATOR_GATE=off`
 - `CLAUDE_CONTEXT_BUDGET_GATE=off`
+- `CLAUDE_THREAD_LINEAGE_GATE=off`
 
 ## Install
 
