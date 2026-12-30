@@ -107,6 +107,17 @@ RE_GIT_HEAD = re.compile(r"ref:\s*refs/|[0-9a-fA-F]{40}")
 RE_CONFIG_SKIP = re.compile(r"(?:[#;].*)?")
 RE_CONFIG_SECTION = re.compile(r'\[([A-Za-z0-9-]+)(?:[ \t]+"([^"\\]*)"|\.([A-Za-z0-9.-]+))?\]')
 RE_CONFIG_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)(?:[ \t]*=[ \t]*([A-Za-z0-9@%+=:,./~^*_-]*))?")
+# A simple value can still redirect a push, supply a refspec or run a program.
+# Accept only clone settings, identity, pull preferences and tool metadata.
+# Ignore subsections here, but retain them for remote lookup in _push_allowed.
+GIT_PUSH_CONFIG_KEYS = frozenset((
+    "core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates",
+    "core.ignorecase", "core.precomposeunicode", "core.symlinks",
+    "remote.url", "remote.fetch", "remote.gh-resolved",
+    "branch.remote", "branch.merge", "branch.rebase", "branch.gh-merge-base",
+    "branch.t3-merge-base", "branch.t3-merge-base-ref", "branch.vscode-merge-base",
+    "user.name", "user.email",
+))
 # File names the handoff may write at the ceiling: no git metadata name ends this way.
 HANDOFF_SUFFIXES = (".md", ".json")
 RE_SESSION = re.compile(r"^[\w.-]{1,128}$")  # same as read-budget-gate.py
@@ -521,7 +532,7 @@ def _repo_configs(d, push=False):
 
 def _config_values(texts):
     """{(section, subsection, key): [value, ...]} of git config texts, section and key
-    lowercased, or None if any line falls outside the subset accepted for push.
+    lowercased, or None if any line or key falls outside the subset accepted for push.
     A key without an equals sign has value None."""
     out = {}
     for text in texts:
@@ -545,7 +556,10 @@ def _config_values(texts):
             m = RE_CONFIG_KEY.fullmatch(line)
             if not m or sec is None:
                 return None
-            out.setdefault(sec + (m.group(1).lower(),), []).append(m.group(2))
+            key = m.group(1).lower()
+            if f"{sec[0]}.{key}" not in GIT_PUSH_CONFIG_KEYS:
+                return None
+            out.setdefault(sec + (key,), []).append(m.group(2))
     return out
 
 

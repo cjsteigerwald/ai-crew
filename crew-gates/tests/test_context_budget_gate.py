@@ -931,8 +931,7 @@ class TestHandoffAllowlist(Base):
         bare = bare_repo(os.path.join(self.td.name, "remote.git"))
         for config in (ORIGIN, f'[remote "origin"]\n\turl = {bare}\n',
                        ORIGIN + '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n'
-                       '[branch "dev"]\n\tremote = .\n[submodule]\n\trecurse = false\n'
-                       '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n'):
+                       '[branch "dev"]\n\tremote = .\n'):
             repo = git_repo(os.path.join(self.work, "ok"), config)
             for cmd in ("git push", "git push origin main", "git push -u origin topic",
                         "git push --no-recurse-submodules origin main:main"):
@@ -950,7 +949,7 @@ class TestHandoffAllowlist(Base):
             with self.subTest(text=text):
                 git_repo(self.work, ORIGIN + text + "\n")
                 self.denied("Bash", {"command": "git push origin HEAD:refs/heads/x"})
-        git_repo(self.work, ORIGIN + "[extensions]\n\tworktreeConfig = true\n")
+        git_repo(self.work)
         with open(os.path.join(self.work, ".git", "config.worktree"), "w") as fh:
             fh.write(f'[user][remote "origin"]\n\tpushurl = {mkt}\n')
         self.denied("Bash", {"command": "git push origin HEAD:refs/heads/x"})
@@ -970,18 +969,71 @@ class TestHandoffAllowlist(Base):
             with self.subTest(url=url):
                 git_repo(self.work, "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n"
                          "\tbare = false\n\tlogallrefupdates = true\n\tignorecase = true\n"
-                         "\tprecomposeunicode = true\n"
+                         "\tprecomposeunicode = true\n\tsymlinks = false\n"
                          f'[remote "origin"]\n\turl = {url}\n'
                          "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
-                         '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n'
-                         '[branch "feat/x"]\n\tvscode-merge-base = origin/main\n'
-                         "[extensions]\n\tworktreeConfig = true\n")
+                         '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n')
+                self.allowed("Bash", {"command": "git push"})
                 self.allowed("Bash", {"command": "git push origin HEAD:refs/heads/x"})
+
+    def test_git_push_allows_identity_and_branch_metadata(self):
+        git_repo(self.work, ORIGIN + "\tgh-resolved = base\n"
+                 "[user]\n\tname = A\n\temail = a@example.invalid\n"
+                 '[Branch "feat/x"]\n\tRebase = true\n\tvscode-merge-base = origin/main\n'
+                 "\tgh-merge-base = main\n\tt3-merge-base = abc\n\tt3-merge-base-ref = main\n")
+        self.allowed("Bash", {"command": "git push origin main"})
+
+    def test_git_push_preserves_quoted_remote_case_and_folds_dotted_names(self):
+        for header, name, other in (('[Remote "Origin"]', "Origin", "origin"),
+                                    ("[Remote.Origin]", "origin", "Origin")):
+            with self.subTest(header=header):
+                git_repo(self.work, header + "\n\tURL = https://example.invalid/r.git\n")
+                self.allowed("Bash", {"command": f"git push {name} main"})
+                self.denied("Bash", {"command": f"git push {other} main"})
+
+    def test_git_push_rejects_unlisted_config_keys_even_with_safe_values(self):
+        for entry in ('[url "https://example.invalid/"]\ninsteadOf = example:',
+                      '[URL "x"]\nPushInsteadOf = example:',
+                      '[remote "origin"]\npush = main:main', '[remote.o]\npush = main',
+                      '[remote "origin"]\nmirror = true', '[Remote "o"]\nMirror',
+                      '[remote "origin"]\npushurl = https://example.invalid/r.git',
+                      '[remote "origin"]\nreceivepack = git-receive-pack',
+                      '[remote "origin"]\nuploadpack = git-upload-pack',
+                      '[remote "origin"]\nvcs = git', '[remote "origin"]\nproxy = none',
+                      '[remote]\npushDefault = origin', '[branch "main"]\npushRemote = origin',
+                      '[core]\nhooksPath = hooks', '[Core]\nSSHCommand = ssh',
+                      '[core]\ngitProxy = none', '[core]\nfsmonitor = false',
+                      '[core]\naskPass = ask', '[core]\nworktree = .',
+                      '[include]\npath = extra', '[includeIf "gitdir:x"]\npath = extra',
+                      '[extensions]\nworktreeConfig = true', '[push]\ndefault = simple',
+                      '[submodule]\nrecurse = false', '[credential]\nhelper = store',
+                      '[http]\nsslVerify = true', '[protocol "file"]\nallow = never',
+                      '[core]\nunknown = true', '[unknown]\nurl = origin'):
+            with self.subTest(entry=entry):
+                git_repo(self.work, ORIGIN + entry + "\n")
+                self.denied("Bash", {"command": "git push"})
+                self.denied("Bash", {"command": "git push origin main"})
+
+    def test_git_push_checks_keys_in_common_and_linked_worktree_configs(self):
+        cmd = {"command": "git push origin main"}
+        for location in ("common", "linked"):
+            for name in ("config", "config.worktree"):
+                with self.subTest(location=location, name=name):
+                    root = os.path.join(self.work, location + "-" + name)
+                    common = git_repo(os.path.join(root, "common"))
+                    linked = git_repo(os.path.join(root, "linked"), "")
+                    with open(os.path.join(linked, ".git", "commondir"), "w") as fh:
+                        fh.write(os.path.join(common, ".git") + "\n")
+                    self.allowed("Bash", cmd, cwd=linked)
+                    with open(os.path.join(root, location, ".git", name), "a") as fh:
+                        fh.write('[Remote "origin"]\nMirror\n')
+                    self.denied("Bash", cmd, cwd=linked)
+                    self.allowed("Bash", {"command": "git status"}, cwd=linked)
 
     def test_git_push_allows_simple_config_lines(self):
         git_repo(self.work, "\ufeff \t# note\n\t; another note\n \t\n [remote.ORIGIN] \t\n"
                  "\turl\t= git@github.com:owner/repo.git \t\n[core]\n\tfilemode\n"
-                 "\tempty = \t\n\tother = @%+=:,./~^*_-\n")
+                 "[user]\n\tname = \t\n\temail = @%+=:,./~^*_-\n")
         self.allowed("Bash", {"command": "git push origin main"})
 
     def test_git_push_rejects_non_git_line_breaks_in_config(self):
@@ -1007,7 +1059,7 @@ class TestHandoffAllowlist(Base):
             repo = git_repo(os.path.join(self.work, f"continued{count}"))
             with open(os.path.join(repo, ".git", name), "w") as fh:
                 fh.write(ORIGIN + prefix + "\\" * count + "\n")
-                fh.write(f'[remote "other"]\n\tpushurl = {self.config}/repo\n')
+                fh.write(f'[remote "other"]\n\turl = {self.config}/repo\n')
             check("Bash", {"command": "git push origin HEAD:refs/heads/x"}, cwd=repo)
             self.allowed("Bash", {"command": "git status"}, cwd=repo)
 
