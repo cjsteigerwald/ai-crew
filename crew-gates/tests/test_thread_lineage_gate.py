@@ -36,7 +36,11 @@ class ThreadLineageGate(unittest.TestCase):
                 if tid not in threads:
                     print(f"Thread {{tid}} is no longer available.", file=sys.stderr)
                     sys.exit(1)
-                print(json.dumps({{"thread": {{"title": threads[tid]}}}}))
+                prompts = {self.threads!r} + ".prompts"
+                first = json.load(open(prompts)).get(tid) if os.path.exists(prompts) else None
+                msgs = [{{"role": "user", "text": first}}, {{"role": "assistant", "text": "ok"}}]
+                print(json.dumps({{"thread": {{"title": threads[tid]}},
+                                  "messages": msgs if first else []}}))
                 """))
         os.chmod(self.cli, 0o755)
 
@@ -98,11 +102,13 @@ class ThreadLineageGate(unittest.TestCase):
         self.assertIn("looks like a handoff", self.launch(PRED, "Cert rotation (CONTINUED)"))
         self.assertIn("looks like a handoff", self.launch(PRED, "Cert rotation (4)"))
         for msg in ("This is the continuation of thread X.", "Please continue cert-rotation now.",
-                    "Work handed off at the budget.", "Read the handoff first.",
-                    "Context:\n  Resume: step 3"):
+                    "Work handed off at the budget.", "Context:\n  Resume: step 3"):
             self.assertIn("looks like a handoff", self.launch(PRED, "Next", msg=msg), msg)
+        # The bare word "handoff" is not a handoff on its own.
+        self.assertIsNone(self.launch(PRED, "Notes", msg="write a handoff note"))
         # An id on the line after "predecessor-thread:" is not a marker.
-        reason = self.launch(PRED, "Next", msg="predecessor-thread:\nmcp:launch:pred\nhandoff")
+        reason = self.launch(PRED, "Next",
+                             msg="predecessor-thread:\nmcp:launch:pred\nhanded off")
         self.assertIn("looks like a handoff", reason)
 
     def test_untitled_thread_cannot_hand_off(self):
@@ -164,7 +170,30 @@ class ThreadLineageGate(unittest.TestCase):
         # Once T3 reports it gone, work proceeds and the marker is cleared.
         self.set_threads({CONT: "Delete SPN secrets (1)"})
         self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
-        self.assertEqual(os.listdir(os.path.join(self.tmp, "crew-gates", "predecessors")), [])
+        left = os.listdir(os.path.join(self.tmp, "crew-gates", "predecessors"))
+        self.assertEqual([n for n in left if not n.endswith(".done")], [])
+
+    def test_first_prompt_marks_a_continuation_before_the_parent_records_it(self):
+        # The parent's PostToolUse has not run yet: no marker file, only the line in the
+        # continuation's first prompt.
+        self.set_threads({PRED: "Cert rotation", CONT: "Cert rotation (1)"})
+        with open(self.threads + ".prompts", "w") as f:
+            json.dump({CONT: f"Continue the work.\npredecessor-thread: {PRED}\nDo A."}, f)
+        self.assertIn(f"continues {PRED}", self.tool(CONT, "Edit", file_path="/x"))
+        self.assertIsNone(self.tool(CONT, "Bash", command=f"/p/bin/t3-delete-thread {PRED}"))
+        self.set_threads({CONT: "Cert rotation (1)"})
+        self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
+        # Done is remembered: the parent's late record does not shut the gate again.
+        self.set_threads({PRED: "Cert rotation", CONT: "Cert rotation (1)"})
+        self.launch(PRED, "Cert rotation (1)", marker=PRED, event="PostToolUse",
+                    response=json.dumps({"threadId": CONT}))
+        self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
+
+    def test_thread_without_predecessor_is_read_once(self):
+        self.set_threads({PRED: "Cert rotation"})
+        self.assertIsNone(self.tool(PRED, "Edit", file_path="/x"))
+        os.remove(self.cli)  # a second lookup would now fail and deny
+        self.assertIsNone(self.tool(PRED, "Edit", file_path="/x"))
 
     def test_t3_errors_block_with_reason(self):
         os.remove(self.cli)

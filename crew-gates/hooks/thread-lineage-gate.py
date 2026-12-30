@@ -7,13 +7,15 @@ PreToolUse  t3_thread_launch: a launch whose prompt carries the line
             the title is this thread's base name plus " (N+1)" (a plain title is N=0).
             A launch without that line is denied when it still looks like a handoff:
             a title ending in " (N)" or "(continued)", or continuation wording in the
-            prompt ("continuation of", "continue <slug>", "handed off", "handoff", or
-            a line starting "Resume:").
+            prompt ("continuation of", "continue <slug>", "handed off", or a line
+            starting "Resume:").
 PostToolUse t3_thread_launch: for a handoff, write a marker mapping the new thread id
             to its predecessor.
-PreToolUse  any tool: in a thread with a marker, deny every tool except reading,
-            settling and deleting the predecessor until `t3 thread show` reports it
-            gone, then remove the marker.
+PreToolUse  any tool: with no marker yet, read this thread's first prompt once for the
+            `predecessor-thread:` line and write the marker from it (the parent's
+            PostToolUse can land after the child's first call). In a thread with a
+            marker, deny every tool except reading, settling and deleting the
+            predecessor until `t3 thread show` reports it gone; then mark it done.
 Does nothing outside T3 (no T3CODE_THREAD_ID). Off switch: CLAUDE_THREAD_LINEAGE_GATE=off.
 """
 import hashlib
@@ -31,11 +33,12 @@ NUM_RE = re.compile(r"^(.*?) \((\d+)\)$")
 # A launch without the marker that still reads like a handoff is denied.
 LOOKS_HANDOFF_TITLE = re.compile(r" \(\d+\)\s*$|\(continued\)\s*$", re.I)
 LOOKS_HANDOFF_PROMPT = re.compile(r"continuation of|\bcontinue [a-z0-9]+(?:-[a-z0-9]+)+\b"
-                                  r"|handed off|handoff|^[ \t]*Resume:", re.I | re.M)
+                                  r"|handed off|^[ \t]*Resume:", re.I | re.M)
 ORGANIZE = T3 + "t3_thread_organize"
 READ_ONLY = {T3 + n for n in ("t3_thread_read", "t3_thread_wait", "t3_thread_list",
                               "task_status")} | {"ToolSearch"}
 GONE_RE = re.compile(r"^Thread .* is no longer available", re.M)
+ALL_MESSAGES = 1000000
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
                      "crew-gates", "predecessors")
 
@@ -54,18 +57,34 @@ def marker_path(tid):
     return os.path.join(STATE, hashlib.sha256(tid.encode()).hexdigest())
 
 
-def t3_show(tid):
-    """The thread dict, or None when T3 no longer has it. Raises RuntimeError otherwise."""
+def t3_json(tid, messages=1):
+    """`t3 thread show --json` output, or None when T3 no longer has the thread.
+    Raises RuntimeError otherwise."""
     cli = os.environ.get("T3CODE_CLI_PATH") or "t3"
-    r = subprocess.run([cli, "thread", "show", tid, "--json", "--messages", "1"],
-                       capture_output=True, text=True, timeout=15)
+    r = subprocess.run([cli, "thread", "show", tid, "--json", "--messages", str(messages)],
+                       capture_output=True, text=True, timeout=30)
     if r.returncode != 0:
         # A deleted thread prints "Thread <id> is no longer available." on stderr and
         # exits nonzero; any other failure is an error, not a deletion.
         if GONE_RE.search(r.stderr or ""):
             return None
         raise RuntimeError(f"`t3 thread show {tid}` failed: {(r.stderr or '').strip()[:200]}")
-    return json.loads(r.stdout)["thread"]
+    return json.loads(r.stdout)
+
+
+def t3_show(tid):
+    """The thread dict, or None when T3 no longer has it."""
+    d = t3_json(tid)
+    return d["thread"] if d else None
+
+
+def first_prompt_predecessor(self_id):
+    """The `predecessor-thread:` id in this thread's first user message, or None.
+    Messages come oldest first, so ask for all of them and take the first user one."""
+    d = t3_json(self_id, messages=ALL_MESSAGES) or {}
+    first = next((m for m in d.get("messages") or [] if m.get("role") == "user"), None)
+    m = MARK_RE.search(str((first or {}).get("text") or ""))
+    return m.group(1) if m and m.group(1) != self_id else None
 
 
 def deny(reason):
@@ -150,10 +169,22 @@ def finishing_command(cmd, pred):
 
 def check_continuation(self_id, tool, tool_input):
     path = marker_path(self_id)
-    if not os.path.exists(path):
+    done = path + ".done"  # this thread has no live predecessor: never look again
+    if os.path.exists(done):
         return
+    os.makedirs(STATE, exist_ok=True)
+    if not os.path.exists(path):
+        # The parent writes the marker in its PostToolUse, which can land after this
+        # thread's first tool call, so the first prompt is read here too.
+        pred = first_prompt_predecessor(self_id)
+        if not pred:
+            open(done, "w").close()
+            return
+        with open(path, "w") as f:
+            f.write(pred)
     pred = open(path).read().strip()
     if t3_show(pred) is None:
+        open(done, "w").close()
         os.remove(path)
         return
     if tool in READ_ONLY:

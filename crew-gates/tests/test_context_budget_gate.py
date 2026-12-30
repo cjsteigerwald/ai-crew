@@ -540,6 +540,18 @@ class TestHandoffAllowlist(Base):
                     "sqlite3 -readonly -cmd '.system id' db"):
             self.denied("Bash", {"command": cmd})
 
+    def test_bash_delete_predecessor_thread(self):
+        # A handoff continuation must delete its predecessor first, even at the ceiling.
+        for cmd in ("t3-delete-thread mcp:launch:0016fd", "/p/bin/t3-delete-thread mcp:7e70-a1",
+                    "~/.claude/plugins/cache/x/bin/t3-delete-thread 'mcp:launch:ab%3A1'"):
+            self.allowed("Bash", {"command": cmd})
+        for cmd in ("t3-delete-thread mcp:a; rm -rf x", "t3-delete-thread mcp:a && make",
+                    "t3-delete-thread mcp:a mcp:b", "t3-delete-thread --allow-unsettled mcp:a",
+                    "t3-delete-thread", "t3-delete-thread '-rf'", "t3-delete-thread ../x",
+                    "t3-delete-thread $(id)", "t3-delete-thread mcp:a > /tmp/o",
+                    "t3-delete-threadx mcp:a", "t3 thread delete mcp:a"):
+            self.denied("Bash", {"command": cmd})
+
     def test_bash_git_argument_escapes(self):
         for cmd in ("git diff --output /tmp/x", "git diff --output=/tmp/x",
                     "git log --outp=/tmp/x", "git log -p --output=x",
