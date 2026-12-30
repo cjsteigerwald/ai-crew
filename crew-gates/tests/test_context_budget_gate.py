@@ -499,7 +499,7 @@ class TestHandoffAllowlist(Base):
     def test_bash_handoff_commands(self):
         for cmd in (":", "  :  ", "git status", "git diff --stat", "git log --oneline -3",
                     "git add -A", "git commit -m 'wip; handoff && more'", "git push -u origin b",
-                    "git stash", "git -C /repo status", "git log --oneline --format=%h",
+                    "git -C /repo status", "git log --oneline --format=%h",
                     "git commit -m 'issue #12 fixed'", "git push origin b",
                     "git push --set-upstream origin b", "git diff --stat --cached"):
             self.allowed("Bash", {"command": cmd})
@@ -535,24 +535,28 @@ class TestHandoffAllowlist(Base):
                     "git diff {--output=X,}", "git push {--force,} origin main",
                     "git diff ?-output=X", "git diff *", "git log [-]-output=X",
                     "git -C $HOME status", "git -C {/a,/b} status", "git diff ?-output",
-                    "git log -m '{--output=X,}'", "git commit -a ${IFS}--output=X",
-                    "git stash list -m '--output=/tmp/q'"):
+                    "git log -m '{--output=X,}'", "git commit -a ${IFS}--output=X"):
             self.denied("Bash", {"command": cmd})
-        # stash list/show hand -m to log/diff, where it takes no value.
-        for sub in ("stash list", "stash show", "stash push", "stash save", "stash drop",
-                    "stash", "commit"):
-            for arg in ("-m --output=X", "--message=--output=X", "-m=--output=X"):
-                self.denied("Bash", {"command": f"git {sub} {arg}"})
-        self.denied("Bash", {"command": "git stash save 'two words'"})
-        for cmd in ("git stash -m 'wip'", "git stash save 'wip'", "git stash save -m 'wip a'",
-                    "git stash -u -m 'wip a'", "git stash list -m",
-                    "git commit -m 'fix: a message with spaces'",
+        for arg in ("-m --output=X", "--message=--output=X", "-m=--output=X"):
+            self.denied("Bash", {"command": f"git commit {arg}"})
+        for cmd in ("git commit -m 'fix: a message with spaces'",
                     "git commit -am 'fix: a message with spaces'",
                     "git commit --message 'fix: a message with spaces'",
                     "git commit --message='fix: a message with spaces'",
-                    "git stash push -m 'handoff wip'", "git log --format=%h@%an -1",
+                    "git log --format=%h@%an -1",
                     "git -C ~/repo diff HEAD~1 -- a/b.py"):
             self.allowed("Bash", {"command": cmd})
+
+    def test_bash_git_stash_is_denied_in_every_form(self):
+        # stash rewrites work-tree files; ~/.claude/CLAUDE.md can be a symlink to one.
+        self.allowed("Bash", {"command": "git status"})
+        for cmd in ("git stash", "git stash -u", "git stash -m 'wip'", "git stash push",
+                    "git stash push -m 'wip a'", "git stash save 'wip'", "git stash pop",
+                    "git stash pop 1", "git stash apply", "git stash drop",
+                    "git stash list", "git stash show -p", "git stash branch b",
+                    "git stash clear", "git stash create", "git stash store abc",
+                    "git -C /repo stash pop", "git -C ~/repo stash apply"):
+            self.denied("Bash", {"command": cmd})
 
     def test_bash_git_push_that_deletes_or_overwrites_remote_refs(self):
         for cmd in ("git push --mirror origin", "git push --mir origin",
@@ -600,7 +604,7 @@ class TestHandoffAllowlist(Base):
         hub = os.path.join(self.home, "vault", "hub.py")
         env = {"CLAUDE_CONTEXT_BUDGET_SCRIPTS": hub}
         for cmd in ("git commit -m 'fix(crew-gates): wip handoff; with semicolon'",
-                    "git stash push -m 'wip a'", "git commit -m '$(rm -rf x)'",
+                    "git commit -m '$(rm -rf x)'",
                     "git commit -m 'a `id` b'", "git commit -m 'pick {a,b} *'",
                     "git commit --message='$HOME'",
                     "git -C ~/repo diff HEAD~1 -- a/b.py", "git -C ~/repo status",
@@ -629,7 +633,7 @@ class TestHandoffAllowlist(Base):
                     "git commit -m '$(id) `id` ${IFS} {a,b} * ? [x] ! # \\ \" ~'",
                     "git -C ~/repo diff HEAD~1 'HEAD^' -- a/b.py", "git -C ~ log --format=%h@%an",
                     "git push 'main^0' main~1 main~zz a~b~c origin", "git log 'a==b' x'=:='y",
-                    "git stash push -m 'wip a'", "git commit --message='two  spaces'",
+                    "git commit --message='two  spaces'",
                     f"python3 -I {hub} plain-arg 'quoted arg with spaces' x'y z'w",
                     "  git   status  ", "git log a=b c:d e,f +g %h"):
             words = gate.shell_words(cmd)
@@ -761,17 +765,17 @@ class TestHandoffAllowlist(Base):
                   os.path.join(personal, ".git"), os.path.join(self.home, "notes")):
             os.makedirs(d)
         for cmd, cwd in (("git -C ~/.claude add settings.json", self.work),
-                         (f"git -C {self.config} stash", self.work),
-                         ("git stash", self.config),
-                         (f"git -C {self.config} stash pop", self.work),
+                         (f"git -C {self.config} add -A", self.work),
+                         ("git add -A", self.config),
+                         (f"git -C {self.config} diff", self.work),
                          (f"git -C {self.config} commit -am x", self.work),
-                         (f"git -C {mkt} stash", self.work),
+                         (f"git -C {mkt} add -A", self.work),
                          ("git commit --allow-empty -m x", personal),
                          ("git -C ~ status", self.work)):
             self.denied("Bash", {"command": cmd}, cwd=cwd)
         # A repo whose work tree holds a config entry ($HOME as a dotfiles repo).
         os.makedirs(os.path.join(self.home, ".git"))
-        self.denied("Bash", {"command": "git stash"}, cwd=os.path.join(self.home, "notes"))
+        self.denied("Bash", {"command": "git add -A"}, cwd=os.path.join(self.home, "notes"))
         # A repo outside config whose git metadata leads into config or cannot be judged.
         cases = {"gitfile": ("file", f"gitdir: {self.config}/x.git\n"),
                  "worktree": ("config", f"[core]\n\tworktree = {self.config}\n"),
@@ -791,13 +795,13 @@ class TestHandoffAllowlist(Base):
                 else:
                     with open(p, "w") as fh:
                         fh.write(text)
-            self.denied("Bash", {"command": "git stash"}, cwd=repo)
+            self.denied("Bash", {"command": "git add -A"}, cwd=repo)
         # A plain repo outside config still runs git.
         repo = os.path.join(self.work, "plain")
         os.makedirs(os.path.join(repo, ".git"))
         with open(os.path.join(repo, ".git", "config"), "w") as fh:
             fh.write("[core]\n\tbare = false\n")
-        for cmd in ("git stash", "git commit -m 'handoff'", "git push origin b"):
+        for cmd in ("git add -A", "git commit -m 'handoff'", "git push origin b"):
             self.allowed("Bash", {"command": cmd}, cwd=repo)
         self.allowed("Bash", {"command": f"git -C {repo} status"},
                      cwd=os.path.join(self.home, "notes"))

@@ -582,7 +582,7 @@ prefixes match:
   with `.` once symlinks are resolved and no `.git` component anywhere, as written or
   resolved (so no git metadata such as `HEAD`, `config`, `objects/` or a `.git` file can
   be planted, and no symlink inside the dir leads out of it); and Bash that is `:`, one
-  simple `git status|diff|log|add|commit|push|stash` (also `git -C <dir> ...`), or
+  simple `git status|diff|log|add|commit|push` (also `git -C <dir> ...`), or
   `python3 -I <script> <args>` for a script listed in `CLAUDE_CONTEXT_BUDGET_SCRIPTS`,
   written as the exact normalized absolute path or `~/...`. Every one of these dirs,
   memory dirs included, is ignored when, with symlinks resolved, it is, holds or lies in
@@ -635,13 +635,13 @@ prefixes match:
   when the payload's `cwd`, or the `-C <dir>` joined to that `cwd` (an absolute `<dir>`
   replaces it), is or lies in a memory dir or one of the write dirs above, by the same
   file-identity match (so through a symlink or a case variant too). Every git word must
-  match `[\w@%+=:,./~^-]+`, except a message on `commit`, `stash push`, `stash save` or a
-  bare `git stash` whose next word is an option or absent (the word after `-m`, `-<flags>m`
+  match `[\w@%+=:,./~^-]+`, except a `commit` message (the word after `-m`, `-<flags>m`
   or `--message`, or a `--message=` word). A message may hold any single-quoted text,
-  which reaches git as written, but must not itself be a denied argument. `stash list`
-  and `stash show` get no exception: git passes their `-m` to `log` and `diff`, where
-  it takes no value. Git is denied `--output`, `--exec`, `--upload-pack`,
-  `--receive-pack`, `--config-env` and any abbreviation of them, any short option
+  which reaches git as written, but must not itself be a denied argument. `git stash`
+  is denied in every form: it rewrites work-tree files, and a config entry can be a
+  symlink to one (`~/.claude/CLAUDE.md` linked into a repo). Git is denied `--output`,
+  `--exec`, `--upload-pack`, `--receive-pack`, `--config-env` and any abbreviation of
+  them, any short option
   cluster with `c`, and on push `-f`, `-d` (also in a cluster), `--force`,
   `--force-with-lease`, `--mirror`, `--delete`, `--prune` (and their abbreviations), a
   `+<refspec>` and a `:<refspec>`; a denied option attached as a value

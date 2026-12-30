@@ -71,7 +71,8 @@ T3_TOOLS = frozenset(("t3_thread_launch", "t3_thread_update", "t3_thread_configu
                       "t3_thread_list", "t3_thread_wait", "send_to_user",
                       "task_status", "task_cancel"))
 WRITE_TOOLS = frozenset(("Write", "Edit", "MultiEdit"))
-GIT_SUBCOMMANDS = frozenset(("status", "diff", "log", "add", "commit", "push", "stash"))
+# No stash: it rewrites work-tree files, and a config entry can be a symlink to one.
+GIT_SUBCOMMANDS = frozenset(("status", "diff", "log", "add", "commit", "push"))
 # Long options that write files, run programs or force a push. git accepts any unique
 # prefix of a long option, so a word that abbreviates one of these is rejected too.
 GIT_DENIED_LONG = ("output", "exec", "upload-pack", "receive-pack", "config-env",
@@ -86,7 +87,7 @@ GIT_PUSH_DENIED_LONG = ("mirror", "delete", "prune")
 # file name in the directory.
 UNQUOTED_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
                            "0123456789_@%+=:,./~-")
-# Every git word but a commit or stash message keeps to the option, ref and path alphabet.
+# Every git word but a commit message keeps to the option, ref and path alphabet.
 RE_GIT_WORD = re.compile(r"^[\w@%+=:,./~^-]+$")
 RE_MESSAGE_FLAG = re.compile(r"^(-[A-Za-z]*m|--message)$")
 # A repo config line that can put the work tree somewhere else: core.worktree, or an
@@ -579,7 +580,7 @@ def shell_words(cmd):
 
 def _bash_allowed(cmd, cwd):
     """`:` alone, or ONE simple command whose words shell_words() reads: git
-    status/diff/log/add/commit/push/stash (optionally `git -C <dir> ...`), run outside
+    status/diff/log/add/commit/push (optionally `git -C <dir> ...`), run outside
     every memory dir and write root and where it cannot reach a config entry
     (_git_reaches_config), with no file-writing, program-running, config or
     remote-ref-overwriting argument (_git_words_denied), or `python3 -I <script listed
@@ -608,11 +609,7 @@ def _bash_allowed(cmd, cwd):
     gitcwd = os.path.join(cwd, gitdir)
     if _in_write_root(cwd) or _in_write_root(gitcwd) or _git_reaches_config(gitcwd):
         return False
-    # -m takes a message on commit and stash push/save, and on a bare `git stash [-<opt>]`,
-    # which git runs as push. stash list/show hand -m to log/diff, where it takes none.
-    message_ok = rest[0] == "commit" or (rest[0] == "stash" and (
-        len(rest) == 1 or rest[1] in ("push", "save") or rest[1].startswith("-")))
-    return not _git_words_denied(rest, message_ok)
+    return not _git_words_denied(rest, message_ok=rest[0] == "commit")
 
 
 def handoff_allowed(tool, tool_input, cwd):
@@ -643,7 +640,7 @@ def deny_reason(ctx, model, ceiling):
     return (f"BLOCKED by {GATE}: context {ctx:,} tokens is at or past the {ceiling:,} "
             f"ceiling for {model or 'an unknown model'}. Only handoff tools run now: "
             f"Read/Grep/Glob/Skill, .md/.json memory and handoff writes, git status/diff/"
-            f"log/add/commit/push/stash outside those dirs and config, scripts listed in "
+            f"log/add/commit/push outside those dirs and config, scripts listed in "
             f"{SCRIPTS_ENV}, and T3 thread tools. "
             f"Hand off now; this looks like {SESSION_NAMES[kind]}. {paths} "
             f"Off switch: relaunch with {OFF_ENV}=off.")

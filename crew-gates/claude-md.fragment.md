@@ -83,7 +83,7 @@ continuation; in a T3 `delegate_task` child, put the handoff in the final reply 
 in a terminal session, write the handoff file and tell the user to start a new session
 from it. At the ceiling every tool is denied except reads, `Skill`, `.md`/`.json`
 memory/handoff writes (plus dirs in `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS`; no hidden or
-`.git` path component), simple git status/diff/log/add/commit/push/stash run outside
+`.git` path component), simple git status/diff/log/add/commit/push run outside
 those dirs (no force, delete, mirror or prune push), `python3 -I` on a script in
 `CLAUDE_CONTEXT_BUDGET_SCRIPTS`, and the T3 thread tools; read-budget-gate stops
 budgeting reads there. The Bash command may hold only plain words
