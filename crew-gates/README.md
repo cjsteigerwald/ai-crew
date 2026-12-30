@@ -663,8 +663,8 @@ prefixes match:
   appended, neither reaches a config entry as above nor lies in a write dir. A relative
   path, a value with a quote, backslash or comment, or `submodule.recurse` or
   `push.recurseSubmodules` set to push submodules denies the push. The gate also denies
-  pushes if repo config has a line continuation or the git dir or common dir has a
-  nonempty `remotes/` or `branches/` directory.
+  pushes if repo config contains a line continuation or a line break other than LF or
+  CRLF, or if the git dir or common dir has a nonempty `remotes/` or `branches/` directory.
 
 Recovery depends on the session, read from `T3CODE_THREAD_ID`. The warning names the
 one path that fits; the deny message lists all three, the fitting one first:

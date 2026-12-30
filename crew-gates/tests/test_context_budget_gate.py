@@ -938,6 +938,19 @@ class TestHandoffAllowlist(Base):
                         "git push --no-recurse-submodules origin main:main"):
                 self.allowed("Bash", {"command": cmd}, cwd=repo)
 
+    def test_git_push_rejects_non_git_line_breaks_in_config(self):
+        # P478-P483: git keeps the decoy header in the comment, so pushurl belongs to origin.
+        mkt = os.path.join(self.config, "plugins", "marketplaces", "m")
+        for sep in ("\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):
+            with self.subTest(sep=sep):
+                config = ORIGIN + f'# note{sep}[remote "decoy"]\n\tpushurl = {mkt}\n'
+                repo = git_repo(os.path.join(self.work, "comment"), config)
+                self.denied("Bash", {"command": "git push origin HEAD:refs/heads/pwncm"}, cwd=repo)
+
+    def test_git_push_allows_crlf_config(self):
+        repo = git_repo(os.path.join(self.work, "crlf"), ORIGIN.replace("\n", "\r\n"))
+        self.allowed("Bash", {"command": "git push origin main"}, cwd=repo)
+
     def test_git_push_rejects_continued_config_lines(self):
         # A continuation makes the next section header part of the previous value.
         for name, count in (("config", 1), ("config.worktree", 3), ("config", 2)):

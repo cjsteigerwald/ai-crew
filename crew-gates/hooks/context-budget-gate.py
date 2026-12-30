@@ -432,7 +432,7 @@ def _touches_config(path):
                for c in _config_entries())
 
 
-def _git_file(path):
+def _git_file(path, *, newline=None):
     """The text of a git metadata file: "" when it does not exist, None when it is not a
     regular file of at most 1 MiB (a FIFO would block the hook) or cannot be read."""
     try:
@@ -444,7 +444,7 @@ def _git_file(path):
     if not stat.S_ISREG(st.st_mode) or st.st_size > 1 << 20:
         return None
     try:
-        with open(path, "r", errors="replace") as fh:
+        with open(path, "r", errors="replace", newline=newline) as fh:
             return fh.read()
     except OSError:
         return None
@@ -505,7 +505,7 @@ def _repo_configs(d, push=False):
                     os.path.isdir(os.path.join(gitdirs[-1], n)) for n in ("objects", "refs")):
                 return None
             paths += gitdirs
-            for text in (_git_file(os.path.join(g, n))
+            for text in (_git_file(os.path.join(g, n), newline="")
                          for g in gitdirs for n in ("config", "config.worktree")):
                 if text is None or RE_GIT_CONFIG_MOVES.search(text):
                     return None
@@ -520,13 +520,18 @@ def _repo_configs(d, push=False):
 
 def _config_values(texts):
     """{(section, subsection, key): [value, ...]} of git config texts, section and key
-    lowercased, or None if a continuation can hide a section. A value git would
-    unquote, unescape or cut at a comment (it holds `"`, `\\`, `#` or `;`), and a key
-    with no `=`, is None: the caller denies it."""
+    lowercased, or None if a continuation or ambiguous line break can hide a section.
+    A value git would unquote, unescape or cut at a comment (it holds `"`, `\\`, `#` or `;`),
+    and a key with no `=`, is None: the caller denies it."""
     out = {}
     for text in texts:
+        # Only LF ends a git config comment. Other splitlines() separators can
+        # make a commented-out section look active and hide a pushurl.
+        text = text.replace("\r\n", "\n")
+        if re.search(r"[\r\v\f\x1c-\x1e\x85\u2028\u2029]", text):
+            return None
         sec = None
-        for line in text.lstrip("\ufeff\ufffd").splitlines():  # git skips a BOM
+        for line in text.lstrip("\ufeff\ufffd").split("\n"):  # git skips a BOM
             if (len(line) - len(line.rstrip("\\"))) % 2:
                 return None
             line = line.strip()
