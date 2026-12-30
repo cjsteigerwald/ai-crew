@@ -11,12 +11,16 @@ PreToolUse  t3_thread_launch: a launch whose prompt carries the line
             starting "Resume:"). Each create_threads item gets the same checks.
 PostToolUse t3_thread_launch: for a handoff, write a marker mapping the new thread id
             to its predecessor.
+            The marker overrides an earlier "no predecessor" (done) decision.
 PreToolUse  any tool: with no marker yet, read this thread's first prompt once for the
             `predecessor-thread:` line and write the marker from it (the parent's
             PostToolUse can land after the child's first call); the line counts only
-            when this thread's title is the predecessor's title plus " (N+1)". In a thread with a
-            marker, deny every tool except reading, settling and deleting the
-            predecessor until `t3 thread show` reports it gone; then mark it done.
+            when this thread's title is the predecessor's title plus " (N+1)". While T3
+            shows no first message yet, deny side-effecting tools with a retry reason;
+            after UNKNOWN_MAX_CHECKS checks or UNKNOWN_MAX_SECONDS, fail open with a
+            stderr line. In a thread with a marker, deny every tool except reading,
+            settling and deleting the predecessor until `t3 thread show` reports it
+            gone; then mark it done.
 Does nothing outside T3 (no T3CODE_THREAD_ID). Off switch: CLAUDE_THREAD_LINEAGE_GATE=off.
 """
 import contextlib
@@ -27,10 +31,15 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 T3 = "mcp__t3-code__"
 LAUNCH = T3 + "t3_thread_launch"
 CREATE_THREADS = T3 + "create_threads"
+# Held while T3 shows no first message yet: file writes, the shell and launches.
+SIDE_EFFECTS = {"Edit", "Write", "NotebookEdit", "Bash", LAUNCH, CREATE_THREADS}
+UNKNOWN_MAX_CHECKS = 5
+UNKNOWN_MAX_SECONDS = 60
 MARK_RE = re.compile(r"^[ \t]*predecessor-thread:[ \t]*(\S+)[ \t]*$", re.M)
 NUM_RE = re.compile(r"^(.*?) \((\d+)\)$")
 # A launch without the marker that still reads like a handoff is denied.
@@ -160,12 +169,20 @@ def record_launch(self_id, payload):
     walk(payload.get("tool_response"))
     if found:
         os.makedirs(STATE, exist_ok=True)
-        with open(marker_path(found[0]), "w") as f:
+        path = marker_path(found[0])
+        with open(path, "w") as f:
             f.write(self_id)
+        # The child may already have decided "no predecessor" (a title read before T3
+        # had it, or the unknown-history cap); the parent's record overrides that. If the
+        # predecessor is gone by then, the child's next call writes done again.
+        for stale in (path + ".done", path + ".unknown"):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(stale)
 
 
 def finishing_command(cmd, pred):
-    """True only for `<dir>/t3-delete-thread [--json] PRED` or `t3 thread show <id> ...`."""
+    """True only for `<dir>/t3-delete-thread [--json] PRED` or `t3 thread show <id> ...`.
+    With pred None only the show form passes."""
     if any(c in cmd for c in ";&|`$()<>\n"):
         return False
     try:
@@ -175,9 +192,40 @@ def finishing_command(cmd, pred):
     if not words:
         return False
     if os.path.basename(words[0]) == "t3-delete-thread":
-        return words[1:] in ([pred], ["--json", pred])
+        return pred is not None and words[1:] in ([pred], ["--json", pred])
     t3_clis = {"t3", os.environ.get("T3CODE_CLI_PATH") or "t3"}
     return words[0] in t3_clis and words[1:3] == ["thread", "show"] and len(words) >= 4
+
+
+def unknown_lineage(path, done, tool, tool_input):
+    """T3 shows no first message yet, so this thread may still be a continuation. Hold
+    side-effecting tools with a retry deny. After UNKNOWN_MAX_CHECKS checks or
+    UNKNOWN_MAX_SECONDS, fail open (write done, log to stderr) so a thread whose history
+    never shows up is not stuck; a later parent record still overrides that."""
+    unknown = path + ".unknown"
+    now = time.time()
+    try:
+        with open(unknown) as f:
+            first, count = json.load(f)
+    except (FileNotFoundError, ValueError, TypeError):
+        first, count = now, 0
+    count += 1
+    if count > UNKNOWN_MAX_CHECKS or now - first >= UNKNOWN_MAX_SECONDS:
+        print(f"thread-lineage-gate: no first message visible after {count} checks and "
+              f"{int(now - first)}s; failing open for this thread", file=sys.stderr)
+        open(done, "w").close()
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(unknown)
+        return
+    with open(unknown, "w") as f:
+        json.dump([first, count], f)
+    if tool not in SIDE_EFFECTS:
+        return
+    if tool == "Bash" and finishing_command(str(tool_input.get("command") or ""), None):
+        return
+    deny("BLOCKED by thread-lineage-gate: T3 does not show this thread's first message "
+         "yet, so the gate cannot tell whether this thread continues another one. Retry "
+         "this call in a moment; read-only tools work meanwhile.")
 
 
 def check_continuation(self_id, tool, tool_input):
@@ -191,7 +239,10 @@ def check_continuation(self_id, tool, tool_input):
         # thread's first tool call, so the first prompt is read here too.
         pred = first_prompt_predecessor(self_id)
         if pred is None:
-            return  # no first message visible yet: decide on a later call
+            unknown_lineage(path, done, tool, tool_input)
+            return
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path + ".unknown")
         if not pred:
             open(done, "w").close()
             return
@@ -214,12 +265,15 @@ def check_continuation(self_id, tool, tool_input):
     if tool == "Bash" and finishing_command(str(tool_input.get("command") or ""), pred):
         return
     deny(f"BLOCKED by thread-lineage-gate: this thread continues {pred}, which still exists. "
-         f"Delete it before any other work, whatever the brief's scope says: settle it "
-         f"(t3_thread_organize action settle, threadId {pred}), wait until it is idle "
-         f"(t3_thread_wait), then run `t3-delete-thread {pred}` from the dev-workflow "
-         f"plugin's bin/. If t3-delete-thread refuses it and waiting does not help, ask "
-         f"the owner to delete {pred}, or to relaunch this thread with "
-         f"CLAUDE_THREAD_LINEAGE_GATE=off.")
+         f"Delete it before any other work, whatever the brief's scope says. Only these "
+         f"calls work until it is gone; skills and file reads are blocked, so do not load "
+         f"a skill for this. 1) t3_thread_wait threadId {pred}, repeated until it is idle. "
+         f"2) t3_thread_organize action settle, threadId {pred}. "
+         f"3) Bash: `<dev-workflow plugin>/bin/t3-delete-thread {pred}` (the newest "
+         f"installed version dir under ~/.claude/plugins/cache/*/dev-workflow/). "
+         f"4) Confirm it is gone: t3_thread_read threadId {pred} returns thread_not_found. "
+         f"If t3-delete-thread refuses it and waiting does not help, ask the owner to "
+         f"delete {pred}, or to relaunch this thread with CLAUDE_THREAD_LINEAGE_GATE=off.")
 
 
 def main():

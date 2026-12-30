@@ -208,7 +208,8 @@ if [ -x "$SCRUB" ] || [ -f "$SCRUB" ]; then
   echo "== scrub-check =="
   bash "$SCRUB" "$HERE/.."
   rc=$?
-  [ "$rc" = 0 ] || fail=1
+  # scrub-check prints nothing on a clean tree, so say so.
+  if [ "$rc" = 0 ]; then echo "scrub-check: ok"; else echo "scrub-check: FAILED (exit $rc)"; fail=1; fi
 else
   echo "scrub-check: not present, skipped"
 fi

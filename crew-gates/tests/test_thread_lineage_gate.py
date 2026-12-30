@@ -4,12 +4,14 @@ nothing but delete its predecessor until the predecessor is gone.
 Runs the hook the way Claude Code does (JSON on stdin) against a fake `t3` CLI whose
 threads live in a JSON file. A missing thread answers like the real CLI does for a
 deleted one: "Thread <id> is no longer available." and exit 1."""
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "hooks",
@@ -37,7 +39,9 @@ class ThreadLineageGate(unittest.TestCase):
                     print(f"Thread {{tid}} is no longer available.", file=sys.stderr)
                     sys.exit(1)
                 prompts = {self.threads!r} + ".prompts"
-                first = json.load(open(prompts)).get(tid) if os.path.exists(prompts) else None
+                # A thread's first message; null in the prompts file means none yet.
+                first = (json.load(open(prompts)) if os.path.exists(prompts) else {{}}).get(
+                    tid, "Start the work.")
                 msgs = [{{"role": "user", "text": first}}, {{"role": "assistant", "text": "ok"}}]
                 print(json.dumps({{"thread": {{"title": threads[tid]}},
                                   "messages": msgs if first else []}}))
@@ -54,6 +58,7 @@ class ThreadLineageGate(unittest.TestCase):
         r = subprocess.run([sys.executable, HOOK], input=json.dumps(payload),
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.stderr = r.stderr
         if not r.stdout.strip():
             return None
         # Exactly one JSON object: a second decision on stdout may be ignored.
@@ -162,6 +167,15 @@ class ThreadLineageGate(unittest.TestCase):
                           ("mcp__t3-code__t3_thread_organize",
                            {"action": "settle", "threadId": "mcp:launch:other"})):
             self.assertIn(f"continues {PRED}", self.tool(CONT, name, **inp), (name, inp))
+        # The deny carries the whole drain, since skills and file reads are blocked.
+        reason = self.tool(CONT, "Skill", skill="dev-workflow:coordinate-threads")
+        for step in (f"t3_thread_wait threadId {PRED}", f"action settle, threadId {PRED}",
+                     f"bin/t3-delete-thread {PRED}", "thread_not_found",
+                     "do not load a skill"):
+            self.assertIn(step, reason)
+        self.assertLess(reason.index("t3_thread_wait"), reason.index("action settle"))
+        self.assertLess(reason.index("action settle"), reason.index("bin/t3-delete-thread"))
+        self.assertIn(f"continues {PRED}", self.tool(CONT, "Read", file_path="/x"))
         # Reading, waiting on, settling and deleting the predecessor stay open.
         self.assertIsNone(self.tool(CONT, "mcp__t3-code__t3_thread_organize",
                                     action="settle", threadId=PRED))
@@ -192,8 +206,8 @@ class ThreadLineageGate(unittest.TestCase):
         self.assertIsNone(self.tool(CONT, "Bash", command=f"/p/bin/t3-delete-thread {PRED}"))
         self.set_threads({CONT: "Cert rotation (1)"})
         self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
-        # Done is remembered: the parent's late record does not shut the gate again.
-        self.set_threads({PRED: "Cert rotation", CONT: "Cert rotation (1)"})
+        # The parent's late record lands after the delete: the gate re-checks, finds the
+        # predecessor gone, and stays open.
         self.launch(PRED, "Cert rotation (1)", marker=PRED, event="PostToolUse",
                     response=json.dumps({"threadId": CONT}))
         self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
@@ -205,13 +219,62 @@ class ThreadLineageGate(unittest.TestCase):
             json.dump({CONT: f"Example brief:\npredecessor-thread: {PRED}\n"}, f)
         self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
 
-    def test_empty_history_is_decided_later(self):
-        # No first message visible yet: allow, but do not record "no predecessor".
-        self.set_threads({PRED: "Cert rotation", CONT: "Cert rotation (1)"})
+    def test_parent_record_overrides_an_early_done(self):
+        # The first lookup saw a title mismatch and wrote done; the parent's PostToolUse
+        # record still makes the thread delete its live predecessor first.
+        self.set_threads({PRED: "Cert rotation", CONT: "New thread"})
+        with open(self.threads + ".prompts", "w") as f:
+            json.dump({CONT: f"predecessor-thread: {PRED}"}, f)
         self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
+        self.set_threads({PRED: "Cert rotation", CONT: "Cert rotation (1)"})
+        self.launch(PRED, "Cert rotation (1)", marker=PRED, event="PostToolUse",
+                    response=json.dumps({"threadId": CONT}))
+        self.assertIn(f"continues {PRED}", self.tool(CONT, "Edit", file_path="/x"))
+
+    def test_empty_history_holds_side_effects_then_decides(self):
+        # No first message visible yet: side-effecting tools get a retry deny, read-only
+        # tools pass, and "no predecessor" is not recorded.
+        self.set_threads({PRED: "Cert rotation", CONT: "Cert rotation (1)"})
+        self.no_history(CONT)
+        for name, inp in (("Edit", {"file_path": "/x"}), ("Write", {"file_path": "/x"}),
+                          ("Bash", {"command": "git status"}),
+                          ("Bash", {"command": f"t3-delete-thread {PRED}"}),
+                          (LAUNCH, {"title": "Some worker", "message": "Do A."})):
+            self.assertIn("Retry this call", self.tool(CONT, name, **inp), (name, inp))
+            os.remove(self.unknown_path(CONT))  # keep the check count under the cap
+        for name, inp in (("Read", {"file_path": "/x"}), ("Grep", {"pattern": "x"}),
+                          ("Bash", {"command": f"t3 thread show {CONT} --json"})):
+            self.assertIsNone(self.tool(CONT, name, **inp), (name, inp))
         with open(self.threads + ".prompts", "w") as f:
             json.dump({CONT: f"predecessor-thread: {PRED}"}, f)
         self.assertIn(f"continues {PRED}", self.tool(CONT, "Edit", file_path="/x"))
+        self.assertFalse(os.path.exists(self.unknown_path(CONT)))
+
+    def no_history(self, tid):
+        with open(self.threads + ".prompts", "w") as f:
+            json.dump({tid: None}, f)
+
+    def unknown_path(self, tid):
+        return os.path.join(self.tmp, "crew-gates", "predecessors",
+                            hashlib.sha256(tid.encode()).hexdigest() + ".unknown")
+
+    def test_empty_history_fails_open_after_the_check_cap(self):
+        self.set_threads({CONT: "Cert rotation (1)"})
+        self.no_history(CONT)
+        for _ in range(5):
+            self.assertIn("Retry this call", self.tool(CONT, "Edit", file_path="/x"))
+        self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
+        self.assertIn("failing open", self.stderr)
+        self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))  # done is remembered
+
+    def test_empty_history_fails_open_after_the_time_cap(self):
+        self.set_threads({CONT: "Cert rotation (1)"})
+        self.no_history(CONT)
+        self.assertIn("Retry this call", self.tool(CONT, "Edit", file_path="/x"))
+        with open(self.unknown_path(CONT), "w") as f:
+            json.dump([time.time() - 61, 1], f)
+        self.assertIsNone(self.tool(CONT, "Edit", file_path="/x"))
+        self.assertIn("failing open", self.stderr)
 
     def test_thread_without_predecessor_is_read_once(self):
         self.set_threads({PRED: "Cert rotation"})
