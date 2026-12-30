@@ -2,7 +2,7 @@
 # Overridable so a candidate copy can be tested WITHOUT installing it over the live hook.
 GATE="${GATE:-$(dirname "$0")/../hooks/read-budget-gate.py}"
 TD=$(mktemp -d); pass=0; fail=0
-unset CLAUDE_READ_BUDGET CLAUDE_READ_BUDGET_CALLS CLAUDE_READ_BUDGET_BYTES
+unset CLAUDE_READ_BUDGET CLAUDE_READ_BUDGET_CALLS CLAUDE_READ_BUDGET_BYTES CLAUDE_CONTEXT_BUDGET_GATE
 # A T3 delegate_task child is exempt by T3CODE_THREAD_ID; start outside one so the host
 # session cannot change any verdict below.
 unset T3CODE_THREAD_ID
@@ -836,5 +836,46 @@ if printf '%s' "$msg" | grep -qF 'BLOCKED by read-budget-gate: 3rd read-only cal
    && printf '%s' "$msg" | grep -qF 'CLAUDE_READ_BUDGET=off'; then
   echo "  PASS  run deny message"; pass=$((pass+1));
 else echo "  FAIL  run deny message: $msg"; fail=$((fail+1)); fi
+
+echo "== read run: lifted at the context ceiling (context-budget-gate.py over_ceiling) =="
+# At the ceiling context-budget-gate denies the run's recovery (a dispatch), so the
+# handoff's reads must not stall here. The newest usage record sets the context.
+ctxrec(){ # cache_read_input_tokens -> a main-chain Opus usage record
+  printf '{"type":"assistant","isSidechain":false,"message":{"id":"msg_%s","model":"claude-opus-5-5","role":"assistant","content":[],"usage":{"input_tokens":2,"cache_read_input_tokens":%s,"cache_creation_input_tokens":0,"output_tokens":10}}}' "$1" "$1"; }
+mk_fx rn2_ceil "[$U,$(srd n1),$(srd n2),$(ctxrec 310000)]"
+mk_fx rn2_band "[$U,$(srd n1),$(srd n2),$(ctxrec 250000)]"
+run "run: 3rd read allowed at the context ceiling"          0 "$(readbig rn2_ceil)"
+run "run: 3rd read denied below the ceiling"                2 "$(readbig rn2_band)"
+run "run: 3rd read denied when context-budget-gate is off"  2 "$(readbig rn2_ceil)" CLAUDE_CONTEXT_BUDGET_GATE=off
+
+echo "== read run: a failed context ceiling check keeps reads budgeted =="
+# A copy of this gate beside delegation-gate.py and a stand-in context-budget-gate.py.
+cbg_copy(){ # dir stub-source ('' = no context-budget-gate.py)
+  mkdir -p "$1"; cp "$GATE" "$1/read-budget-gate.py"
+  cp "$(dirname "$GATE")/delegation-gate.py" "$1/"
+  [ -z "$2" ] || printf '%s\n' "$2" > "$1/context-budget-gate.py"; }
+cbg_run(){ # name expected_exit want_diagnostic(yes|no) dir [env...]
+  local name=$1 want=$2 diag=$3 dir=$4; shift 4
+  out=$(printf '%s' "$(readbig rn2_ceil)" | env CLAUDE_READ_BUDGET_STATE_DIR="$(mktemp -d -p "$TD")" "$@" python3 "$dir/read-budget-gate.py" 2>&1 >/dev/null); rc=$?
+  has=no; printf '%s' "$out" | grep -qF 'context ceiling check failed, reads stay budgeted' && has=yes
+  if [ "$rc" = "$want" ] && [ "$has" = "$diag" ]; then echo "  PASS  $name (exit $rc)"; pass=$((pass+1));
+  else echo "  FAIL  $name (exit $rc, expected $want; diagnostic $has, expected $diag)"; echo "$out" | head -3; fail=$((fail+1)); fi
+}
+cbg_copy "$TD/cbg_missing" ''
+cbg_run "sibling missing: read run still enforced"            2 yes "$TD/cbg_missing"
+cbg_copy "$TD/cbg_load" 'raise RuntimeError("boom on load")'
+cbg_run "sibling raises on load: read run still enforced"     2 yes "$TD/cbg_load"
+cbg_copy "$TD/cbg_exit" 'import sys; sys.exit(0)'
+cbg_run "sibling exits on load: read run still enforced"      2 yes "$TD/cbg_exit"
+cbg_copy "$TD/cbg_call" 'def over_ceiling(t): raise RuntimeError("boom on call")'
+cbg_run "sibling raises on call: read run still enforced"     2 yes "$TD/cbg_call"
+MARKER="$TD/cbg_loaded"
+cbg_copy "$TD/cbg_mark" 'import os; open(os.environ["CBG_MARKER"], "w").close(); over_ceiling = lambda t: True'
+cbg_run "gate off: sibling never loaded, read run enforced"   2 no "$TD/cbg_mark" CBG_MARKER="$MARKER" CLAUDE_CONTEXT_BUDGET_GATE=off
+if [ ! -e "$MARKER" ]; then echo "  PASS  gate off: no load marker"; pass=$((pass+1));
+else echo "  FAIL  gate off: context-budget-gate.py was loaded"; fail=$((fail+1)); fi
+cbg_run "gate on: the same stand-in lifts the read run"       0 no "$TD/cbg_mark" CBG_MARKER="$MARKER"
+if [ -e "$MARKER" ]; then echo "  PASS  gate on: load marker written"; pass=$((pass+1));
+else echo "  FAIL  gate on: stand-in was not loaded"; fail=$((fail+1)); fi
 
 echo; echo "RESULT: $pass passed, $fail failed"; rm -rf "$TD"; [ "$fail" = 0 ]

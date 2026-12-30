@@ -72,6 +72,27 @@ Edit tool; a Bash call with any read in it counts as a read. `solo: D<n>` does N
 it. Neutral (neither count nor reset): all other Bash (writes, `git diff`/`git status`,
 live cloud reads, the `:` marker), memory-file reads, and all other tools.
 
+**Context budget (`context-budget-gate.py`):** the session's context is the newest
+main-chain usage record (input + cache read + cache creation + output tokens), counted
+since the last `/compact`; it lags one model call. Budgets by model: Haiku 5.5 100K/100K,
+the 4.5 models 130K/130K, every other model 200K trigger and 300K ceiling. Past the
+trigger each prompt (and a call that crosses the trigger or a 10K step) carries a
+warning: finish the current pass only, start no new pass/PR/fix round, then hand off.
+In a T3 thread, write the handoff and resume memory, then `t3_thread_launch` the
+continuation; in a T3 `delegate_task` child, put the handoff in the final reply and stop;
+in a terminal session, write the handoff file and tell the user to start a new session
+from it. At the ceiling every tool is denied except reads, `Skill`, `.md`/`.json`
+memory/handoff writes (plus dirs in `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS`; no hidden or
+`.git` path component), simple git status/diff/log/add/commit/push run outside
+those dirs (no force, delete, mirror or prune push; push only to a named remote
+outside config), `python3 -I` on a script in
+`CLAUDE_CONTEXT_BUDGET_SCRIPTS`, and the T3 thread tools; read-budget-gate stops
+budgeting reads there. The Bash command may hold only plain words
+(`A-Za-z0-9_@%+=:,./~^-`) and single-quoted text: no `"`, `\`, `$`, backtick, glob,
+brace, `#`, `!` or operator outside single quotes, so put a commit message in single
+quotes, e.g. `git commit -m 'fix(scope): wip handoff'`. Subagents are never gated
+by the parent's count. Off switch: relaunch with `CLAUDE_CONTEXT_BUDGET_GATE=off`.
+
 ## Worker lane ladder
 
 | Lane | Use for |

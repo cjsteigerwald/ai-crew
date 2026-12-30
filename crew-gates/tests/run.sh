@@ -51,6 +51,19 @@ else
 fi
 echo
 
+echo "== test_context_budget_gate.py =="
+cb_out="$(python3 -m unittest discover -s "$HERE" -p 'test_context_budget_gate.py' 2>&1)"
+rc=$?
+# Keep the test name and traceback when a CI-only error occurs.
+printf '%s\n' "$cb_out"
+if [ "$rc" != 0 ] || printf '%s' "$cb_out" | grep -q 'skipped='; then
+  echo "  FAIL  context-budget-gate unittest suite"
+  fail=1
+else
+  echo "  PASS  context-budget-gate unittest suite"
+fi
+echo
+
 echo "== hooks.json =="
 if python3 - "$HERE/../hooks/hooks.json" "$HERE/.." <<'PY'
 import json, sys
@@ -62,7 +75,19 @@ for event in data.get("hooks", {}).values():
     for entry in event:
         for h in entry.get("hooks", []):
             cmds.append(h.get("command", ""))
-ok = len(cmds) == 6
+ok = len(cmds) == 9
+import re
+cbg = {ev: [e.get("matcher", "") for e in data["hooks"].get(ev, [])
+            if any("context-budget-gate.py" in h.get("command", "") for h in e.get("hooks", []))]
+       for ev in ("PreToolUse", "PostToolUse", "UserPromptSubmit")}
+for ev in ("PreToolUse", "PostToolUse"):
+    for tool in ("Bash", "Read", "mcp__t3-code__t3_thread_launch", "Agent"):
+        if len(cbg[ev]) != 1 or not re.search(cbg[ev][0], tool):
+            ok = False
+            print(f"FAIL: context-budget-gate {ev} matcher {cbg[ev]} misses {tool}")
+if len(cbg["UserPromptSubmit"]) != 1:
+    ok = False
+    print("FAIL: context-budget-gate is not wired to UserPromptSubmit once")
 import re
 lmg = [e.get("matcher", "") for e in data["hooks"].get("PreToolUse", [])
        if any("lane-model-gate.py" in h.get("command", "") for h in e.get("hooks", []))]
@@ -95,7 +120,7 @@ for c in cmds:
 sys.exit(0 if ok else 1)
 PY
 then
-  echo "  PASS  hooks.json valid, all 6 commands reference existing files"
+  echo "  PASS  hooks.json valid, all 9 commands reference existing files"
 else
   echo "  FAIL  hooks.json"
   fail=1

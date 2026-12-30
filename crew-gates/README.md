@@ -2,9 +2,11 @@
 
 PreToolUse gates that make an orchestrator delegate to cheaper lanes instead of doing
 everything itself, plus a UserPromptSubmit hook that keeps the routing policy in front
-of the model every turn. Four of the five PreToolUse/UserPromptSubmit hooks fail open (a
-broken gate must never brick a session); `merge-gate.py` fails closed for a call that is
-a PR merge, and open for every other call. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
+of the model every turn, and `context-budget-gate.py`, which makes a session hand off
+before its context outgrows the model's budget. Every hook except `merge-gate.py` fails
+open (a broken gate must never brick a session); `merge-gate.py` fails closed for a call
+that is a PR merge, and open for every other call, and `context-budget-gate.py` denies a
+call at the ceiling when deciding whether it is a handoff call fails. The two PreToolUse edit/read gates (`delegation-gate.py`, `read-budget-gate.py`)
 never fire inside a subagent or a T3 `delegate_task` child (see § T3 sessions), while
 `lane-model-gate.py` and `routing-table.py` apply to
 the main session's Agent dispatches and prompts. `coordinator-gate.py` also never fires
@@ -19,6 +21,7 @@ inside a subagent, and is inert unless the session loaded `coordinate-threads`.
 | `lane-model-gate.py` | PreToolUse, `Agent\|Task` and T3's `delegate_task\|t3_thread_launch\|create_threads` | Denies dispatching the frontier-tier model to any lane except the configured verifier lane, and denies `model: opus` without an `escalate:` reason. On the T3 tools, Fable must be explicit: denies a child that would inherit a frontier-tier parent model without naming it. |
 | `coordinator-gate.py` | PreToolUse, `Edit\|MultiEdit\|Write\|NotebookEdit\|Read\|Grep\|Glob\|Bash` | In a coordinator session, keeps the main session out of repo content: denies reading, searching or changing repos, cloud CLIs and CI logs, so workers do that. |
 | `merge-gate.py` | PreToolUse, `Bash` and T3's `pull_request_merge` | Bash may merge only as `gh pr merge N -R owner/repo [flags]`, and any PR merge (that form or the T3 tool) needs the owner's latest genuine message to authorize that PR (`merge #N`, optionally `when green`); every other Bash command that mentions a merge is denied. |
+| `context-budget-gate.py` | UserPromptSubmit, PreToolUse and PostToolUse, every tool | Past the model's trigger, warns the session to finish its pass and hand off; at the model's ceiling, denies every tool except the handoff set. |
 | `routing-table.py` | UserPromptSubmit | Injects a compact routing table (lane names, disqualifiers, evidence rules) into context every turn, so the policy doesn't rely on a large doc the model has to remember to read. T3 threads get a T3 variant and `delegate_task` children a leaf notice (see § T3 sessions). |
 
 ### Classification tokens (`delegation-gate.py`)
@@ -542,6 +545,172 @@ must be explicit**:
 No `escalate:` line is required on the T3 tools, and the verifier exemption does not
 apply to them.
 
+### Context budget (`context-budget-gate.py`)
+
+The context is the newest main-chain assistant record's `input_tokens +
+cache_read_input_tokens + cache_creation_input_tokens + output_tokens`, read backward from
+the tail of the transcript. Sidechain and `<synthetic>` records are skipped, and so is a
+record whose `usage` has no numeric counter. The scan stops at a `compact_boundary`
+system record, so after `/compact` the pre-compaction count no longer applies. The count
+lags one model call: tool results written since the newest assistant record are not in
+it yet. Its `message.model` picks the budget by substring, so gateway and Bedrock
+prefixes match:
+
+| Model id contains | Trigger | Ceiling |
+|---|---|---|
+| `haiku-5` | 100,000 | 100,000 |
+| `4-5` (the 200K-window 4.5 models) | 130,000 | 130,000 |
+| anything else, or no model | 200,000 | 300,000 |
+
+- **Warn** (at or past the trigger): every user prompt gets a short note naming the
+  count and the trigger: finish the current pass only, start no new pass, PR or fix
+  round, then hand off. PostToolUse adds the same note when one call takes the context
+  across the trigger (even straight past the ceiling) or, below the ceiling, across a
+  new 10,000-token step. It warns at most once per assistant message id; the last
+  warned id is kept in `<config-dir>/state/context-budget/<session>.json` (the
+  `read-budget-gate.py` ledger layout). Each write removes the state files there
+  untouched for 7 days.
+- **Block** (at or past the ceiling): PreToolUse denies every tool except `Read`, `Grep`,
+  `Glob`, `ToolSearch`, `TodoWrite`, `AskUserQuestion`, `Skill`; T3's `t3_thread_launch`,
+  `t3_thread_update`, `t3_thread_configure`, `t3_thread_organize`, `t3_thread_read`,
+  `t3_thread_send`, `t3_thread_list`, `t3_thread_wait`, `send_to_user`, `task_status`,
+  `task_cancel`; `Write`/`Edit`/`MultiEdit` of a `.md` or `.json` file (lowercase
+  suffix) into a `projects/<project>/memory/` dir of `~/.claude*` or
+  `$CLAUDE_CONFIG_DIR`, the crew config's `handoffs_dir` (default
+  `~/repos/work/handoffs`) and `delivery_dir`, or a dir in
+  `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS`, with no path component below that dir starting
+  with `.` once symlinks are resolved and no `.git` component anywhere, as written or
+  resolved (so no git metadata such as `HEAD`, `config`, `objects/` or a `.git` file can
+  be planted, and no symlink inside the dir leads out of it); and Bash that is `:`, one
+  simple `git status|diff|log|add|commit|push` (also `git -C <dir> ...`), or
+  `python3 -I <script> <args>` for a script listed in `CLAUDE_CONTEXT_BUDGET_SCRIPTS`,
+  written as the exact normalized absolute path or `~/...`. Every one of these dirs,
+  memory dirs included, is ignored when, with symlinks resolved, it is, holds or lies in
+  a config dir: `$CLAUDE_CONFIG_DIR` (default `~/.claude`) or any `.claude*` entry of
+  `$HOME` (`~/.claude-personal`, `~/.claude.json`). The one exception is a memory dir at
+  its own place, `<config>/projects/<project>/memory`. A dir is also ignored when it has
+  a component starting with `.` with symlinks resolved, and a handoffs, delivery or
+  extra dir also as written (`~/.claude`, `~/.config/notes`); a memory dir at its own
+  place is exempt. So no write dir can open a config dir, not even a memory dir that is
+  a symlink to `~/.claude`, `~/.docker` or a parent of the config dir. Git stays denied
+  in every memory dir, ignored or not. A `file_path` or `cwd` the OS cannot take as a
+  path (a lone surrogate or a NUL) is denied, and so is one with a `..` component: the
+  OS applies `..` after the symlink before it (`<dir>/link/../settings.json` with `link`
+  pointing into `~/.claude`), where a textual normalization would drop both. A file that
+  exists must be a regular file with one link, so a hard link to a config file is never
+  written. A memory dir's config dir must already exist, so no write creates a new
+  `.claude*` entry. Git is also denied wherever it could reach a config entry: when the
+  `-C` dir (or the cwd, with no `-C`) is in or holds one, or the repo git finds from
+  there has its work tree, its git dir (a `gitdir:` file followed) or that git dir's
+  `commondir` in or holding one, or its `config` or `config.worktree` sets
+  `core.worktree` or an include (anywhere on a line, so `[core] worktree = ~/.claude`
+  too), or one of those metadata files is not a plain file of at most 1 MiB (a FIFO
+  would hang the hook), or the git dir is one git would not take (no `HEAD` naming a ref
+  or object id, or no `objects/` and `refs/`: git would walk past it to a repo above,
+  such as a `$HOME` dotfiles repo). Git is denied too when the hook's environment sets
+  `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`,
+  `GIT_OBJECT_DIRECTORY`, `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`,
+  `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS`. "In a dir"
+  is judged by file identity: each ancestor of the path, symlinks resolved, is compared
+  with the dir by device and inode, so a symlinked spelling or a case variant
+  (`vault/SESSIONS` on case-insensitive APFS) is the same dir; a part that does not
+  exist yet compares by resolved path. The `projects` and `memory` names of a memory dir
+  match case-insensitively.
+- **The Bash command is checked as raw text**, before it is split into words, against
+  a grammar that bash, zsh and POSIX shlex read the same way, with these shell options:
+  bash with its defaults or `extglob`, `failglob`, `nocaseglob`, `dotglob`;
+  zsh with its defaults or any of `EXTENDED_GLOB`, `KSH_GLOB`, `MAGIC_EQUAL_SUBST` and
+  the other glob options `test_bash_words_match_what_bash_and_zsh_pass` sets. An option
+  outside that list, or an alias or function named `git` or `python3`, is not covered.
+  Outside single quotes the command may hold only `A-Z a-z 0-9 _ @ % + = : , . / ~ -`
+  and the space between words.
+  Inside single quotes any character but a control character (newline, tab, NUL) is
+  literal. Everything else is denied: `"`, `\`, `$`, backtick, `;`, `|`, `&`, `<`,
+  `>`, `(`, `)`, `{`, `}`, `*`, `?`, `[`, `]`, `!`, `#`, `^`, tab, newline, any non-ASCII
+  character, an unbalanced `'`, and `''`. So the command has no `;`, operator,
+  redirect, substitution, variable, glob, brace or comment outside single quotes, and
+  nothing inside them expands. `^` is a glob under zsh's `EXTENDED_GLOB` (`^zz` is
+  every file name but `zz`, such as a planted `--receive-pack=<cmd>;:.md`), so quote
+  it: `'HEAD^'`. A mid-word `~` stays (`HEAD~1`): with no other glob character in the
+  word, zsh passes it on as written. Also denied: a word that starts with `=` (zsh's
+  `=cmd`), an unquoted `=` after `=` or `:` (`MAGIC_EQUAL_SUBST` expands `a==cmd`), and
+  an unquoted `~` after `=` or `:`, or at a word start other than as `~` or `~/...`,
+  which expands to `$HOME` as in the shell. The gate then judges the same words the
+  shell passes on.
+- **git** must run outside every dir the handoff may write: any `git ...` is denied
+  when the payload's `cwd`, or the `-C <dir>` joined to that `cwd` (an absolute `<dir>`
+  replaces it), is or lies in a memory dir or one of the write dirs above, by the same
+  file-identity match (so through a symlink or a case variant too). Every git word must
+  match `[\w@%+=:,./~^-]+`, except a `commit` message (the word after `-m`, `-<flags>m`
+  or `--message`, or a `--message=` word). A message may hold any single-quoted text,
+  which reaches git as written, but must not itself be a denied argument. `git stash`
+  is denied in every form: it rewrites work-tree files, and a config entry can be a
+  symlink to one (`~/.claude/CLAUDE.md` linked into a repo). Git is denied `--output`,
+  `--exec`, `--upload-pack`, `--receive-pack`, `--config-env` and any abbreviation of
+  them, any short option
+  cluster with `c`, and on push `-f`, `-d`, `-o` (also in a cluster), `--force`,
+  `--force-with-lease`, `--mirror`, `--delete`, `--prune`, `--repo`,
+  `--recurse-submodules`, `--push-option` (and their abbreviations), a `+<refspec>` and a
+  `--` word. An empty or all-hex refspec source is denied because a null object ID
+  deletes the destination ref. A denied option attached as a value (`--message=--output=X`,
+  `-m=--output=X`) is denied too. A push names its destination only as a plain remote
+  name (`[A-Za-z0-9_.-]+`) or not at all, never a path or URL. The repo's `config` and
+  `config.worktree` must then show where it goes: the named remote's `pushurl` and `url`
+  (a name with no `url` is a path to git, so it is denied), or with no name every remote
+  that `remote.pushDefault`, `branch.*.remote` or `branch.*.pushRemote` names, and
+  `origin`; and every `url.<base>` with `insteadOf` or `pushInsteadOf`. Each must be a
+  network URL, or an absolute or `~/` path or `file://` URL that, also with `.git`
+  appended, neither reaches a config entry as above nor lies in a write dir. A relative
+  path, `submodule.recurse` or `push.recurseSubmodules` set to push submodules, or a
+  nonempty `remotes/` or `branches/` directory in the git dir or common dir denies the push.
+
+  For push, every line in `config` and `config.worktree` must be blank, a full-line
+  `#` or `;` comment, a single section header (`[name]`, `[name "sub"]` or `[name.sub]`),
+  or a key in a section, optionally followed by `= value`. Spaces and tabs are allowed
+  around lines and the equals sign. Quoted subsections cannot contain quotes or
+  backslashes. Keys match `[A-Za-z][A-Za-z0-9-]*`. Values accept only ASCII letters,
+  digits and `@%+=:,./~^*_-`. Even an unrelated setting like `name = A B` or an inline
+  comment blocks the push. The gate accepts LF, CRLF and one leading UTF-8 BOM. It
+  rejects NULs anywhere, other line breaks and odd runs of backslashes at line end.
+
+Recovery depends on the session, read from `T3CODE_THREAD_ID`. The warning names the
+one path that fits; the deny message lists all three, the fitting one first:
+
+- **T3 thread** (`T3CODE_THREAD_ID` set): write the handoff and resume memory, then
+  `t3_thread_launch` the continuation.
+- **T3 `delegate_task` child** (`T3CODE_THREAD_ID` starts with `thread:delegated-task:`):
+  put the handoff in the final reply to the parent and stop.
+- **Terminal session** (no `T3CODE_THREAD_ID`): write the handoff file, then tell the
+  user to start a new session from it.
+
+Environment:
+
+| Variable | Effect |
+|---|---|
+| `CLAUDE_CONTEXT_BUDGET_GATE=off` | Turns the gate off. |
+| `CLAUDE_CONTEXT_BUDGET_WRITE_DIRS` | Extra dirs the handoff may write at the ceiling, `os.pathsep`-separated, `~` allowed (for example a notes vault's session folder). Only `.md` and `.json` files with no hidden path component, and git is denied inside them. A dir that is, holds or lies in the config dir is ignored. |
+| `CLAUDE_CONTEXT_BUDGET_SCRIPTS` | Absolute script paths, `os.pathsep`-separated, `~` allowed, that may run at the ceiling as `python3 -I <path> <args>`. The command's path may start with an unquoted `~/`, which expands to `$HOME`; the result must equal a listed path exactly, with no `.`, `..` or `//` segment. |
+
+`read-budget-gate.py` denies the third read-only call in a row and points to a dispatch,
+which this gate denies at the ceiling. So `read-budget-gate.py` calls this gate's
+`over_ceiling()` and does not budget reads while the session is at or past its ceiling
+(unless this gate is off).
+
+A subagent's hooks receive the parent's `transcript_path`, so its own count is not
+readable there: a payload with a non-empty `agent_id`, or a transcript directly inside a
+`subagents/` dir (`projects/<project>/<session>/subagents/agent-<id>.jsonl`), is never
+warned or blocked. `agent_type` alone does not exempt (a main session started with a
+settings agent carries it). A T3 `delegate_task` child is its own session with its own
+transcript and is measured like any other. A missing transcript, or one with no usage
+yet, is a silent no-op. At the ceiling, an error while deciding whether a PreToolUse call
+is a handoff call denies the call, and the reason names it
+(`context-budget-gate: internal error, call denied: ...`). Any other internal error
+prints `context-budget-gate: internal error, gate inactive` and lets the call through.
+JSON the model shapes (a `tool_use` input in a transcript record or in the hook payload)
+that nests past the json module's recursion limit is no such error: only its outer
+levels are read, so the count still comes from that record and a too-deep `tool_input`
+is judged as empty.
+
 ### T3 sessions
 
 T3 Code sets `T3CODE_THREAD_ID` in every session it starts. A `delegate_task` child's id
@@ -597,6 +766,7 @@ session:
 - `CLAUDE_READ_BUDGET=off`
 - `CLAUDE_LANE_MODEL_GATE=off`
 - `CLAUDE_COORDINATOR_GATE=off`
+- `CLAUDE_CONTEXT_BUDGET_GATE=off`
 
 ## Install
 
