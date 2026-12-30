@@ -262,8 +262,9 @@ Execution rules:
   one short status line per ~9 minutes.
 - Each agent's model/effort/write pins are defaults; only an explicit
   model or effort named in the request overrides them. Sol, Terra and Luna
-  pin `xhigh`; Astra and the reviewer pin `medium`. `spark` maps to
-  `--model gpt-5.3-codex-spark`; `astra` maps to
+  pin `xhigh`; Astra and the reviewer pin `medium`. There is no `spark`
+  alias: the AIDEA gateway does not serve `gpt-5.3-codex-spark` and rejects it
+  with a 403. `astra` maps to
   `--model gpt-6.3-astra --effort medium`, and an effort named in the request
   still wins.
 - `cancel`, `redirect` and cross-job triage belong to the main thread
@@ -374,7 +375,7 @@ sanitizer to what is already on disk, for jobs archived by an earlier version.
 It never deletes an archived job, rewrites only when the sanitized bytes differ,
 and a second pass is byte-for-byte a no-op.
 
-Model ladder (Codex CLI 0.159.3; the astra id is from the AIDEA gateway catalog): **gpt-6.3-astra** = frontier flagship,
+Model ladder (Codex CLI 0.159.3; the astra and sol ids are from the AIDEA gateway catalog): **gpt-6.3-astra** = frontier flagship,
 replacing gpt-6-astra, which the AIDEA gateway no longer serves (2026-12-29).
 The gateway's Codex catalog lists its default effort as `low`; the astra lane
 pins `medium` explicitly. Reserved for the hardest work —
@@ -388,11 +389,17 @@ is experimental and opt-in per OpenAI's own announcement, requiring a
 active for any dispatch made here, and not on its own a reason to pick this
 lane.
 
-**gpt-6-sol** = workhorse under Astra and the default implementer pin;
-**gpt-6-luna** = fast/affordable low tier; **gpt-5.6-terra** = still listed,
-but there is no GPT-6 Terra and it is not cheaper than GPT-6 Sol, so choose
-it only when the brief names Terra. Also listed: gpt-6.1-sol, gpt-5.6-sol,
-gpt-5.6-luna, gpt-5.5, and gpt-5.3-codex-spark (ultra-fast, not in the API).
+**gpt-6.2-sol** = workhorse under Astra and the default implementer pin,
+replacing gpt-6-sol, which the AIDEA gateway no longer serves (2026-12-29);
+the catalog's default effort for it is `low`, so the sol lane pins `xhigh` and
+the reviewer pins `medium` explicitly;
+**gpt-6-luna** = fast/affordable low tier; **gpt-5.6-terra** = the Terra
+lane's pin, kept on purpose even though the AIDEA gateway also serves
+**gpt-6.1-terra**; it is not cheaper than GPT-6 Sol, so choose it only when the
+brief names Terra. The gateway catalog also lists gpt-6.1-sol. The Codex CLI
+also lists gpt-5.6-sol, gpt-5.6-luna, gpt-5.5 and gpt-5.3-codex-spark
+(ultra-fast, not in the API); the AIDEA gateway serves none of those four (it
+rejects gpt-5.3-codex-spark with a 403), so this plugin has no `spark` alias.
 GPT-5.4 Mini was retired on 2026-08-31 in favour of Luna and is no longer
 listed. These models accept up to `xhigh` (Luna's ceiling is `max`; Astra and
 Sol also list `ultra`). The companion runtime still rejects `max`/`ultra`, so
@@ -400,16 +407,18 @@ Sol also list `ultra`). The companion runtime still rejects `max`/`ultra`, so
 keeps that same ceiling rather than widening it.
 
 The practical **floor** is narrower than the validator's: the GPT-5.6 family
-(sol/terra/luna), the retired gpt-6-astra *and* gpt-6-sol/luna return a 400 on
-`reasoning.effort` for `none` and `minimal`, and the AIDEA gateway's Codex
-catalog lists neither for gpt-6.3-astra, so the usable ladder there is
+(sol/terra/luna), the retired gpt-6-astra, the retired gpt-6-sol *and*
+gpt-6-luna return a 400 on `reasoning.effort` for `none` and `minimal`, and the
+AIDEA gateway's Codex catalog lists neither for gpt-6.3-astra or gpt-6.2-sol,
+so the usable ladder there is
 `low|medium|high|xhigh`.
 Both values are still accepted by the validator — it mirrors the runtime's
 contract, not one family's — but on the `adversarial-review --effort` driver
 path `crew-codex` warns on stderr before dispatching when `none`/`minimal` is
 paired with a `gpt-5.6*` model, `gpt-6.3-astra` or `gpt-6-astra`,
-`gpt-6-sol`/`gpt-6-luna`, or no `--model` at all (the
-config default is a 5.6 model) — see `modelRejectsMinimalEfforts()` in
+`gpt-6.2-sol` or `gpt-6-sol`, `gpt-6-luna`, or no `--model` at all (the model
+is then whatever `~/.codex/config.toml` sets, so the driver assumes the strict
+case) — see `modelRejectsMinimalEfforts()` in
 `lib/review-with-effort.mjs`. It warns, never blocks: the dispatch still goes
 out and then fails at the API, not in the wrapper. That warning is scoped to
 the driver, so a `task` dispatch with `none`/`minimal` gets no local warning

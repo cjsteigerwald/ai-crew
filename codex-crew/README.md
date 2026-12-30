@@ -19,27 +19,35 @@ Explicit human read-only restrictions still apply.
 
 ## Agents
 
-Implementation is tiered across the GPT-6 family, plus GPT-5.6 Terra because
-OpenAI did not ship a GPT-6 Terra. The orchestrator picks the tier per task;
-each agent's description carries the selection criteria:
+Implementation is tiered across the GPT-6 family, plus GPT-5.6 Terra. The
+AIDEA gateway serves `gpt-6.1-terra` too, but the Terra lane deliberately stays
+pinned to `gpt-5.6-terra`, which the gateway also serves. The orchestrator
+picks the tier per task; each agent's description carries the selection
+criteria:
 
 | Agent | Model | Effort | Posture | Choose when |
 |---|---|---|---|---|
 | `codex-implementer-astra` | gpt-6.3-astra (frontier flagship) | medium | write | The hardest work: evidence scattered across many files or subsystems, multi-hour jobs that outlive a context window, debugging Sol already needed a second round on, logic spanning retries/ownership/persisted state |
-| `codex-implementer-sol` | gpt-6-sol (workhorse) | xhigh | write | Default for real implementation, routine or intricate, when the evidence is bounded |
-| `codex-implementer-terra` | gpt-5.6-terra (no GPT-6 successor) | xhigh | write | Only when the brief names Terra. Not cheaper than GPT-6 Sol |
+| `codex-implementer-sol` | gpt-6.2-sol (workhorse) | xhigh | write | Default for real implementation, routine or intricate, when the evidence is bounded |
+| `codex-implementer-terra` | gpt-5.6-terra (pinned on purpose; the gateway also serves gpt-6.1-terra) | xhigh | write | Only when the brief names Terra. Not cheaper than GPT-6 Sol |
 | `codex-implementer-luna` | gpt-6-luna (affordable) | xhigh | write | Mechanical, repetitive, parallelizable chores with an exact recipe; fan out freely |
-| `codex-reviewer` | gpt-6-sol | medium | read-only; isolated test proof when authorized | Diff/branch reviews, adversarial reviews, independent diagnosis |
+| `codex-reviewer` | gpt-6.2-sol | medium | read-only; isolated test proof when authorized | Diff/branch reviews, adversarial reviews, independent diagnosis |
 
 List price per million tokens (input / output): Astra $10 / $50, GPT-6 Sol
 $2 / $10, GPT-5.6 Terra $2 / $12, GPT-6 Luna $0.10 / $0.50. Per token Astra is
 5× Sol and 100× Luna. Terra is not a savings tier against GPT-6 Sol. Pins are
 defaults — a dispatch brief that explicitly names a model or effort overrides
-them (`spark` → `gpt-5.3-codex-spark`; `astra` → `gpt-6.3-astra` at medium unless
-the brief also names an effort). GPT-5.4 Mini was retired on 2026-08-31, so
-its `mini` alias is gone; Luna is its replacement. Codex CLI 0.159.3 still
-lists `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`; this plugin pins Sol
-and Luna to the GPT-6 ids.
+them (`astra` → `gpt-6.3-astra` at medium unless the brief also names an
+effort). GPT-5.4 Mini was retired on 2026-08-31, so its `mini` alias is gone;
+Luna is its replacement. The AIDEA gateway does not serve
+`gpt-5.3-codex-spark` and rejects it with a 403, so there is no `spark` alias
+either. The gateway
+catalog lists `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`,
+`gpt-6-luna`, and `gpt-5.6-terra`. Codex CLI 0.159.3 still lists `gpt-5.6-sol`,
+`gpt-5.6-terra`, and `gpt-5.6-luna`; of those three the AIDEA gateway serves
+only `gpt-5.6-terra` (`gpt-5.6-sol` and `gpt-5.6-luna` are not served). This
+plugin pins Sol to `gpt-6.2-sol` (the AIDEA gateway no longer serves
+`gpt-6-sol`), Luna to `gpt-6-luna`, and Terra to `gpt-5.6-terra`.
 
 **Why Astra runs at medium.** Medium lands on the cost/quality sweet spot, and
 the lane pins it explicitly because the gateway catalog's default for
@@ -389,11 +397,12 @@ same output schema and same job-record shape, so `status`, `await`, `result` and
   **`xhigh` stays the ceiling** — the registry's `max`/`ultra` tiers are refused,
   because the driver bypasses the vendor validator and nothing has proven the
   app-server accepts them. The practical **floor** is narrower still: the
-  GPT-5.6 family, the retired `gpt-6-astra` *and* `gpt-6-sol`/`gpt-6-luna` 400 on
-  `reasoning.effort` for `none` and `minimal`, and the AIDEA gateway's Codex
-  catalog lists neither for `gpt-6.3-astra`. Those two are accepted but
-  warned about on stderr when paired with a `gpt-5.6*` model, `gpt-6.3-astra`
-  or `gpt-6-astra`, `gpt-6-sol`/`gpt-6-luna`, or no `--model` at all — the
+  GPT-5.6 family, the retired `gpt-6-astra`, the retired `gpt-6-sol` *and*
+  `gpt-6-luna` 400 on `reasoning.effort` for `none` and `minimal`, and the AIDEA
+  gateway's Codex catalog lists neither for `gpt-6.3-astra` or `gpt-6.2-sol`.
+  Those two are accepted but warned about on stderr when paired with a
+  `gpt-5.6*` model, `gpt-6.3-astra` or `gpt-6-astra`, `gpt-6.2-sol` or
+  `gpt-6-sol`, `gpt-6-luna`, or no `--model` at all — the
   warning never blocks the dispatch, and the job then fails at the API instead.
 - These imports are internal vendor modules that merely happen to be exported,
   so an upstream rename can break them. If any import or symbol is missing the

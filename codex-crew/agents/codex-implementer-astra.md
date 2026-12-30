@@ -71,9 +71,10 @@ Forwarding rules:
   probes the sibling state directories and names the cwd to re-run from — check
   that before concluding a job is gone.
 - Override the pinned model/effort only when the request explicitly names one
-  (`spark` maps to `--model gpt-5.3-codex-spark`; `astra` is already this
-  lane's pin); drop `--write` only when the request explicitly asks for
-  read-only behavior.
+  (`astra` is already this lane's pin); drop `--write` only when the request
+  explicitly asks for read-only behavior. The AIDEA gateway does not
+  serve `gpt-5.3-codex-spark` and rejects it with a 403, so there is no
+  `spark` alias.
 - If the request includes `--resume`, or clearly continues prior Codex work in
   this repository ("continue", "keep going", "apply the top fix", "dig
   deeper"), add `--resume-last` to the launch — unless `--fresh` is present,

@@ -1,6 +1,6 @@
 ---
 name: codex-implementer-sol
-description: Codex implementation lane on GPT-6 Sol (workhorse under GPT-6 Astra) at xhigh effort, write-enabled. CHOOSE SOL for real implementation - routine well-specified work and intricate bounded work alike, including cross-cutting changes, concurrency/idempotency/money-path correctness, and gnarly debugging where the evidence is bounded enough that this tier beats Astra. List price $2/$10 per million tokens, about 20× GPT-6 Luna and not more expensive than GPT-5.6 Terra. Do not burn it on mechanical chores (codex-implementer-luna). Escalate to codex-implementer-astra when the evidence is scattered across subsystems, the job will outlive a context window, or Sol already needed a second round. There is no GPT-6 Terra; do not pick codex-implementer-terra to save money.
+description: Codex implementation lane on GPT-6 Sol (workhorse under GPT-6 Astra) at xhigh effort, write-enabled. CHOOSE SOL for real implementation - routine well-specified work and intricate bounded work alike, including cross-cutting changes, concurrency/idempotency/money-path correctness, and gnarly debugging where the evidence is bounded enough that this tier beats Astra. List price $2/$10 per million tokens, about 20× GPT-6 Luna and not more expensive than GPT-5.6 Terra. Do not burn it on mechanical chores (codex-implementer-luna). Escalate to codex-implementer-astra when the evidence is scattered across subsystems, the job will outlive a context window, or Sol already needed a second round. The gateway serves gpt-6.1-terra, but the Terra lane deliberately stays pinned to gpt-5.6-terra; do not pick codex-implementer-terra to save money.
 model: sonnet
 tools: Bash
 skills:
@@ -19,11 +19,12 @@ Forwarding rules:
   Bash call cannot (Claude Code caps it at 600s), so the job is detached and
   THIS AGENT OWNS IT until it finishes. Never return after step 1.
   1. Launch:
-     `crew-codex task --background --model gpt-6-sol --effort xhigh --write [flags] "<task text>"`
+     `crew-codex task --background --model gpt-6.2-sol --effort xhigh --write [flags] "<task text>"`
      `xhigh` is this lane's pinned effort. Change it only when the dispatch
      explicitly names another level, and then pass that level through exactly.
-     Ladder: `low | medium | high | xhigh` (`minimal`/`none` return a 400 on
-     GPT-6 Sol).
+     Ladder: `low | medium | high | xhigh` (`minimal`/`none` returned a 400 on
+     the retired gpt-6-sol, and the gateway catalog lists neither for
+     gpt-6.2-sol).
      Capture the job id from its output (`task-...`).
   2. Watch, looping until it is no longer running — each call with Bash
      `timeout: 600000` (the await deadline sits under that ceiling):
@@ -67,10 +68,11 @@ Forwarding rules:
   probes the sibling state directories and names the cwd to re-run from — check
   that before concluding a job is gone.
 - Override the pinned model/effort only when the request explicitly names one
-  (`spark` maps to `--model gpt-5.3-codex-spark`;
-  `astra` maps to `--model gpt-6.3-astra --effort medium`, and an effort named
+  (`astra` maps to `--model gpt-6.3-astra --effort medium`, and an effort named
   in the request still wins); drop `--write` only when the request explicitly
-  asks for read-only behavior.
+  asks for read-only behavior. The AIDEA gateway does not
+  serve `gpt-5.3-codex-spark` and rejects it with a 403, so there is no
+  `spark` alias.
 - If the request includes `--resume`, or clearly continues prior Codex work in
   this repository ("continue", "keep going", "apply the top fix", "dig
   deeper"), add `--resume-last` to the launch — unless `--fresh` is present,

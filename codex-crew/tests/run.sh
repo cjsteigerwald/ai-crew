@@ -2296,7 +2296,7 @@ out="$(run_effort adversarial-review --effort minimal --model gpt-5.6-terra "foc
 check "minimal on a 5.6 model warns" 0 "rejected by the GPT-5.6 family" "$rc" "$out"
 check "minimal on a 5.6 model still dispatches" 0 "RENDERED Adversarial Review" "$rc" "$out"
 out="$(run_effort adversarial-review --effort none "focus")" && rc=0 || rc=$?
-check "none with no --model warns (config default is 5.6)" 0 "no --model given" "$rc" "$out"
+check "none with no --model warns (the config default model may be strict)" 0 "no --model given" "$rc" "$out"
 out="$(run_effort adversarial-review --effort low --model gpt-5.6-sol "focus")" && rc=0 || rc=$?
 # The positive half matters: an absence check alone passes when the dispatch
 # failed outright and printed nothing at all.
@@ -2980,17 +2980,21 @@ check_absent "high on gpt-5.6-terra warns about nothing" "$out" "rejected by"
 
 # --- Case 59b: the guard covers the GPT-6 Sol and Luna lanes -----------------
 # Sol and Luna are pinned to GPT-6, whose registry entries list no none/minimal
-# either. Without a row the agents' own default models slipped past the guard.
-for m in gpt-6-sol gpt-6-luna gpt-6.1-sol; do
+# either, and the gateway catalog lists neither for gpt-6.2-sol. Without a row
+# the agents' own default models slipped past the guard. The retired gpt-6-sol
+# still matches, so a stale pin keeps its warning.
+for m in gpt-6.2-sol gpt-6-sol gpt-6-luna gpt-6.1-sol; do
   out="$(run_effort adversarial-review --effort none --model "$m" "focus")" && rc=0 || rc=$?
   check "none on $m warns locally" 0 "rejected by GPT-6 Sol/Luna" "$rc" "$out"
   check "none on $m still dispatches" 0 "RENDERED Adversarial Review" "$rc" "$out"
 done
-out="$(run_effort adversarial-review --effort xhigh --model gpt-6-sol "focus")" && rc=0 || rc=$?
+out="$(run_effort adversarial-review --effort minimal --model gpt-6.2-sol "focus")" && rc=0 || rc=$?
+check "minimal on gpt-6.2-sol names the usable ladder" 0 "ladder on gpt-6.2-sol (and the retired gpt-6-sol) and gpt-6-luna is low|medium|high|xhigh" "$rc" "$out"
+out="$(run_effort adversarial-review --effort xhigh --model gpt-6.2-sol "focus")" && rc=0 || rc=$?
 if grep -q "RENDERED Adversarial Review" <<<"$out" && ! grep -q "rejected by" <<<"$out"; then
-  echo "PASS: xhigh on gpt-6-sol dispatches and warns about nothing"; pass=$((pass + 1))
+  echo "PASS: xhigh on gpt-6.2-sol dispatches and warns about nothing"; pass=$((pass + 1))
 else
-  echo "FAIL: xhigh on gpt-6-sol warned spuriously or did not dispatch (out: $out)"; fail=$((fail + 1))
+  echo "FAIL: xhigh on gpt-6.2-sol warned spuriously or did not dispatch (out: $out)"; fail=$((fail + 1))
 fi
 
 # Case 54z: reap must MERGE into a fresh read of state.json, never write back
@@ -3877,6 +3881,10 @@ if grep -q 'adversarial-review --background --model' "$REVIEWER_MD"; then
 else
   echo "FAIL: reviewer lane adversarial command lost --background"; fail=$((fail + 1))
 fi
+# The check above accepts any model. Pin the exact route: the adversarial lane
+# runs on gpt-6.2-sol, a model the AIDEA gateway catalog serves.
+check_contains "reviewer lane adversarial route pins gpt-6.2-sol" "$REVIEWER_MD" \
+  'crew-codex adversarial-review --background --model gpt-6.2-sol --effort <level>'
 # Assert the probe that SHOULD be there, not merely the absence of the old one:
 # deleting the probe outright satisfies an absence check.
 if grep -qF "grep -q 'review-with-effort' \"\$(command -v crew-codex)\"" "$REVIEWER_MD"; then
@@ -4025,16 +4033,16 @@ check "lone cancelled job stays a failure" 1 "DONE cancelled" "$rc" "$out"
 # changes what every dispatch costs, so each launch line is asserted verbatim.
 check_contains "astra lane pins gpt-6.3-astra at medium" "$AGENT_DIR/codex-implementer-astra.md" \
   'crew-codex task --background --model gpt-6.3-astra --effort medium --write'
-check_contains "sol lane pins gpt-6-sol at xhigh" "$AGENT_DIR/codex-implementer-sol.md" \
-  'crew-codex task --background --model gpt-6-sol --effort xhigh --write'
+check_contains "sol lane pins gpt-6.2-sol at xhigh" "$AGENT_DIR/codex-implementer-sol.md" \
+  'crew-codex task --background --model gpt-6.2-sol --effort xhigh --write'
 check_contains "terra lane pins gpt-5.6-terra at xhigh" "$AGENT_DIR/codex-implementer-terra.md" \
   'crew-codex task --background --model gpt-5.6-terra --effort xhigh --write'
 check_contains "luna lane pins gpt-6-luna at xhigh" "$AGENT_DIR/codex-implementer-luna.md" \
   'crew-codex task --background --model gpt-6-luna --effort xhigh --write'
-check_contains "reviewer read-only task route pins gpt-6-sol at medium" "$AGENT_DIR/codex-reviewer.md" \
-  'crew-codex task --background --model gpt-6-sol --effort medium "<task text>"'
+check_contains "reviewer read-only task route pins gpt-6.2-sol at medium" "$AGENT_DIR/codex-reviewer.md" \
+  'crew-codex task --background --model gpt-6.2-sol --effort medium "<task text>"'
 check_contains "reviewer proof route writes only from the isolated checkout" "$AGENT_DIR/codex-reviewer.md" \
-  'cd <isolated review checkout> && crew-codex task --background --model gpt-6-sol --effort medium --write'
+  'cd <isolated review checkout> && crew-codex task --background --model gpt-6.2-sol --effort medium --write'
 check_contains "reviewer adversarial route defaults to medium" "$AGENT_DIR/codex-reviewer.md" \
   'if it names none, use `medium`'
 check_contains "astra lane tells the forwarder what to do with a clarifying question" \
@@ -4045,7 +4053,19 @@ for f in "$AGENT_DIR"/*.md "$SKILL_FILE" "$HERE/../README.md"; do
   else
     echo "PASS: $(basename "$f") no longer offers gpt-5.4-mini"; pass=$((pass + 1))
   fi
+  # The AIDEA gateway does not serve gpt-5.3-codex-spark: no lane may map the
+  # `spark` alias to it.
+  if grep -q '`spark` maps to\|`spark` → ' "$f"; then
+    echo "FAIL: $(basename "$f") still maps the spark alias"; fail=$((fail + 1))
+  else
+    echo "PASS: $(basename "$f") no longer maps the spark alias"; pass=$((pass + 1))
+  fi
 done
+if grep -q 'model|spark' "$HERE/../bin/crew-codex"; then
+  echo "FAIL: crew-codex task help still offers spark"; fail=$((fail + 1))
+else
+  echo "PASS: crew-codex task help no longer offers spark"; pass=$((pass + 1))
+fi
 
 # Case 31: the prompts tell agents how to handle a redirect
 for f in "$AGENT_DIR"/*.md "$SKILL_FILE"; do

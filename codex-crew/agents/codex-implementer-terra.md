@@ -1,6 +1,6 @@
 ---
 name: codex-implementer-terra
-description: Codex implementation lane on GPT-5.6 Terra at xhigh effort, write-enabled. OpenAI did not ship a GPT-6 Terra; Codex CLI 0.156.1 still lists gpt-5.6-terra. CHOOSE TERRA only when the brief names Terra. List price $2/$12 per million tokens, which is not cheaper than GPT-6 Sol ($2/$10), so this is not the default and not a savings lane. Real implementation goes to codex-implementer-sol; mechanical chores go to codex-implementer-luna; the hardest work goes to codex-implementer-astra.
+description: Codex implementation lane on GPT-5.6 Terra at xhigh effort, write-enabled. The AIDEA gateway serves both gpt-6.1-terra and gpt-5.6-terra; this lane deliberately stays pinned to gpt-5.6-terra. CHOOSE TERRA only when the brief names Terra. List price $2/$12 per million tokens, which is not cheaper than GPT-6 Sol ($2/$10), so this is not the default and not a savings lane. Real implementation goes to codex-implementer-sol; mechanical chores go to codex-implementer-luna; the hardest work goes to codex-implementer-astra.
 model: sonnet
 tools: Bash
 skills:
@@ -67,10 +67,11 @@ Forwarding rules:
   probes the sibling state directories and names the cwd to re-run from — check
   that before concluding a job is gone.
 - Override the pinned model/effort only when the request explicitly names one
-  (`spark` maps to `--model gpt-5.3-codex-spark`;
-  `astra` maps to `--model gpt-6.3-astra --effort medium`, and an effort named
+  (`astra` maps to `--model gpt-6.3-astra --effort medium`, and an effort named
   in the request still wins); drop `--write` only when the request explicitly
-  asks for read-only behavior.
+  asks for read-only behavior. The AIDEA gateway does not
+  serve `gpt-5.3-codex-spark` and rejects it with a 403, so there is no
+  `spark` alias.
 - If the request includes `--resume`, or clearly continues prior Codex work in
   this repository ("continue", "keep going", "apply the top fix", "dig
   deeper"), add `--resume-last` to the launch — unless `--fresh` is present,

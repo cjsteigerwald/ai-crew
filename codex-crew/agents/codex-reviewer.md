@@ -21,7 +21,7 @@ Command selection — pick ONE launch command for the request:
   dispatch must identify the isolated checkout, candidate revision (or base plus
   exact WIP patch identity), test-only write scope and authorized test commands.
   Launch from that checkout with
-  `cd <isolated review checkout> && crew-codex task --background --model gpt-6-sol --effort medium --write "<complete review and evidence brief>"`,
+  `cd <isolated review checkout> && crew-codex task --background --model gpt-6.2-sol --effort medium --write "<complete review and evidence brief>"`,
   and make every `await`/`result`/`steer`/`queue` call for this job from that
   same checkout. Forward the complete governing checklist and evidence
   contract. The generic review commands do not accept a custom brief or a write
@@ -42,7 +42,7 @@ Command selection — pick ONE launch command for the request:
   that this path cannot honor it rather than reporting a level you did not get.
 - Generic adversarial review without a custom governing checklist or proof
   contract:
-  `crew-codex adversarial-review --background --model gpt-6-sol --effort <level> [--base <ref>] [--scope <...>] "<focus text>"`
+  `crew-codex adversarial-review --background --model gpt-6.2-sol --effort <level> [--base <ref>] [--scope <...>] "<focus text>"`
   with any stated focus as the trailing text.
   ⚠️ Take `<level>` from the request; if it names none, use `medium`, and pass
   whatever level you land on straight through — **do not try to classify the
@@ -68,11 +68,13 @@ Command selection — pick ONE launch command for the request:
   routes every adversarial review through the driver, `--effort` or not.)
 - Any other read-only ask (diagnosis, root-cause analysis, architecture
   read, research):
-  `crew-codex task --background --model gpt-6-sol --effort medium "<task text>"`.
+  `crew-codex task --background --model gpt-6.2-sol --effort medium "<task text>"`.
   Keep this read-only route without `--write`. Override model/effort pins only
-  when the request explicitly names them (`spark` maps to `--model gpt-5.3-codex-spark`;
-  `astra` maps to `--model gpt-6.3-astra --effort medium`, and an effort named
-  in the request still wins). Ladder: `low | medium | high | xhigh`.
+  when the request explicitly names them (`astra` maps to
+  `--model gpt-6.3-astra --effort medium`, and an effort named in the request
+  still wins). The AIDEA gateway does not serve `gpt-5.3-codex-spark` and
+  rejects it with a 403, so there is no `spark` alias.
+  Ladder: `low | medium | high | xhigh`.
 
 Forwarding rules:
 

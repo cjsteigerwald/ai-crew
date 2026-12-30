@@ -77,16 +77,20 @@ const MINIMAL_EFFORT_REJECTING_MODELS = [
   {
     // Sol and Luna moved to GPT-6 when this fork followed upstream v0.8.2. The
     // Codex model registry lists no `none`/`minimal` for either (nor for
-    // gpt-6.1-sol), so they get the same warning.
+    // gpt-6.1-sol), so they get the same warning. gpt-6.2-sol is the sol
+    // lane's model; gpt-6-sol is no longer served but still matches, so a
+    // stale pin keeps its warning. The gateway catalog lists gpt-6.2-sol's
+    // efforts from `low` up, with no `none`/`minimal`.
     pattern: /^gpt-6(\.\d+)?-(sol|luna)/i,
     label: "GPT-6 Sol/Luna",
-    ladder: "The usable ladder on gpt-6-sol/luna is low|medium|high|xhigh."
+    ladder: "The usable ladder on gpt-6.2-sol (and the retired gpt-6-sol) and gpt-6-luna is low|medium|high|xhigh."
   }
 ];
 
-// A null/blank model means the codex config picks one, and that default is a
-// 5.6 model here — so an absent model is treated as 5.6 too. A false warning
-// costs a line of stderr; a missed one costs a whole job.
+// A null/blank model means the model is whatever ~/.codex/config.toml sets,
+// which may be a strict-family model — so an absent model is treated as the
+// first strict family. A false warning costs a line of stderr; a missed one
+// costs a whole job.
 function modelRejectsMinimalEfforts(model) {
   const name = String(model ?? "").trim();
   if (name === "") {
@@ -995,9 +999,12 @@ async function executeAdversarialReviewRun(vendor, request) {
 
   const result = await vendor.runAppServerTurn(context.repoRoot, {
     prompt,
-    // Raw, NOT alias-normalized: the companion normalizes `spark` only on the
-    // task path (handleTask, :773); handleReviewCommand forwards options.model
-    // untouched (:748). Matching that keeps the two paths interchangeable.
+    // Raw, NOT alias-normalized: the upstream companion still normalizes its
+    // `spark` alias on the task path (handleTask, :773), and
+    // handleReviewCommand forwards options.model untouched (:748). Matching
+    // that keeps the two paths interchangeable. This plugin advertises no
+    // `spark` alias: the AIDEA gateway does not serve gpt-5.3-codex-spark
+    // and rejects it with a 403.
     model: request.model,
     sandbox: "read-only",
     outputSchema: vendor.readOutputSchema(
@@ -1322,9 +1329,10 @@ async function main() {
   const sensitivity = classifyReviewSensitivity(vendor, { cwd, target, effort, effortGiven });
   const effectiveEffort = effort;
 
-  // Warn, never block. No --model means the codex config picks the model, and
-  // that default is a 5.6 model here, so an absent model is treated as 5.6 too
-  // — a false warning costs a line of stderr, a missed one costs a whole job.
+  // Warn, never block. No --model means the model is whatever
+  // ~/.codex/config.toml sets, which may be a strict-family model, so an absent
+  // model is treated as strict too — a false warning costs a line of stderr, a
+  // missed one costs a whole job.
   //
   // About the effort that will actually be SENT, because the warning ends
   // "expect this job to fail at the API" — a prediction about the turn.
