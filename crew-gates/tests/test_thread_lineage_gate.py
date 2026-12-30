@@ -175,6 +175,14 @@ class ThreadLineageGate(unittest.TestCase):
             self.assertIn(step, reason)
         self.assertLess(reason.index("t3_thread_wait"), reason.index("action settle"))
         self.assertLess(reason.index("action settle"), reason.index("bin/t3-delete-thread"))
+        # Step 3 names the exact installed tool (here, this checkout's dev-workflow/bin).
+        tool = os.path.realpath(os.path.join(os.path.dirname(HOOK), "..", "..",
+                                             "dev-workflow", "bin", "t3-delete-thread"))
+        self.assertTrue(os.access(tool, os.X_OK), tool)
+        self.assertIn(f"`{tool} {PRED}`", reason)
+        # A wildcard path could expand to several copies, read as extra ids: refused.
+        self.assertIn(f"continues {PRED}", self.tool(
+            CONT, "Bash", command=f"/p/dev-workflow/*/bin/t3-delete-thread {PRED}"))
         self.assertIn(f"continues {PRED}", self.tool(CONT, "Read", file_path="/x"))
         # Reading, waiting on, settling and deleting the predecessor stay open.
         self.assertIsNone(self.tool(CONT, "mcp__t3-code__t3_thread_organize",
@@ -230,6 +238,18 @@ class ThreadLineageGate(unittest.TestCase):
         self.launch(PRED, "Cert rotation (1)", marker=PRED, event="PostToolUse",
                     response=json.dumps({"threadId": CONT}))
         self.assertIn(f"continues {PRED}", self.tool(CONT, "Edit", file_path="/x"))
+
+    def test_marker_wins_over_a_done_written_at_the_same_moment(self):
+        # The parent's record removed .done just before the child's own lookup wrote it:
+        # both files exist, and the live predecessor must still be deleted first.
+        self.set_threads({PRED: "Cert rotation", CONT: "Cert rotation (1)"})
+        marker = self.unknown_path(CONT)[:-len(".unknown")]
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        with open(marker, "w") as f:
+            f.write(PRED)
+        open(marker + ".done", "w").close()
+        self.assertIn(f"continues {PRED}", self.tool(CONT, "Edit", file_path="/x"))
+        self.assertFalse(os.path.exists(marker + ".done"))
 
     def test_empty_history_holds_side_effects_then_decides(self):
         # No first message visible yet: side-effecting tools get a retry deny, read-only

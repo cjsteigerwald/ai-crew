@@ -24,6 +24,7 @@ PreToolUse  any tool: with no marker yet, read this thread's first prompt once f
 Does nothing outside T3 (no T3CODE_THREAD_ID). Off switch: CLAUDE_THREAD_LINEAGE_GATE=off.
 """
 import contextlib
+import glob
 import hashlib
 import json
 import os
@@ -180,10 +181,30 @@ def record_launch(self_id, payload):
                 os.remove(stale)
 
 
+def delete_tool():
+    """The absolute path of the newest installed dev-workflow `t3-delete-thread`, found
+    next to this hook (the plugin cache keeps <plugin>/<version>/ side by side; a source
+    checkout keeps dev-workflow/bin/ beside crew-gates/), so the deny can name an exact
+    command: the agent cannot list directories while the gate holds it."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    cache = glob.glob(os.path.join(here, "..", "..", "..", "dev-workflow", "*", "bin",
+                                   "t3-delete-thread"))
+
+    def version(p):
+        v = os.path.basename(os.path.dirname(os.path.dirname(p)))
+        return tuple(int(x) if x.isdigit() else -1 for x in v.split("."))
+    for p in sorted(cache, key=version, reverse=True) + glob.glob(
+            os.path.join(here, "..", "..", "dev-workflow", "bin", "t3-delete-thread")):
+        if os.access(p, os.X_OK):
+            return os.path.realpath(p)
+    return "<dev-workflow plugin dir>/bin/t3-delete-thread"
+
+
 def finishing_command(cmd, pred):
     """True only for `<dir>/t3-delete-thread [--json] PRED` or `t3 thread show <id> ...`.
-    With pred None only the show form passes."""
-    if any(c in cmd for c in ";&|`$()<>\n"):
+    With pred None only the show form passes. Globs are refused: a wildcard path can
+    expand to several installed copies, which the delete tool reads as extra ids."""
+    if any(c in cmd for c in ";&|`$()<>\n*?[{"):
         return False
     try:
         words = shlex.split(cmd)
@@ -232,7 +253,13 @@ def check_continuation(self_id, tool, tool_input):
     path = marker_path(self_id)
     done = path + ".done"  # this thread has no live predecessor: never look again
     if os.path.exists(done):
-        return
+        if not os.path.exists(path):
+            return
+        # Both exist only when the parent's record landed while this thread was writing
+        # done (the delete path below removes the marker before writing done): the
+        # marker wins.
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(done)
     os.makedirs(STATE, exist_ok=True)
     if not os.path.exists(path):
         # The parent writes the marker in its PostToolUse, which can land after this
@@ -253,9 +280,9 @@ def check_continuation(self_id, tool, tool_input):
     except FileNotFoundError:
         return  # a parallel call found the predecessor gone and wrote done first
     if t3_show(pred) is None:
-        open(done, "w").close()
         with contextlib.suppress(FileNotFoundError):
             os.remove(path)
+        open(done, "w").close()
         return
     if tool in READ_ONLY:
         return
@@ -269,8 +296,7 @@ def check_continuation(self_id, tool, tool_input):
          f"calls work until it is gone; skills and file reads are blocked, so do not load "
          f"a skill for this. 1) t3_thread_wait threadId {pred}, repeated until it is idle. "
          f"2) t3_thread_organize action settle, threadId {pred}. "
-         f"3) Bash: `<dev-workflow plugin>/bin/t3-delete-thread {pred}` (the newest "
-         f"installed version dir under ~/.claude/plugins/cache/*/dev-workflow/). "
+         f"3) Bash: `{delete_tool()} {pred}`. "
          f"4) Confirm it is gone: t3_thread_read threadId {pred} returns thread_not_found. "
          f"If t3-delete-thread refuses it and waiting does not help, ask the owner to "
          f"delete {pred}, or to relaunch this thread with CLAUDE_THREAD_LINEAGE_GATE=off.")
