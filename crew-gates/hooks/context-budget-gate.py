@@ -476,6 +476,36 @@ def _has_legacy_remotes(gitdir):
     return False
 
 
+def _push_metadata_safe(gitdir):
+    """Keep push metadata inside its git dir, itself checked by _touches_config.
+    Git can write through config (-u) and update tracking refs and their reflogs.
+    Check links throughout refs and logs since fetch refspecs choose the paths."""
+    for name in ("config", "config.worktree", "commondir", "HEAD", "packed-refs",
+                 "objects", "shallow", "remotes", "branches", "refs", "logs"):
+        path = os.path.join(gitdir, name)
+        if os.path.islink(path) and _below(path, gitdir) is None:
+            return False
+    pending = [os.path.join(gitdir, name) for name in ("refs", "logs")]
+    seen = set()
+    while pending:
+        real = os.path.realpath(pending.pop())
+        if real in seen:
+            continue
+        seen.add(real)
+        try:
+            with os.scandir(real) as entries:
+                for entry in entries:
+                    if entry.is_symlink() and _below(entry.path, gitdir) is None:
+                        return False
+                    if entry.is_dir():
+                        pending.append(entry.path)
+        except FileNotFoundError:
+            continue  # e.g. no reflogs yet
+        except OSError:
+            return False
+    return True
+
+
 def _repo_configs(d, push=False):
     """The config texts (`config`, `config.worktree`) of the repo git finds from `d`, [] for
     none, or None when git run in `d` could read or change a config entry: `d` touches
@@ -485,7 +515,7 @@ def _repo_configs(d, push=False):
     elsewhere (core.worktree, an include), git metadata that cannot be read as a plain
     file, or a git dir git would not take (no valid HEAD, objects/ or refs/: git would
     walk past it to a repo above) counts as reaching config too. For push, also refuse
-    legacy remote files in the sending repo."""
+    legacy remote files and metadata links that escape the git dir."""
     p = os.path.realpath(d)
     texts = []
     paths = [p]
@@ -495,6 +525,8 @@ def _repo_configs(d, push=False):
         if os.path.lexists(dotgit):
             gitdir = dotgit
             if not os.path.isdir(dotgit):
+                if push and _touches_config(dotgit):
+                    return None
                 text = _git_file(dotgit)
                 if text is None:
                     return None
@@ -510,13 +542,15 @@ def _repo_configs(d, push=False):
                 return None
             gitdirs = [gitdir] + ([os.path.join(gitdir, common.strip())]
                                   if common.strip() else [])
-            if push and any(_has_legacy_remotes(g) for g in gitdirs):
+            if any(_touches_config(g) for g in gitdirs):
+                return None
+            if push and any(not _push_metadata_safe(g) or _has_legacy_remotes(g)
+                            for g in gitdirs):
                 return None
             head = _git_file(os.path.join(gitdir, "HEAD"))
             if not (head and RE_GIT_HEAD.match(head)) or not all(
                     os.path.isdir(os.path.join(gitdirs[-1], n)) for n in ("objects", "refs")):
                 return None
-            paths += gitdirs
             for text in (_git_file(os.path.join(g, n), newline="")
                          for g in gitdirs for n in ("config", "config.worktree")):
                 if text is None or RE_GIT_CONFIG_MOVES.search(text):
@@ -583,7 +617,7 @@ def _push_url_allowed(url):
         path = os.path.expanduser(url)
     if not os.path.isabs(path) or not _fs_path(path):
         return False
-    return not any(_in_write_root(p) or _repo_configs(p) is None
+    return not any(_in_write_root(p) or _repo_configs(p, push=True) is None
                    for p in (path, path + ".git"))
 
 

@@ -1014,6 +1014,60 @@ class TestHandoffAllowlist(Base):
                 self.denied("Bash", {"command": "git push"})
                 self.denied("Bash", {"command": "git push origin main"})
 
+    def test_git_push_rejects_metadata_symlinks_into_config(self):
+        for name in ("config", "config.worktree", "HEAD", "packed-refs", "refs",
+                     "refs/remotes", "refs/remotes/origin", "logs", "logs/refs",
+                     "logs/refs/remotes/origin", "logs/refs/remotes/origin/main"):
+            with self.subTest(name=name):
+                repo = git_repo(os.path.join(self.work, name.replace("/", "-")))
+                path = os.path.join(repo, ".git", name)
+                target = os.path.join(self.config, name.replace("/", "-"))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                if os.path.exists(path):
+                    os.rename(path, target)
+                elif name in ("config.worktree", "packed-refs") or name.endswith("/main"):
+                    open(target, "w").close()
+                else:
+                    os.mkdir(target)
+                os.symlink(target, path)
+                for cmd in ("git push origin main", "git push -u origin main"):
+                    self.denied("Bash", {"command": cmd}, cwd=repo)
+
+    def test_git_push_checks_links_in_local_remote(self):
+        bare = bare_repo(os.path.join(self.td.name, "remote.git"))
+        git_repo(self.work, f'[remote "origin"]\n\turl = {bare}\n')
+        cmd = {"command": "git push origin main"}
+        heads = os.path.join(bare, "refs", "heads")
+        os.mkdir(os.path.join(bare, "branches-dir"))
+        os.symlink("../branches-dir", heads)
+        self.allowed("Bash", cmd)
+        os.symlink(self.config, os.path.join(heads, "topic"))
+        self.denied("Bash", cmd)
+
+    def test_git_push_checks_linked_worktree_and_common_metadata(self):
+        common = os.path.join(self.work, ".git")
+        gitdir = os.path.join(common, "worktrees", "linked")
+        linked = os.path.join(self.td.name, "linked")
+        os.makedirs(gitdir)
+        os.mkdir(linked)
+        with open(os.path.join(linked, ".git"), "w") as fh:
+            fh.write(f"gitdir: {gitdir}\n")
+        with open(os.path.join(gitdir, "HEAD"), "w") as fh:
+            fh.write("ref: refs/heads/topic\n")
+        with open(os.path.join(gitdir, "commondir"), "w") as fh:
+            fh.write("../..\n")
+        for cmd in ("git push origin main", "git push -u origin main"):
+            self.allowed("Bash", {"command": cmd}, cwd=self.work)
+            self.allowed("Bash", {"command": cmd}, cwd=linked)
+        for root, name in ((gitdir, "commondir"), (common, "config")):
+            path = os.path.join(root, name)
+            target = os.path.join(self.config, name)
+            os.rename(path, target)
+            os.symlink(target, path)
+            self.denied("Bash", {"command": "git push -u origin main"}, cwd=linked)
+            os.unlink(path)
+            os.rename(target, path)
+
     def test_git_push_checks_keys_in_common_and_linked_worktree_configs(self):
         cmd = {"command": "git push origin main"}
         for location in ("common", "linked"):
