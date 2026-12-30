@@ -8,15 +8,18 @@ PreToolUse  t3_thread_launch: a launch whose prompt carries the line
             A launch without that line is denied when it still looks like a handoff:
             a title ending in " (N)" or "(continued)", or continuation wording in the
             prompt ("continuation of", "continue <slug>", "handed off", or a line
-            starting "Resume:"). Each create_threads item gets the same checks.
+            starting "Resume:", "Predecessor thread:" or "Predecessor-thread:").
+            Each create_threads item gets the same checks.
 PostToolUse t3_thread_launch: for a handoff, write a marker mapping the new thread id
             to its predecessor.
             The marker overrides an earlier "no predecessor" (done) decision.
 PreToolUse  any tool: with no marker yet, read this thread's first prompt once for the
             `predecessor-thread:` line and write the marker from it (the parent's
             PostToolUse can land after the child's first call); the line counts only
-            when this thread's title is the predecessor's title plus " (N+1)". While T3
-            shows no first message yet, deny side-effecting tools with a retry reason;
+            when this thread's title is the predecessor's title plus " (N+1)".
+            Without that strict line, a loose "Predecessor thread:" line naming a
+            live thread by id, URL or Markdown link counts regardless of title.
+            While T3 shows no first message yet, deny side-effecting tools with a retry reason;
             after UNKNOWN_MAX_CHECKS checks or UNKNOWN_MAX_SECONDS, fail open with a
             stderr line. In a thread with a marker, deny every tool except reading,
             settling and deleting the predecessor until `t3 thread show` reports it
@@ -42,11 +45,16 @@ SIDE_EFFECTS = {"Edit", "Write", "NotebookEdit", "Bash", LAUNCH, CREATE_THREADS}
 UNKNOWN_MAX_CHECKS = 5
 UNKNOWN_MAX_SECONDS = 60
 MARK_RE = re.compile(r"^[ \t]*predecessor-thread:[ \t]*(\S+)[ \t]*$", re.M)
+LOOSE_MARK_RE = re.compile(
+    r"^[ \t]*predecessor[ -]thread:[ \t]*"
+    r"(?:(?P<link>\[[^\]\r\n]*\]\()?t3-thread://v2/[^/\s]+/)?"
+    r"(?P<id>[a-z0-9][a-z0-9:-]*)(?(link)\))[ \t]*\r?$", re.I | re.M)
 NUM_RE = re.compile(r"^(.*?) \((\d+)\)$")
 # A launch without the marker that still reads like a handoff is denied.
 LOOKS_HANDOFF_TITLE = re.compile(r" \(\d+\)\s*$|\(continued\)\s*$", re.I)
 LOOKS_HANDOFF_PROMPT = re.compile(r"\bcontinuation of\b|\bcontinue [a-z0-9]+(?:-[a-z0-9]+)+\b"
-                                  r"|\bhanded off\b|^[ \t]*Resume:", re.I | re.M)
+                                  r"|\bhanded off\b|^[ \t]*(?:Resume|predecessor[ -]thread):",
+                                  re.I | re.M)
 ORGANIZE = T3 + "t3_thread_organize"
 READ_ONLY = {T3 + n for n in ("t3_thread_read", "t3_thread_wait", "t3_thread_list",
                               "task_status")} | {"ToolSearch"}
@@ -95,14 +103,20 @@ def first_prompt_predecessor(self_id):
     """The predecessor named by this thread's first user message: its id, "" when that
     message names none, or None when T3 shows no first user message yet (ask again later).
     Messages come oldest first, so ask for all of them and take the first user one.
-    A marker counts only when this thread is titled exactly the predecessor's title plus
+    A strict marker counts only when this thread is titled the predecessor's title plus
     " (N+1)", as check_launch requires, so a quoted example does not name a predecessor."""
     d = t3_json(self_id, messages=ALL_MESSAGES) or {}
     first = next((m for m in d.get("messages") or [] if m.get("role") == "user"), None)
     if first is None:
         return None
-    m = MARK_RE.search(str(first.get("text") or ""))
-    if not m or m.group(1) == self_id:
+    prompt = str(first.get("text") or "")
+    m = MARK_RE.search(prompt)
+    if not m:
+        loose = LOOSE_MARK_RE.search(prompt)
+        if not loose or loose["id"] == self_id or t3_show(loose["id"]) is None:
+            return ""
+        return loose["id"]
+    if m.group(1) == self_id:
         return ""
     pred = t3_show(m.group(1))
     title = str((d.get("thread") or {}).get("title") or "").strip()
