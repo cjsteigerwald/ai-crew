@@ -237,6 +237,22 @@ else
   fail "test-intake-adopt-sh.sh reported a failure (see above)"
 fi
 
+echo "== intake-gate.sh behavior =="
+
+if bash "$HERE/test-intake-gate-sh.sh"; then
+  :
+else
+  fail "test-intake-gate-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake merge authorization (merge-gate.py) =="
+
+if bash "$HERE/test-intake-merge-auth-sh.sh"; then
+  :
+else
+  fail "test-intake-merge-auth-sh.sh reported a failure (see above)"
+fi
+
 echo "== review-policy skill =="
 
 # Content pin on the skill BODY (everything after the frontmatter's closing
