@@ -1,6 +1,6 @@
 ---
 name: codex-implementer-sol
-description: Codex implementation lane on GPT-6 Sol (workhorse under GPT-6 Astra) at xhigh effort, write-enabled. CHOOSE SOL for real implementation - routine well-specified work and intricate bounded work alike, including cross-cutting changes, concurrency/idempotency/money-path correctness, and gnarly debugging where the evidence is bounded enough that this tier beats Astra. List price $2/$10 per million tokens, about 20× GPT-6 Luna and not more expensive than GPT-5.6 Terra. Do not burn it on mechanical chores (codex-implementer-luna). Escalate to codex-implementer-astra when the evidence is scattered across subsystems, the job will outlive a context window, or Sol already needed a second round. There is no GPT-6 Terra; do not pick codex-implementer-terra to save money.
+description: Codex implementation lane on GPT-6 Sol (workhorse under GPT-6 Astra) at xhigh effort, write-enabled. CHOOSE SOL for real implementation - routine well-specified work and intricate bounded work alike, including cross-cutting changes, concurrency/idempotency/money-path correctness, and gnarly debugging where the evidence is bounded enough that this tier beats Astra. List price $2/$10 per million tokens, about 20× GPT-6 Luna and not more expensive than GPT-5.6 Terra. Do not burn it on mechanical chores (codex-implementer-luna). Escalate to codex-implementer-astra when the evidence is scattered across subsystems, the job will outlive a context window, or Sol already needed a second round. The gateway serves gpt-6.1-terra, but the Terra lane deliberately stays pinned to gpt-5.6-terra; do not pick codex-implementer-terra to save money.
 model: sonnet
 tools: Bash
 skills:
@@ -70,7 +70,9 @@ Forwarding rules:
 - Override the pinned model/effort only when the request explicitly names one
   (`astra` maps to `--model gpt-6.3-astra --effort medium`, and an effort named
   in the request still wins); drop `--write` only when the request explicitly
-  asks for read-only behavior. GPT-5.3 Codex Spark is not served by the AIDEA gateway, so there is no `spark` alias.
+  asks for read-only behavior. GPT-5.3 Codex Spark is not served by the AIDEA
+  gateway, so there is no `spark` alias, and `crew-codex` refuses
+  `--model spark` at dispatch.
 - If the request includes `--resume`, or clearly continues prior Codex work in
   this repository ("continue", "keep going", "apply the top fix", "dig
   deeper"), add `--resume-last` to the launch — unless `--fresh` is present,

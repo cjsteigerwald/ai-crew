@@ -100,7 +100,9 @@ crew-codex $sub [flags] [focus text]
 Flags codex-companion actually parses on the review path:
   --base <ref>                  diff base (default: main)
   --scope <auto|working-tree|branch>
-  --model <model>               model override for this review
+  --model <model>               model override for this review; spark and
+                                gpt-5.3-codex-spark are refused (the AIDEA
+                                gateway does not serve them)
   --cwd <path>                  workspace root
   --json                        machine-readable output
   --wait | --background         run inline, or detach and return a job id
@@ -165,7 +167,9 @@ Flags codex-companion parses on the task path:
   --background                  detach and return a job id
   --write                       allow file writes (default: read-only)
   --resume-last | --resume | --fresh
-  --model <model>               model override
+  --model <model>               model override; spark and gpt-5.3-codex-spark
+                                are refused (the AIDEA gateway does not serve
+                                them)
   --effort <none|minimal|low|medium|high|xhigh>
   --cwd <path>                  workspace root
   --prompt-file <path>          read the prompt from a file
@@ -285,6 +289,45 @@ if [[ "$1" == "task" ]]; then
     esac
   done
 fi
+
+# ---- unserved-model guard: spark never reaches the companion ----------------
+# The AIDEA gateway does not serve GPT-5.3 Codex Spark, but the upstream
+# companion still carries a `spark` alias (codex-companion.mjs MODEL_ALIASES)
+# that rewrites `--model spark` to gpt-5.3-codex-spark on the task path, and
+# the review paths forward the raw value. Either way the job would start and
+# then fail at the gateway. Refuse it here, before the companion is resolved,
+# on every forwarded subcommand whose companion parser takes a model.
+crew_model_unserved() { # $1 = a model value; true when the gateway cannot serve it
+  local v
+  v="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  [[ "$v" == "spark" || "$v" == "gpt-5.3-codex-spark" ]]
+}
+crew_refuse_unserved_model() { # $1 = subcommand, $2 = the model value given
+  echo "crew-codex: $1 refused --model '$2': the AIDEA gateway does not serve GPT-5.3 Codex Spark (gpt-5.3-codex-spark, the model the upstream 'spark' alias names). Use a model from the gateway catalog (${CODEX_HOME:-$HOME/.codex}/ai-gateway-aidea-*.models.json), for example gpt-6.2-sol." >&2
+  exit 2
+}
+case "$1" in
+  task|review|adversarial-review)
+    # Mirrors the companion's parser (lib/args.mjs parseArgs): `--model X`,
+    # `--model=X`, and the `m` alias as `-m X`, `--m X` or `--m=X`; nothing
+    # after `--` is an option. Every model value is checked, not only the
+    # last, so a refused id is never let through by a later override.
+    model_pending=0
+    for arg in "${@:2}"; do
+      if [[ $model_pending -eq 1 ]]; then
+        if crew_model_unserved "$arg"; then crew_refuse_unserved_model "$1" "$arg"; fi
+        model_pending=0
+        continue
+      fi
+      [[ "$arg" == "--" ]] && break
+      case "$arg" in
+        --model|--m|-m) model_pending=1 ;;
+        --model=*|--m=*)
+          if crew_model_unserved "${arg#*=}"; then crew_refuse_unserved_model "$1" "${arg#*=}"; fi ;;
+      esac
+    done
+    ;;
+esac
 
 if ! command -v node >/dev/null 2>&1; then
   echo "crew-codex: node is required (the codex companion runtime is a Node script)" >&2
@@ -1455,6 +1498,10 @@ if [[ "${1:-}" == "redirect" ]]; then
     echo "crew-codex: redirect needs the new instruction text — usage: crew-codex redirect <job-id> \"<instruction>\"" >&2
     exit 2
   fi
+  # The relaunch is a companion `task`, so the unserved-model guard applies.
+  if [[ -n "$R_MODEL" ]] && crew_model_unserved "$R_MODEL"; then
+    crew_refuse_unserved_model redirect "$R_MODEL"
+  fi
 
   # --resume-last resumes the newest task thread for THIS cwd, so the job being
   # redirected has to be that newest job or we would silently steer another one.
@@ -1463,6 +1510,12 @@ if [[ "${1:-}" == "redirect" ]]; then
   if [[ "$jfound" != "FOUND" ]]; then
     echo "crew-codex: job $JOB_ID not found in codex state (pruned, session-cleaned, or wrong id)$(crew_cwd_hint "$JOB_ID")" >&2
     exit 2
+  fi
+  # With no --model the relaunch inherits the job's recorded model, which a job
+  # launched before this guard may have stored as gpt-5.3-codex-spark.
+  if [[ -z "$R_MODEL" ]] && crew_model_unserved "$jmodel"; then
+    echo "crew-codex: job $JOB_ID ran on $jmodel; pass redirect --model <a served model> to relaunch it" >&2
+    crew_refuse_unserved_model redirect "$jmodel"
   fi
   if [[ -n "$jcwd" && "$jcwd" != "$PWD" ]]; then
     echo "crew-codex: job $JOB_ID belongs to cwd $jcwd; re-run redirect from that directory so --resume-last targets its thread" >&2

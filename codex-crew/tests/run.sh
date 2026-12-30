@@ -1519,6 +1519,32 @@ check "bare 'help' still forwards as a task prompt" 0 "COMPANION-RAN:task|help" 
 out="$(run_guard task --effort high "do the thing")" && rc=0 || rc=$?
 check "task --effort forwards untouched" 0 "COMPANION-RAN:task|--effort|high|do the thing" "$rc" "$out"
 
+# Case 27b: the AIDEA gateway does not serve GPT-5.3 Codex Spark, and the
+# upstream companion's `spark` alias maps to it. Every spelling the companion's
+# parser accepts must be refused BEFORE dispatch: exit 2, a message naming the
+# gateway, and an empty invocation record.
+for spark_args in "task --model spark" "task --model=spark" "task -m spark" \
+                  "task --m spark" "task --m=spark" "task --model SPARK" \
+                  "task --model gpt-5.3-codex-spark" "task --background --write --model gpt-6.2-sol --model spark" \
+                  "review --model spark" "review -m gpt-5.3-codex-spark" "review --model=spark"; do
+  # shellcheck disable=SC2086  # word-splitting the case string is the point
+  out="$(run_guard $spark_args "do the thing")" && rc=0 || rc=$?
+  check "crew-codex $spark_args is refused" 2 "AIDEA gateway does not serve GPT-5.3 Codex Spark" "$rc" "$out"
+  check_no_dispatch "crew-codex $spark_args did not dispatch" "$INVOKED"
+done
+# redirect relaunches as a companion task, so its own --model is guarded too.
+out="$(run_guard redirect task-x-y --model spark "change course")" && rc=0 || rc=$?
+check "crew-codex redirect --model spark is refused" 2 "AIDEA gateway does not serve GPT-5.3 Codex Spark" "$rc" "$out"
+check_no_dispatch "crew-codex redirect --model spark did not dispatch" "$INVOKED"
+# A served model still passes through untouched, on both companion paths...
+out="$(run_guard task --model gpt-6.2-sol "do the thing")" && rc=0 || rc=$?
+check "task --model gpt-6.2-sol forwards untouched" 0 "COMPANION-RAN:task|--model|gpt-6.2-sol|do the thing" "$rc" "$out"
+out="$(run_guard review -m gpt-6.1-terra --base main)" && rc=0 || rc=$?
+check "review -m gpt-6.1-terra forwards untouched" 0 "COMPANION-RAN:review|-m|gpt-6.1-terra|--base|main" "$rc" "$out"
+# ...and `spark` after the `--` sentinel is prompt text, not a model.
+out="$(run_guard task -- --model spark)" && rc=0 || rc=$?
+check "task -- --model spark forwards as prompt text" 0 "COMPANION-RAN:task|--|--model|spark" "$rc" "$out"
+
 # Case 28: bare crew-codex and top-level help print usage, forward nothing
 out="$(run_guard)" && rc=0 || rc=$?
 check "bare crew-codex exits 0" 0 "Subcommands crew-codex handles itself" "$rc" "$out"
@@ -2288,6 +2314,21 @@ done
 out="$(run_effort adversarial-review --effort)" && rc=0 || rc=$?
 check "bare --effort with no value refused" 2 "without a value" "$rc" "$out"
 check_no_dispatch "valueless --effort did not dispatch" "$INVOKED_E"
+
+# Case 46b: adversarial-review runs on crew-codex's own driver, which forwards
+# the raw model to the turn. A spark request must stop before the driver too:
+# no companion invocation and no turn record.
+for spark_args in "--model spark" "--model=gpt-5.3-codex-spark" "-m spark"; do
+  # shellcheck disable=SC2086
+  out="$(run_effort adversarial-review --effort low $spark_args "focus")" && rc=0 || rc=$?
+  check "adversarial-review $spark_args is refused" 2 "AIDEA gateway does not serve GPT-5.3 Codex Spark" "$rc" "$out"
+  check_no_dispatch "adversarial-review $spark_args did not reach the companion" "$INVOKED_E"
+  if [[ ! -e "$TMP/effort/turn.json" ]]; then
+    echo "PASS: adversarial-review $spark_args started no turn"; pass=$((pass + 1))
+  else
+    echo "FAIL: adversarial-review $spark_args reached runAppServerTurn ($(cat "$TMP/effort/turn.json"))"; fail=$((fail + 1))
+  fi
+done
 
 # Case 47: none/minimal are ACCEPTED (the runtime takes them) but warned about
 # on gpt-5.6 models, which 400 on reasoning.effort for those two values. The
@@ -3881,6 +3922,10 @@ if grep -q 'adversarial-review --background --model' "$REVIEWER_MD"; then
 else
   echo "FAIL: reviewer lane adversarial command lost --background"; fail=$((fail + 1))
 fi
+# The check above accepts any model. Pin the exact route: the adversarial lane
+# runs on gpt-6.2-sol, a model the AIDEA gateway catalog serves.
+check_contains "reviewer lane adversarial route pins gpt-6.2-sol" "$REVIEWER_MD" \
+  'crew-codex adversarial-review --background --model gpt-6.2-sol --effort <level>'
 # Assert the probe that SHOULD be there, not merely the absence of the old one:
 # deleting the probe outright satisfies an absence check.
 if grep -qF "grep -q 'review-with-effort' \"\$(command -v crew-codex)\"" "$REVIEWER_MD"; then

@@ -72,7 +72,9 @@ Forwarding rules:
   that before concluding a job is gone.
 - Override the pinned model/effort only when the request explicitly names one
   (`astra` is already this lane's pin); drop `--write` only when the request
-  explicitly asks for read-only behavior. GPT-5.3 Codex Spark is not served by the AIDEA gateway, so there is no `spark` alias.
+  explicitly asks for read-only behavior. GPT-5.3 Codex Spark is not served by
+  the AIDEA gateway, so there is no `spark` alias, and `crew-codex` refuses
+  `--model spark` at dispatch.
 - If the request includes `--resume`, or clearly continues prior Codex work in
   this repository ("continue", "keep going", "apply the top fix", "dig
   deeper"), add `--resume-last` to the launch — unless `--fresh` is present,

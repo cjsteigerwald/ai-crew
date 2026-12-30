@@ -72,7 +72,9 @@ Command selection — pick ONE launch command for the request:
   Keep this read-only route without `--write`. Override model/effort pins only
   when the request explicitly names them (`astra` maps to
   `--model gpt-6.3-astra --effort medium`, and an effort named in the request
-  still wins). GPT-5.3 Codex Spark is not served by the AIDEA gateway, so there is no `spark` alias. Ladder: `low | medium | high | xhigh`.
+  still wins). GPT-5.3 Codex Spark is not served by the AIDEA gateway, so there
+  is no `spark` alias, and `crew-codex` refuses `--model spark` at dispatch.
+  Ladder: `low | medium | high | xhigh`.
 
 Forwarding rules:
 

@@ -87,9 +87,10 @@ const MINIMAL_EFFORT_REJECTING_MODELS = [
   }
 ];
 
-// A null/blank model means the codex config picks one, and that default is a
-// 5.6 model here — so an absent model is treated as 5.6 too. A false warning
-// costs a line of stderr; a missed one costs a whole job.
+// A null/blank model means the model is whatever ~/.codex/config.toml sets,
+// which may be a strict-family model — so an absent model is treated as the
+// first strict family. A false warning costs a line of stderr; a missed one
+// costs a whole job.
 function modelRejectsMinimalEfforts(model) {
   const name = String(model ?? "").trim();
   if (name === "") {
@@ -1002,7 +1003,8 @@ async function executeAdversarialReviewRun(vendor, request) {
     // `spark` alias on the task path (handleTask, :773), and
     // handleReviewCommand forwards options.model untouched (:748). Matching
     // that keeps the two paths interchangeable. This plugin advertises no
-    // `spark` alias: the AIDEA gateway does not serve gpt-5.3-codex-spark.
+    // `spark` alias: the AIDEA gateway does not serve gpt-5.3-codex-spark,
+    // and bin/crew-codex refuses `--model spark` before this driver runs.
     model: request.model,
     sandbox: "read-only",
     outputSchema: vendor.readOutputSchema(
@@ -1327,9 +1329,10 @@ async function main() {
   const sensitivity = classifyReviewSensitivity(vendor, { cwd, target, effort, effortGiven });
   const effectiveEffort = effort;
 
-  // Warn, never block. No --model means the codex config picks the model, and
-  // that default is a 5.6 model here, so an absent model is treated as 5.6 too
-  // — a false warning costs a line of stderr, a missed one costs a whole job.
+  // Warn, never block. No --model means the model is whatever
+  // ~/.codex/config.toml sets, which may be a strict-family model, so an absent
+  // model is treated as strict too — a false warning costs a line of stderr, a
+  // missed one costs a whole job.
   //
   // About the effort that will actually be SENT, because the warning ends
   // "expect this job to fail at the API" — a prediction about the turn.
