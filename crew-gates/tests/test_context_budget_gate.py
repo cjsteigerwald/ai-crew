@@ -1232,9 +1232,16 @@ class TestHandoffAllowlist(Base):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("CLAUDE_CONTEXT_BUDGET") and k != "T3CODE_THREAD_ID"}
         env.update(HOME=self.home, CLAUDE_CONFIG_DIR=self.config)
-        proc = subprocess.run([sys.executable, HOOK], input=payload, capture_output=True,
-                              text=True, timeout=60, env=env)
+        # Python 3.14's C decoder can parse all 100,000 levels on a large stack,
+        # leaving "git status" intact and correctly allowed. Use the stdlib Python
+        # decoder here so the payload hits the recursion limit on every runner.
+        runner = ('import runpy, sys\n'
+                  'sys.modules["_json"] = None\n'
+                  'runpy.run_path(sys.argv[1], run_name="__main__")')
+        proc = subprocess.run([sys.executable, "-S", "-c", runner, HOOK], input=payload,
+                              capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        self.assertTrue(proc.stdout.strip(), "expected a denial for unreadable tool_input")
         self.assertDenied(json.loads(proc.stdout)["hookSpecificOutput"])
 
 
