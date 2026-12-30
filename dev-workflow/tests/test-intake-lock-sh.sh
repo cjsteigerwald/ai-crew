@@ -7,10 +7,13 @@
 # other than the expected one refused, an existing destination never
 # overwritten, no lock, an owner file naming no thread, an own owner file with
 # no valid gen), the mutex (move-stale waits for it and sees a release and
-# re-claim made under it, every verb releases it, a live holder is waited for
+# re-claim made under it, every verb releases it, a failed pid write or signal
+# during acquisition leaves no mutex, a live holder is waited for
 # and never removed, a dead holder's mutex is never removed and the error
-# carries the removal command, hold takes no mutex), a read-only doc dir (hold
-# passes, claim fails at once with mkdir's reason) and usage.
+# carries the removal command, hold takes no mutex), a mkdir that is not atomic
+# (a success on a held mutex does not take it; racing claims still have one
+# winner), a read-only doc dir (hold passes, claim fails at once with mkdir's
+# reason) and usage.
 #
 # Every case uses a fresh doc dir under a temp dir.
 # Bash 3.2 compatible.
@@ -88,6 +91,41 @@ wait
 won="$(cat "$D".*.out | grep -c '^intake-lock: claimed gen 1$')"
 lost="$(cat "$D".*.out | grep -Ec '^intake-lock: owner (thread r[1-5] gen 1|unknown)')"
 [ "$won" -eq 1 ] && [ "$lost" -eq 4 ] && ok "concurrent claims: exactly one wins" || bad "concurrent claims: won=$won lost=$lost"
+
+# A mkdir that is not atomic (uutils coreutils, the default on Ubuntu 26.04,
+# reports success to callers racing to make one path). Two stand-ins on PATH,
+# each wrapping the real mkdir: `ok` reports success for a path that exists;
+# `slow` checks, waits, then creates and ignores EEXIST, so every caller that
+# checks before the first create succeeds.
+REAL_MKDIR="$(command -v mkdir)"
+for kind in ok slow; do
+  mkdir -p "$TMP/mkdir-$kind"
+  { echo '#!/usr/bin/env bash'
+    if [ "$kind" = ok ]; then
+      echo "\"$REAL_MKDIR\" \"\$1\" 2>/dev/null; exit 0"
+    else
+      echo 'if [ -e "$1" ] || [ -L "$1" ]; then echo "mkdir: $1: File exists" >&2; exit 1; fi'
+      echo 'sleep 0.3'
+      echo "\"$REAL_MKDIR\" \"\$1\" 2>/dev/null || [ -d \"\$1\" ]"
+    fi; } > "$TMP/mkdir-$kind/mkdir"
+  chmod +x "$TMP/mkdir-$kind/mkdir"
+done
+
+new_dir mkdir-not-atomic-holder
+mkdir "$D/owner.lock.mutex"; echo "$$" > "$D/owner.lock.mutex/pid"
+export INTAKE_LOCK_MUTEX_TRIES=3
+OUT="$(PATH="$TMP/mkdir-ok:$PATH" bash "$SCRIPT" claim "$D" thread-a 2>&1)"; RC=$?
+unset INTAKE_LOCK_MUTEX_TRIES
+expect "a mkdir success on a held mutex does not take it" 1 "^intake-lock: error: cannot take $D/owner.lock.mutex after 3 tries; holder pid $$ \\(running\\)$"
+[ "$(cat "$D/owner.lock.mutex/pid" 2>/dev/null)" = "$$" ] && [ ! -e "$D/owner.lock" ] && ok "the holder's pid stays and no lock is made" || bad "mutex taken over: pid $(cat "$D/owner.lock.mutex/pid" 2>&1), $(ls -A "$D")"
+
+new_dir race-mkdir-not-atomic
+for t in r1 r2 r3 r4 r5; do PATH="$TMP/mkdir-slow:$PATH" bash "$SCRIPT" claim "$D" "$t" > "$D.$t.out" 2>&1 & done
+wait
+won="$(cat "$D".*.out | grep -c '^intake-lock: claimed gen 1$')"
+lost="$(cat "$D".*.out | grep -Ec '^intake-lock: owner (thread r[1-5] gen 1|unknown)')"
+[ "$won" -eq 1 ] && [ "$lost" -eq 4 ] && ok "concurrent claims with a non-atomic mkdir: exactly one wins" || bad "concurrent claims with a non-atomic mkdir: won=$won lost=$lost: $(cat "$D".*.out)"
+[ ! -e "$D/owner.lock.mutex" ] && ok "the non-atomic race leaves no mutex" || bad "non-atomic race left a mutex: $(ls -A "$D")"
 
 new_dir interrupted
 mkdir "$D/owner.lock"
@@ -242,6 +280,25 @@ new_dir mutex-clean
 run claim "$D" thread-a; run hold "$D" thread-a 1; run claim "$D" thread-b; run release "$D" thread-a 1
 run claim "$D" thread-a; run move-stale "$D" thread-a 1; run hold "$D" thread-a 1
 [ ! -e "$D/owner.lock.mutex" ] && ok "every verb releases the mutex" || bad "mutex left: $(ls -A "$D")"
+
+# A zero file size limit allows the exclusive create but fails the pid write.
+# Ignore SIGXFSZ so the write returns an error to the shell.
+new_dir mutex-write
+OUT="$(trap '' XFSZ; ulimit -f 0; INTAKE_LOCK_MUTEX_TRIES=1 bash "$SCRIPT" claim "$D" thread-a 2>&1)"; RC=$?
+if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -Fq "cannot write $D/owner.lock.mutex/pid" && [ ! -e "$D/owner.lock.mutex" ] && [ ! -e "$D/owner.lock" ]; then
+  ok "a failed pid write leaves no mutex or lock"
+else bad "failed pid write: rc $RC, left $(ls -A "$D"): $OUT"; fi
+
+# Trace into take_mutex and signal the script just before it records ownership.
+new_dir mutex-signal
+cat > "$TMP/signal-before-owner" <<'EOF'
+set -T
+trap 'if [ "$BASH_COMMAND" = HAVE_MUTEX=1 ] && [ -f "$MUTEX/pid" ]; then kill -TERM "$$"; fi' DEBUG
+EOF
+OUT="$(BASH_ENV="$TMP/signal-before-owner" bash "$SCRIPT" claim "$D" thread-a 2>&1)"; RC=$?
+if [ "$RC" -eq 1 ] && [ ! -e "$D/owner.lock.mutex" ] && [ ! -e "$D/owner.lock" ]; then
+  ok "TERM after exclusive create leaves no mutex or lock"
+else bad "TERM after exclusive create: rc $RC, left $(ls -A "$D"): $OUT"; fi
 
 # rm_cmd <dir> — the removal command the busy error names for <dir>'s mutex.
 rm_cmd() { echo "rm -f '$1/owner.lock.mutex/pid' && rmdir '$1/owner.lock.mutex'"; }
