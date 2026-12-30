@@ -77,6 +77,18 @@ class ThreadLineageGate(unittest.TestCase):
         # A launch without the marker is not a handoff: no title rule.
         self.assertIsNone(self.launch(PRED, "Some worker"))
 
+    def test_unmarked_launch_that_looks_like_a_handoff(self):
+        self.set_threads({PRED: "Cert rotation"})
+        reason = self.launch(PRED, "Cert rotation (continued)")
+        self.assertIn("looks like a handoff", reason)
+        self.assertIn('"Cert rotation (1)"', reason)
+        self.assertIn("predecessor-thread: " + PRED, reason)
+        resume = self.run_hook(PRED, {"hook_event_name": "PreToolUse", "tool_name": LAUNCH,
+                                      "tool_input": {"title": "Next steps",
+                                                     "message": "Resume: continue x\nDo A."}})
+        self.assertIn("looks like a handoff", resume)
+        self.assertIsNone(self.launch(PRED, "Review the diff"))
+
     def test_record_reads_both_result_shapes(self):
         # Transcripts store the launch result as a JSON string; MCP blocks are a list.
         result = json.dumps({"threadId": CONT, "link": "x", "status": "preparing"})

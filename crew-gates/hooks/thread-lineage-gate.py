@@ -5,6 +5,10 @@ and is titled "<name> (N+1)".
 PreToolUse  t3_thread_launch: a launch whose prompt carries the line
             `predecessor-thread: <id>` is a handoff. Deny unless <id> is this thread and
             the title is this thread's base name plus " (N+1)" (a plain title is N=0).
+            A launch without that line is denied when it still looks like a handoff:
+            a title ending in " (N)" or "(continued)", or continuation wording in the
+            prompt ("continuation of", "continue <slug>", "handed off", "handoff", or
+            a line starting "Resume:").
 PostToolUse t3_thread_launch: for a handoff, write a marker mapping the new thread id
             to its predecessor.
 PreToolUse  any tool: in a thread with a marker, deny every tool except reading,
@@ -24,6 +28,10 @@ T3 = "mcp__t3-code__"
 LAUNCH = T3 + "t3_thread_launch"
 MARK_RE = re.compile(r"^\s*predecessor-thread:\s*(\S+)\s*$", re.M)
 NUM_RE = re.compile(r"^(.*?) \((\d+)\)$")
+# A launch without the marker that still reads like a handoff is denied.
+LOOKS_HANDOFF_TITLE = re.compile(r" \(\d+\)\s*$|\(continued\)\s*$", re.I)
+LOOKS_HANDOFF_PROMPT = re.compile(r"continuation of|\bcontinue [a-z0-9]+(?:-[a-z0-9]+)+\b"
+                                  r"|handed off|handoff|^\s*Resume:", re.I | re.M)
 ALLOWED = {T3 + n for n in ("t3_thread_read", "t3_thread_wait", "t3_thread_organize",
                             "t3_thread_list", "task_status")} | {"ToolSearch"}
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
@@ -65,8 +73,14 @@ def deny(reason):
 
 def check_launch(self_id, tool_input):
     title = str(tool_input.get("title") or "")
-    m = MARK_RE.search(str(tool_input.get("message") or ""))
+    prompt = str(tool_input.get("message") or "")
+    m = MARK_RE.search(prompt)
     if not m:
+        if LOOKS_HANDOFF_TITLE.search(title) or LOOKS_HANDOFF_PROMPT.search(prompt):
+            want = next_title((t3_show(self_id) or {}).get("title") or "")
+            deny(f"BLOCKED by thread-lineage-gate: this looks like a handoff. Add the line "
+                 f"`predecessor-thread: {self_id}` to the prompt and title it exactly "
+                 f"\"{want}\". If it is not a handoff, reword the title or prompt.")
         return  # an ordinary launch, not a handoff
     own_title = (t3_show(self_id) or {}).get("title") or ""
     want = next_title(own_title)
