@@ -253,6 +253,14 @@ else
   fail "test-intake-merge-auth-sh.sh reported a failure (see above)"
 fi
 
+echo "== intake-budget.py behavior =="
+
+if bash "$HERE/test-intake-budget-sh.sh"; then
+  :
+else
+  fail "test-intake-budget-sh.sh reported a failure (see above)"
+fi
+
 echo "== review-policy skill =="
 
 # Content pin on the skill BODY (everything after the frontmatter's closing
