@@ -4,7 +4,7 @@
 #
 # usage: intake-coverage.sh <requirements.md> <plan.md>
 #
-# requirements.md: the `## Acceptance criteria` table (template.md). Its
+# requirements.md (or a short packet.md): the `## Acceptance criteria` table (template.md). Its
 # header row names the columns; the cell under `Disposition` gives each AC's
 # disposition (it starts with active, deferred or dropped). A row whose first
 # cell is `AC-<n>` is an AC. An escaped `\|` inside a cell is text, not a
@@ -19,6 +19,18 @@
 #                            the ids it names; the entry may continue on
 #                            indented lines up to a blank line, a heading or
 #                            the next top-level `- ` line.
+# An R7 unit section `## U<n>. ...` (also `## U<n>: ...`) is a slice too. Its
+# checkbox lines (`- [ ] ` or `- [x] ` optional) carry its verification:
+#   - [ ] Unit: ...   - [ ] Live: ...   - [ ] Perf: ...
+#   - AC map: AC-1, AC-2 (<notes>)  the AC the unit delivers (`none` for no AC),
+#                            continuing on indented lines as above
+# so a unit needs no `- AC:` line or `### Verification` block; a missing line is
+# INCOMPLETE <U> missing <Unit|Live|Perf|AC map>.
+# A plan with no slice or unit heading is read as a short packet: its
+# `## Files` section is the one slice S1, which delivers every active AC; it
+# needs no AC line or Verification block. The packet may be both arguments
+# (`intake-coverage.sh packet.md packet.md`); its AC table may lack the
+# Disposition column, and then every AC is active.
 # AC ids are `AC-<n>`, listed one by one. Only criterion references count: an
 # id standing alone, not inside a word or path, so a proof command such as
 # `./tests/AC-1-2026.sh` names no AC. A range of criterion references, such as
@@ -95,8 +107,9 @@ function ids(text, key, sl,    s, id, prev, r) {
 function problem(s) { probs[++np] = "FAIL " s }
 
 { sub(/\r$/, "") }
+FNR == 1 { fileno++ }
 
-FILENAME == req {
+fileno == 1 {
   if ($0 ~ /^## /) { inac = ($0 ~ /^## Acceptance criteria[ \t]*$/); next }
   if (!inac || $0 !~ /^[ \t]*\|/) next
   # An escaped pipe is cell text: hide it before the split.
@@ -116,14 +129,27 @@ FILENAME == req {
 }
 
 {
-  if ($0 ~ /^## S[0-9]+([: \t]|$)/) {
-    sid = $2; sub(/:.*$/, "", sid)
+  if ($0 ~ /^## S[0-9]+([: \t]|$)/ || $0 ~ /^## U[0-9]+([.: \t]|$)/) {
+    sid = $2; sub(/[.:].*$/, "", sid)
     if (sid in sidx) { problem("DUPLICATE " sid); sid = ""; next }
     sl[++ns] = sid; sidx[sid] = ns; inver = 0; inmap = 0
+    unit = (sid ~ /^U/); if (unit) { isunit[sid] = 1; hasac[sid] = 1; hasver[sid] = 1 }
     next
   }
+  if ($0 ~ /^## Files[ \t]*$/) sawfiles = 1
   if ($0 ~ /^## /) { sid = ""; inver = 0; inmap = 0; next }
   if (sid == "") next
+  if (unit) {
+    if (inmap) {
+      if ($0 ~ /^[ \t]*$/ || $0 ~ /^- /) inmap = 0
+      else { ids($0, "ac" SUBSEP sid, sid); ids($0, "map" SUBSEP sid, sid); next }
+    }
+    if ($0 ~ /^[ \t]*- (\[[ xX]\] )?(Unit|Live|Perf|AC map):/) {
+      lab = $0; sub(/^[ \t]*- (\[[ xX]\] )?/, "", lab); sub(/:.*$/, "", lab); label[sid, lab] = 1
+      if (lab == "AC map") { l = $0; sub(/^[^:]*:/, "", l); ids(l, "ac" SUBSEP sid, sid); ids(l, "map" SUBSEP sid, sid); inmap = 1 }
+    }
+    next
+  }
   if ($0 ~ /^### /) { inver = ($0 ~ /^### Verification[ \t]*$/); if (inver) hasver[sid] = 1; inmap = 0; next }
   if (inmap) {
     if ($0 ~ /^[ \t]*$/ || $0 ~ /^- /) inmap = 0
@@ -137,15 +163,28 @@ FILENAME == req {
 }
 
 END {
+  packet = (ns == 0 && sawfiles)
   if (nac == 0) { print "intake-coverage: no AC rows in the Acceptance criteria table of " req > "/dev/stderr"; exit 2 }
-  if (!dcol) { print "intake-coverage: no Disposition column in the Acceptance criteria table header of " req > "/dev/stderr"; exit 2 }
-  if (ns == 0) { print "intake-coverage: no `## S<id>:` slices in the plan" > "/dev/stderr"; exit 2 }
+  if (!dcol && !packet) { print "intake-coverage: no Disposition column in the Acceptance criteria table header of " req > "/dev/stderr"; exit 2 }
+  if (ns == 0 && !packet) { print "intake-coverage: no `## S<id>:` slices, `## U<n>.` units or packet `## Files` in the plan" > "/dev/stderr"; exit 2 }
+  if (packet) {
+    # the short packet: `## Files` is S1 and delivers every active AC
+    sl[++ns] = "S1"; ispacket["S1"] = 1
+    for (k = 1; k <= nac; k++) {
+      if (!dcol) disp[acs[k]] = "active"
+      if (disp[acs[k]] == "active") { list["ac" SUBSEP "S1"] = list["ac" SUBSEP "S1"] " " acs[k]; seen["map" SUBSEP "S1", acs[k]] = 1; seen["ac" SUBSEP "S1", acs[k]] = 1 }
+    }
+  }
   nlab = split("Tests|Live check|Perf|AC map", labs, "|")
+  nulab = split("Unit|Live|Perf|AC map", ulabs, "|")
   for (k = 1; k <= ns; k++) {
     s = sl[k]
+    if (s in isunit) { for (j = 1; j <= nulab; j++) if (!((s, ulabs[j]) in label)) problem("INCOMPLETE " s " missing " ulabs[j]) }
+    else if (!(s in ispacket)) {
     if (!(s in hasac)) problem("NO_AC_LINE " s)
     if (!(s in hasver)) problem("NO_VERIFICATION " s)
     else for (j = 1; j <= nlab; j++) if (!((s, labs[j]) in label)) problem("INCOMPLETE " s " missing " labs[j])
+    }
     m = split(list["ac" SUBSEP s], a, " ")
     for (j = 1; j <= m; j++) {
       id = a[j]

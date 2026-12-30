@@ -231,5 +231,38 @@ printf '# req\n\n## Acceptance criteria\nnone yet\n' > "$TMP/req-empty.md"
 run "$TMP/req-empty.md" "$PLAN"
 expect "usage no AC rows" 2 '^intake-coverage: no AC rows'
 
+# --- R7 unit sections (AC-18) ---------------------------------------------------
+unit() { # unit <id> <ac map> [omit-label]
+  printf '## %s. goal\n- [ ] Depends on: none.\n- [ ] Files: `a.sh`\n' "$1"
+  [ "${3:-}" = Unit ] || printf -- '- [ ] Unit: t.sh\n'
+  [ "${3:-}" = Live ] || printf -- '- [x] Live: run a; pass when ok\n'
+  [ "${3:-}" = Perf ] || printf -- '- [ ] Perf: n/a\n'
+  printf -- '- AC map: %s\n\n' "$2"
+}
+{ unit U1 "AC-1 (slug step)"; unit U2 "AC-2"; } | plan
+run "$REQ" "$PLAN"
+expect "r7 units pass" 0 '^intake-coverage: PASS 0 problems$'
+{ unit U1 "AC-1, AC-2"; unit U2 "AC-2"; } | plan
+run "$REQ" "$PLAN"
+expect "r7 AC in two units" 1 '^intake-coverage: FAIL 1 problems$'
+has_line "r7 AC in two units names both" '^FAIL MULTI_SLICE AC-2 in U1, U2$'
+{ unit U1 "AC-1" Live; unit U2 "AC-2, AC-3"; } | plan
+run "$REQ" "$PLAN"
+expect "r7 missing Live and inactive AC" 1 '^intake-coverage: FAIL 2 problems$'
+has_line "r7 missing Live" '^FAIL INCOMPLETE U1 missing Live$'
+has_line "r7 inactive AC" '^FAIL INACTIVE AC-3 \(deferred\) in U2$'
+{ unit U1 "AC-1"; } | plan
+run "$REQ" "$PLAN"
+has_line "r7 unplanned AC" '^FAIL UNPLANNED AC-2$'
+
+# --- short packet: AC table + `## Files` as S1, one file for both arguments (AC-17)
+PK="$TMP/packet.md"
+printf '# demo-key approval packet\n\n## Acceptance criteria\n| Id | Text |\n|---|---|\n| AC-1 | the tool runs |\n| AC-2 | the doc says so |\n\n## Files\n- `src/a.sh`\n' > "$PK"
+run "$PK" "$PK"
+expect "packet passes" 0 '^intake-coverage: PASS 0 problems$'
+printf '# demo-key approval packet\n\n## Acceptance criteria\n| Id | Text |\n|---|---|\n| AC-1 | the tool runs |\n' > "$PK"
+run "$PK" "$PK"
+expect "packet without Files is usage" 2 '^intake-coverage: no Disposition column'
+
 echo "== test-intake-coverage-sh: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

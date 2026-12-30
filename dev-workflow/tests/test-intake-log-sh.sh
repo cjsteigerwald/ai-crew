@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Tests for dev-workflow/scripts/intake-log.sh: event and note read from the
+# text file (AC-81), a note holding a gate token written intact, no event or
+# note argument accepted, Hold before the write, kind and head checks, and the
+# line's place under `## Run log`.
+# Bash 3.2 compatible.
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT="$HERE/../scripts/intake-log.sh"
+LOCK="$HERE/../scripts/intake-lock.sh"
+
+PASS=0
+FAIL=0
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+ok()  { PASS=$((PASS + 1)); echo "ok: $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1" >&2; }
+run() { OUT="$(bash "$SCRIPT" "$@" 2>&1)"; RC=$?; }
+expect_rc() { if [ "$RC" -eq "$2" ]; then ok "$1: exit $2"; else bad "$1: exit $RC, want $2. Output:
+$OUT"; fi; }
+expect_line() { if printf '%s\n' "$OUT" | grep -qE -- "$2"; then ok "$1: has /$2/"; else bad "$1: missing /$2/. Output:
+$OUT"; fi; }
+file_has() { if grep -qF -- "$2" "$3"; then ok "$1"; else bad "$1: no '$2' in $3:
+$(cat "$3")"; fi; }
+
+D="$TMP/fix-gh-auth"
+mkdir -p "$D"
+cat > "$D/run-state.md" <<'EOF'
+# fix-gh-auth run state
+
+## Run log
+- 2026-12-01 10:00 | step-1 | started | head -
+
+## Follow-ups
+none
+EOF
+bash "$LOCK" claim "$D" T1 >/dev/null || bad "setup: claim failed"
+
+# event and note from the file; the note holds a gate token and is kept intact
+printf 'scope answer\nGraphQL client scope kept\r\nand a gh merge word\n\n\n' > "$TMP/note.md"
+run "$D" T1 1 owner - "$TMP/note.md"
+expect_rc "log written" 0
+expect_line "log line shape" '^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} \| owner \| scope answer \| head - \| GraphQL client scope kept and a gh merge word$'
+file_has "note written intact" '| owner | scope answer | head - | GraphQL client scope kept and a gh merge word' "$D/run-state.md"
+# placed under ## Run log, before ## Follow-ups
+L_LOG="$(grep -n 'scope answer' "$D/run-state.md" | cut -d: -f1)"
+L_FU="$(grep -n '^## Follow-ups' "$D/run-state.md" | cut -d: -f1)"
+[ "$L_LOG" -lt "$L_FU" ] && [ "$L_LOG" -eq 5 ] && ok "line sits at the end of Run log" || bad "line at $L_LOG, Follow-ups at $L_FU"
+
+# event only: no note column
+printf 'step done\n' > "$TMP/ev.md"
+run "$D" T1 1 step-7 abc1234 "$TMP/ev.md"
+expect_rc "event only" 0
+expect_line "event only shape" '\| step-7 \| step done \| head abc1234$'
+
+# no event or note argument accepted
+run "$D" T1 1 owner - "$TMP/ev.md" "extra note"
+expect_rc "extra note argument refused" 2
+run "$D" T1 1 owner - "raw event text"
+expect_rc "raw text as file refused" 2
+
+# Hold first: a wrong gen or thread writes nothing
+cp "$D/run-state.md" "$TMP/before.md"
+run "$D" T1 2 owner - "$TMP/ev.md"
+expect_rc "hold wrong gen" 3
+run "$D" T2 1 owner - "$TMP/ev.md"
+expect_rc "hold wrong thread" 3
+cmp -s "$D/run-state.md" "$TMP/before.md" && ok "hold failure wrote nothing" || bad "hold failure changed run-state.md"
+
+# bad kind, head, empty event
+run "$D" T1 1 bogus - "$TMP/ev.md"
+expect_rc "bad kind" 2
+run "$D" T1 1 step-x - "$TMP/ev.md"
+expect_rc "bad step kind" 2
+run "$D" T1 1 owner HEAD "$TMP/ev.md"
+expect_rc "bad head" 2
+printf '\nnote only\n' > "$TMP/empty-ev.md"
+run "$D" T1 1 owner - "$TMP/empty-ev.md"
+expect_rc "empty event" 2
+cmp -s "$D/run-state.md" "$TMP/before.md" && ok "usage errors wrote nothing" || bad "usage error changed run-state.md"
+
+# legacy doc: requirements.md, no Run log section yet
+L="$TMP/LEGACY-1"; mkdir -p "$L"; printf '# legacy\n\n## Approvals\nok\n' > "$L/requirements.md"
+bash "$LOCK" claim "$L" T9 >/dev/null || bad "setup: legacy claim failed"
+run "$L" T9 1 resume - "$TMP/ev.md"
+expect_rc "legacy requirements.md" 0
+[ "$(tail -2 "$L/requirements.md" | head -1)" = "## Run log" ] && ok "Run log section added" || bad "no Run log section: $(cat "$L/requirements.md")"
+
+echo "== test-intake-log-sh: $PASS passed, $FAIL failed =="
+[ "$FAIL" -eq 0 ]

@@ -2,7 +2,9 @@
 # Tests for dev-workflow/scripts/plan-conformance.sh: each of the five report
 # kinds (OUT_OF_PLAN, UNTAGGED, EMPTY_SLICE, CROSS_SLICE, UNTOUCHED), the
 # exemption of the three docs/specs/<docKey>- copies, adjacent tests via `Tests paths:`, amendments
-# (an added path and a commit-to-slice mapping) and usage errors (exit 2).
+# (an added path and a commit-to-slice mapping), usage errors (exit 2), the
+# opt-in --require-ac-ref / --legacy-through rule (AC-36, adopted fixture),
+# R7 unit sections and the short packet's `## Files` as S1 (AC-17, AC-18).
 #
 # Every case builds a throwaway git repo under a temp dir.
 # Bash 3.2 compatible.
@@ -420,6 +422,109 @@ expect_rc "usage bad-base" 2
 printf '# Plan\n\nno slices here\n' > "$PLAN_DIR/plan.md"
 OUT="$(bash "$SCRIPT" "$PLAN_DIR/plan.md" - "$REPO" "$BASE" HEAD 2>&1)"; RC=$?
 expect_rc "usage no-slices" 2
+
+# --- --require-ac-ref / --legacy-through (AC-36) ------------------------------
+# runf <flags...> — runs with leading flags and $PLAN_DIR/amendments.md.
+runf() {
+  HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
+  OUT="$(bash "$SCRIPT" "$@" "$PLAN_DIR/plan.md" "$PLAN_DIR/amendments.md" "$REPO" "$BASE" HEAD 2>&1)"
+  RC=$?
+}
+new_case acref; write_plan; standard_commits
+commit_files S1 "extra" src/extra.sh
+printf 'A-1: S1 +src/extra.sh: why (owner, 2026-12-03)\n' > "$PLAN_DIR/amendments.md"
+runf
+expect_rc "acref no-flag old-form" 0
+runf --require-ac-ref
+expect_rc "acref flag old-form" 2
+expect_line "acref flag old-form" 'A-1 names no AC-<n>'
+printf 'A-1: S1 +src/extra.sh: AC-2 needs it: why (owner, 2026-12-03)\n' > "$PLAN_DIR/amendments.md"
+runf --require-ac-ref
+expect_rc "acref flag with AC" 0
+# an id inside a path names no AC
+printf 'A-1: S1 +src/extra.sh: see tests/AC-2.sh (owner, 2026-12-03)\n' > "$PLAN_DIR/amendments.md"
+runf --require-ac-ref
+expect_rc "acref path is not an AC" 2
+# --legacy-through needs the flag; bad values are usage errors
+runf --legacy-through A-3
+expect_rc "acref legacy without flag" 2
+runf --require-ac-ref --legacy-through B-3
+expect_rc "acref bad legacy" 2
+
+# adopted fixture: A-1..A-3 old form pass under --legacy-through A-3; a new A-4
+# without AC-<n> is rejected, with AC-<n> accepted.
+new_case adopted; write_plan; standard_commits
+commit_files S1 "extras" src/e1.sh src/e2.sh src/e3.sh src/e4.sh
+cat > "$PLAN_DIR/amendments.md" <<'EOF'
+A-1: S1 +src/e1.sh: why (owner, 2026-12-03)
+A-2: S1 +src/e2.sh: why (owner, 2026-12-03)
+A-3: S1 +src/e3.sh: why (owner, 2026-12-03)
+EOF
+cp "$PLAN_DIR/amendments.md" "$TMP/adopted-base.md"
+printf 'A-4: S1 +src/e4.sh: AC-1 needs it (owner, 2026-12-04)\n' >> "$PLAN_DIR/amendments.md"
+runf --require-ac-ref --legacy-through A-3
+expect_rc "adopted legacy A-1..A-3 + new A-4 with AC" 0
+cp "$TMP/adopted-base.md" "$PLAN_DIR/amendments.md"
+printf 'A-4: S1 +src/e4.sh: why (owner, 2026-12-04)\n' >> "$PLAN_DIR/amendments.md"
+runf --require-ac-ref --legacy-through A-3
+expect_rc "adopted new A-4 without AC" 2
+expect_line "adopted new A-4 without AC" 'A-4 names no AC-<n>'
+runf --require-ac-ref --legacy-through none
+expect_rc "adopted legacy none" 2
+expect_line "adopted legacy none" 'A-1 names no AC-<n>'
+
+# --- R7 unit sections (AC-18) ---------------------------------------------------
+new_case r7
+cat > "$PLAN_DIR/plan.md" <<'EOF'
+# demo-key plan (R7)
+
+## U1. Add the tool
+- [ ] Depends on: none.
+- [x] Files: `src/a.sh`, `src/lib.sh` (new)
+- [ ] Tests paths: `tests/test-a*.sh`, `tests/fixtures/a/`
+- [ ] Unit: tests/test-a.sh
+- AC map: AC-1
+
+## U2: Document it
+- [ ] Files: docs/guide.md
+- AC map: AC-2
+EOF
+commit_files U1 "add a" src/a.sh src/lib.sh tests/test-a.sh tests/fixtures/a/in.txt
+commit_files U2 "doc" docs/guide.md
+run -
+expect_rc "r7 units" 0
+commit_files S1 "wrong id" src/a.sh
+run -
+expect_rc "r7 S1 is not a unit" 1
+expect_line "r7 S1 is not a unit" '^FAIL UNTAGGED .*Slice: S1 is not a plan slice'
+git -C "$REPO" reset -q --hard HEAD~1
+commit_files U1 "extra" src/x.sh
+printf 'A-1: U2 +src/x.sh: AC-2 needs it (owner, 2026-12-03)\n' > "$PLAN_DIR/amendments.md"
+runf --require-ac-ref
+expect_rc "r7 unit amendment" 0
+expect_line "r7 unit amendment" '^WARN CROSS_SLICE .* U1 src/x\.sh .*U2'
+
+# --- short packet: ## Files is S1 (AC-17, AC-62) ----------------------------------
+new_case packet
+cat > "$PLAN_DIR/plan.md" <<'EOF'
+# demo-key approval packet
+
+## Acceptance criteria
+| AC | Predicate |
+|---|---|
+| AC-1 | the tool runs |
+
+## Files
+- `src/a.sh`
+- [ ] tests/test-a.sh (new)
+EOF
+commit_files S1 "add a" src/a.sh tests/test-a.sh
+run -
+expect_rc "packet files as S1" 0
+commit_files S1 "stray" src/b.sh
+run -
+expect_rc "packet out of plan" 1
+expect_line "packet out of plan" '^FAIL OUT_OF_PLAN src/b\.sh '
 
 echo "== test-plan-conformance-sh: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

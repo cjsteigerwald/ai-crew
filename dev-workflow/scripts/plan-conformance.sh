@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # plan-conformance.sh — deterministic plan-vs-diff check for a pstack-intake run.
 #
-# usage: plan-conformance.sh <plan.md> <amendments.md|-> <worktree> <base> <head>
+# usage: plan-conformance.sh [--require-ac-ref [--legacy-through A-<k>|none]]
+#                            <plan.md> <amendments.md|-> <worktree> <base> <head>
 #
-# Reads each slice of plan.md (a `## S<id>: ...` heading) and its `- Files:` and
-# `- Tests paths:` lines, plus approved amendments, then checks every non-merge
+# Reads each slice of plan.md and its `- Files:` and `- Tests paths:` lines (a
+# checkbox, `- [ ] Files:` or `- [x] Files:`, is allowed), plus approved
+# amendments, then checks every non-merge
 # commit in <base>..<head> by its `Slice:` git trailer and the files it changed.
+# A slice is a legacy `## S<id>: ...` heading or an R7 unit section
+# `## U<n>. ...` (also `## U<n>: ...`), whose id is `U<n>` (`Slice: U2`). A file
+# with neither is read as a short packet: its `## Files` section, one path entry
+# per bullet line, is the one slice `S1` (pass packet.md as <plan.md>).
 # Merge commits need no trailer; every file in the <base>..<head> endpoint diff
 # must still be planned, so a file only a merge introduced is OUT_OF_PLAN.
 #
@@ -43,6 +49,16 @@
 #   A-<n>: commit <sha, 7+ hex, one commit> Slice: <S<id>|docs>: <why> (owner, <date>)
 #       Treats that commit as tagged with the slice (for commits already pushed
 #       without a trailer, since history is never rewritten).
+#   <slice> may be S<id> or U<n>.
+#
+# --require-ac-ref (opt-in; the AC-ref rule): every `A-<n>: <slice> +<value>:`
+# line must name the approved AC that needs it, an `AC-<n>` standing alone in
+# the text after `+<value>:` (`A-1: S1 +x: AC-2 needs it: why`); a line that
+# names none is a usage error (exit 2). Commit-mapping lines add no scope and
+# are not checked. --legacy-through A-<k> (an adopted item: the highest
+# amendment ID present at adoption, recorded by intake-adopt.sh) exempts
+# A-1..A-<k>; `none` exempts nothing. Without --require-ac-ref the script
+# behaves as before and --legacy-through is a usage error.
 #
 # Output: one line `plan-conformance: PASS|FAIL <n> deviations @<head sha>`,
 # then each FAIL and WARN line. <n> counts FAIL lines only.
@@ -52,10 +68,32 @@
 set -u
 
 usage() {
-  echo "usage: plan-conformance.sh <plan.md> <amendments.md|-> <worktree> <base> <head>" >&2
+  echo "usage: plan-conformance.sh [--require-ac-ref [--legacy-through A-<k>|none]] <plan.md> <amendments.md|-> <worktree> <base> <head>" >&2
   [ $# -gt 0 ] && echo "plan-conformance: $1" >&2
   exit 2
 }
+
+REQ_AC=0; LEGACY=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --require-ac-ref) REQ_AC=1; shift ;;
+    --legacy-through)
+      [ $# -ge 2 ] || usage "--legacy-through needs A-<k> or none"
+      LEGACY="$2"; shift 2 ;;
+    --*) usage "unknown option $1" ;;
+    *) break ;;
+  esac
+done
+LEGACY_K=0
+if [ -n "$LEGACY" ]; then
+  [ "$REQ_AC" -eq 1 ] || usage "--legacy-through needs --require-ac-ref"
+  case "$LEGACY" in
+    none) LEGACY_K=0 ;;
+    A-[0-9]*) LEGACY_K="${LEGACY#A-}"
+      printf '%s' "$LEGACY_K" | grep -qE '^[0-9]+$' || usage "bad --legacy-through: $LEGACY" ;;
+    *) usage "bad --legacy-through: $LEGACY (want A-<k> or none)" ;;
+  esac
+fi
 
 [ $# -eq 5 ] || usage "expected 5 arguments, got $#"
 PLAN="$1"; AMEND="$2"; WT="$3"; BASE_REF="$4"; HEAD_REF="$5"
@@ -93,7 +131,8 @@ SEEN_OOP="$TMPD/seen_oop"
 : > "$MAPS"; : > "$CHANGED"; : > "$FAILS"; : > "$WARNS"; : > "$SEEN_OOP"
 
 # --- parse plan.md -----------------------------------------------------------
-awk -v pats="$PATS" -v slices="$SLICES" '
+PPATS="$TMPD/packet-patterns"
+awk -v pats="$PATS" -v slices="$SLICES" -v ppats="$PPATS" '
   # Commas inside backticks are part of the path: hide them from split().
   function protect(s,   out, c, j, inb) {
     out = ""; inb = 0
@@ -104,7 +143,7 @@ awk -v pats="$PATS" -v slices="$SLICES" '
     }
     return out
   }
-  function emit(kind, list,   n, i, items, it, m) {
+  function emit(kind, list, out,   n, i, items, it, m) {
     n = split(protect(list), items, ",")
     for (i = 1; i <= n; i++) {
       it = items[i]
@@ -117,17 +156,24 @@ awk -v pats="$PATS" -v slices="$SLICES" '
       sub(/^[ \t]+/, "", it); sub(/[ \t]+$/, "", it)
       m = tolower(it)
       if (it == "" || m == "none" || m == "n/a" || it ~ /^</) continue
-      printf "%s\t%s\t%s\n", sid, kind, it > pats
+      printf "%s\t%s\t%s\n", (out == ppats ? "S1" : sid), kind, it > out
     }
   }
   { sub(/\r$/, "") }
-  /^## S[0-9]+([: \t]|$)/ { sid = $2; sub(/:.*$/, "", sid); print sid > slices; next }
-  /^##? / { sid = ""; next }
-  sid != "" && /^[ \t]*- Files:/ { l = $0; sub(/^[ \t]*- Files:/, "", l); emit("F", l); next }
-  sid != "" && /^[ \t]*- Tests paths:/ { l = $0; sub(/^[ \t]*- Tests paths:/, "", l); emit("T", l); next }
+  /^## S[0-9]+([: \t]|$)/ { sid = $2; sub(/:.*$/, "", sid); print sid > slices; pf = 0; next }
+  /^## U[0-9]+([.: \t]|$)/ { sid = $2; sub(/[.:].*$/, "", sid); print sid > slices; pf = 0; next }
+  /^## Files[ \t]*$/ { sid = ""; pf = 1; next }
+  /^##? / { sid = ""; pf = 0; next }
+  pf && /^[ \t]*[-*] / { l = $0; sub(/^[ \t]*[-*] (\[[ xX]\] )?/, "", l); emit("F", l, ppats); next }
+  sid != "" && /^[ \t]*- (\[[ xX]\] )?Files:/ { l = $0; sub(/^[ \t]*- (\[[ xX]\] )?Files:/, "", l); emit("F", l, pats); next }
+  sid != "" && /^[ \t]*- (\[[ xX]\] )?Tests paths:/ { l = $0; sub(/^[ \t]*- (\[[ xX]\] )?Tests paths:/, "", l); emit("T", l, pats); next }
 ' "$PLAN"
-touch "$PATS" "$SLICES"
-[ -s "$SLICES" ] || usage "no slices (\`## S<id>: ...\` headings) in $PLAN"
+touch "$PATS" "$SLICES" "$PPATS"
+# A short packet: no slice headings, so its `## Files` is the one slice S1.
+if [ ! -s "$SLICES" ] && [ -s "$PPATS" ]; then
+  echo S1 > "$SLICES"; cat "$PPATS" >> "$PATS"
+fi
+[ -s "$SLICES" ] || usage "no slices (\`## S<id>: ...\` or \`## U<n>. ...\` headings, or a packet \`## Files\`) in $PLAN"
 
 is_slice() { grep -qxF -- "$1" "$SLICES"; }
 
@@ -157,9 +203,14 @@ if [ "$AMEND" != "-" ]; then
         [ -z "$prev" ] || [ "$prev" = "$sl" ] || usage "amendment $id maps $sha to $sl, an earlier line to $prev"
         printf '%s\t%s\n' "$full" "$sl" >> "$MAPS"
         ;;
-      S[0-9]*" +"*)
+      S[0-9]*" +"*|U[0-9]*" +"*)
         sl="${rest%% *}"
         is_slice "$sl" || usage "amendment $id names unknown slice $sl"
+        if [ "$REQ_AC" -eq 1 ] && [ "${id#A-}" -gt "$LEGACY_K" ]; then
+          why="${rest#* +*: }"
+          [ "$why" != "$rest" ] && printf '%s' "$why" | grep -qE '(^|[^A-Za-z0-9_./-])AC-[0-9]+([^0-9A-Za-z_]|$)' \
+            || usage "amendment $id names no AC-<n> (--require-ac-ref): $line"
+        fi
         val="${rest#* +}"; val="${val%%: *}"
         val="$(printf '%s' "$val" | tr -d '`')"
         [ -n "$val" ] || usage "malformed amendment $id: $line"

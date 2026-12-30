@@ -197,6 +197,46 @@ else
   fail "test-intake-coverage-sh.sh reported a failure (see above)"
 fi
 
+echo "== intake-config.sh behavior =="
+
+if bash "$HERE/test-intake-config-sh.sh"; then
+  :
+else
+  fail "test-intake-config-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-rerun.sh behavior =="
+
+if bash "$HERE/test-intake-rerun-sh.sh"; then
+  :
+else
+  fail "test-intake-rerun-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-readback.sh behavior =="
+
+if bash "$HERE/test-intake-readback-sh.sh"; then
+  :
+else
+  fail "test-intake-readback-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-log.sh behavior =="
+
+if bash "$HERE/test-intake-log-sh.sh"; then
+  :
+else
+  fail "test-intake-log-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-adopt.sh behavior =="
+
+if bash "$HERE/test-intake-adopt-sh.sh"; then
+  :
+else
+  fail "test-intake-adopt-sh.sh reported a failure (see above)"
+fi
+
 echo "== review-policy skill =="
 
 # Content pin on the skill BODY (everything after the frontmatter's closing
