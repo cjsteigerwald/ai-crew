@@ -648,10 +648,11 @@ prefixes match:
   symlink to one (`~/.claude/CLAUDE.md` linked into a repo). Git is denied `--output`,
   `--exec`, `--upload-pack`, `--receive-pack`, `--config-env` and any abbreviation of
   them, any short option
-  cluster with `c`, and on push `-f`, `-d` (also in a cluster), `--force`,
+  cluster with `c`, and on push `-f`, `-d`, `-o` (also in a cluster), `--force`,
   `--force-with-lease`, `--mirror`, `--delete`, `--prune`, `--repo`,
-  `--recurse-submodules` (and their abbreviations), a `+<refspec>`, a `:<refspec>` and a
-  `--` word; a denied option attached as a value (`--message=--output=X`,
+  `--recurse-submodules`, `--push-option` (and their abbreviations), a `+<refspec>` and a
+  `--` word. An empty or all-hex refspec source is denied because a null object ID
+  deletes the destination ref. A denied option attached as a value (`--message=--output=X`,
   `-m=--output=X`) is denied too. A push names its destination only as a plain remote
   name (`[A-Za-z0-9_.-]+`) or not at all, never a path or URL. The repo's `config` and
   `config.worktree` must then show where it goes: the named remote's `pushurl` and `url`
@@ -661,7 +662,9 @@ prefixes match:
   network URL, or an absolute or `~/` path or `file://` URL that, also with `.git`
   appended, neither reaches a config entry as above nor lies in a write dir. A relative
   path, a value with a quote, backslash or comment, or `submodule.recurse` or
-  `push.recurseSubmodules` set to push submodules denies the push.
+  `push.recurseSubmodules` set to push submodules denies the push. The gate also denies
+  pushes if repo config has a line continuation or the git dir or common dir has a
+  nonempty `remotes/` or `branches/` directory.
 
 Recovery depends on the session, read from `T3CODE_THREAD_ID`. The warning names the
 one path that fits; the deny message lists all three, the fitting one first:

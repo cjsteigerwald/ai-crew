@@ -78,9 +78,9 @@ GIT_SUBCOMMANDS = frozenset(("status", "diff", "log", "add", "commit", "push"))
 # prefix of a long option, so a word that abbreviates one of these is rejected too.
 GIT_DENIED_LONG = ("output", "exec", "upload-pack", "receive-pack", "config-env",
                    "force", "force-with-lease")
-# Push long options that delete or overwrite remote refs, name the destination, or push
+# Push options that delete or overwrite refs, name or shift the destination, or push
 # to other repos' remotes too (prefixes rejected the same way).
-GIT_PUSH_DENIED_LONG = ("mirror", "delete", "prune", "repo", "recurse-submodules")
+GIT_PUSH_DENIED_LONG = ("mirror", "delete", "prune", "repo", "recurse-submodules", "push-option")
 # Environment that moves git's repo, index, objects or config away from what the cwd shows.
 GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
            "GIT_OBJECT_DIRECTORY", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
@@ -450,7 +450,21 @@ def _git_file(path):
         return None
 
 
-def _repo_configs(d):
+def _has_legacy_remotes(gitdir):
+    """Git can take a push destination from these files instead of repo config."""
+    for name in ("remotes", "branches"):
+        try:
+            with os.scandir(os.path.join(gitdir, name)) as entries:
+                if next(entries, None) is not None:
+                    return True
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True  # cannot rule out a legacy remote
+    return False
+
+
+def _repo_configs(d, push=False):
     """The config texts (`config`, `config.worktree`) of the repo git finds from `d`, [] for
     none, or None when git run in `d` could read or change a config entry: `d` touches
     one (_touches_config), or so does that repo, the nearest dir at or above `d` that holds
@@ -458,7 +472,8 @@ def _repo_configs(d):
     commondir) or is a git dir itself. A repo config that could move the work tree
     elsewhere (core.worktree, an include), git metadata that cannot be read as a plain
     file, or a git dir git would not take (no valid HEAD, objects/ or refs/: git would
-    walk past it to a repo above) counts as reaching config too."""
+    walk past it to a repo above) counts as reaching config too. For push, also refuse
+    legacy remote files in the sending repo."""
     p = os.path.realpath(d)
     texts = []
     paths = [p]
@@ -483,6 +498,8 @@ def _repo_configs(d):
                 return None
             gitdirs = [gitdir] + ([os.path.join(gitdir, common.strip())]
                                   if common.strip() else [])
+            if push and any(_has_legacy_remotes(g) for g in gitdirs):
+                return None
             head = _git_file(os.path.join(gitdir, "HEAD"))
             if not (head and RE_GIT_HEAD.match(head)) or not all(
                     os.path.isdir(os.path.join(gitdirs[-1], n)) for n in ("objects", "refs")):
@@ -503,12 +520,15 @@ def _repo_configs(d):
 
 def _config_values(texts):
     """{(section, subsection, key): [value, ...]} of git config texts, section and key
-    lowercased. A value git would unquote, unescape, continue or cut at a comment (it
-    holds `"`, `\\`, `#` or `;`), and a key with no `=`, is None: the caller denies it."""
+    lowercased, or None if a continuation can hide a section. A value git would
+    unquote, unescape or cut at a comment (it holds `"`, `\\`, `#` or `;`), and a key
+    with no `=`, is None: the caller denies it."""
     out = {}
     for text in texts:
         sec = None
         for line in text.lstrip("\ufeff\ufffd").splitlines():  # git skips a BOM
+            if (len(line) - len(line.rstrip("\\"))) % 2:
+                return None
             line = line.strip()
             m = RE_CONFIG_SECTION.match(line)
             if m:
@@ -564,11 +584,17 @@ def _push_allowed(args, configs):
     if "--" in args:
         return False
     cfg = _config_values(configs)
+    if cfg is None:
+        return False
     for key in (("push", None, "recursesubmodules"), ("submodule", None, "recurse")):
         if any(v is None or v.lower() not in ("false", "no", "off", "0", "check")
                for v in cfg.get(key, ())):
             return False
     positional = [w for w in args if not w.startswith("-")]
+    # An empty source or a null object ID deletes the destination. Reject all
+    # hex-only sources, regardless of object format or abbreviation length.
+    if any(re.fullmatch(r"[0-9a-fA-F]*", spec.partition(":")[0]) for spec in positional[1:]):
+        return False
     if positional:
         if not RE_REMOTE_NAME.match(positional[0]):
             return False
@@ -615,7 +641,7 @@ def _git_arg_denied(word, push):
         return value.startswith("-") and _git_arg_denied(value, push)
     if word.startswith("-") and len(word) > 1:
         flags = word[1:]
-        if "c" in flags or (push and ("f" in flags or "d" in flags)):
+        if "c" in flags or (push and any(f in flags for f in "fdo")):
             return True
         return "--" in flags and _git_arg_denied(flags[flags.index("--"):], push)
     return push and word.startswith(("+", ":"))  # +<refspec> forces, :<ref> deletes
@@ -723,7 +749,7 @@ def _bash_allowed(cmd, cwd):
     gitcwd = os.path.join(cwd, gitdir)
     if _in_write_root(cwd) or _in_write_root(gitcwd):
         return False
-    configs = _repo_configs(gitcwd)
+    configs = _repo_configs(gitcwd, push=rest[0] == "push")
     if configs is None or _git_words_denied(rest, message_ok=rest[0] == "commit"):
         return False
     return rest[0] != "push" or _push_allowed(rest[1:], configs)

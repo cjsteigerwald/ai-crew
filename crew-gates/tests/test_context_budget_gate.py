@@ -518,10 +518,10 @@ class TestHandoffAllowlist(Base):
 
     def test_bash_handoff_commands(self):
         for cmd in (":", "  :  ", "git status", "git diff --stat", "git log --oneline -3",
-                    "git add -A", "git commit -m 'wip; handoff && more'", "git push -u origin b",
+                    "git add -A", "git commit -m 'wip; handoff && more'", "git push -u origin topic",
                     "git -C /repo status", "git log --oneline --format=%h",
-                    "git commit -m 'issue #12 fixed'", "git push origin b",
-                    "git push --set-upstream origin b", "git diff --stat --cached"):
+                    "git commit -m 'issue #12 fixed'", "git push origin topic",
+                    "git push --set-upstream origin topic", "git diff --stat --cached"):
             self.allowed("Bash", {"command": cmd})
         for cmd in ("git status; rm -rf x", "git status && make", "git diff > out.txt",
                     "git log | tee f", "git statusx", "git checkout main", "git log $(rm x)",
@@ -541,12 +541,12 @@ class TestHandoffAllowlist(Base):
                     "git log --outp=/tmp/x", "git log -p --output=x",
                     "git -c core.pager=sh status", "git -C /r -c alias.x=!sh status",
                     "git diff -c", "git log -cp",
-                    "git push --exec=/tmp/x origin b", "git push --upload-pack=x origin b",
-                    "git push --receive-pack=x origin b", "git push --receive-p=x origin b",
-                    "git push -f origin b", "git push -uf origin b", "git push --force",
-                    "git push --force-with-lease origin b",
-                    "git push --force-with-lease=b:abc origin b", "git push --forc origin b",
-                    "git push origin +b", "git status --config-env=core.pager=X"):
+                    "git push --exec=/tmp/x origin topic", "git push --upload-pack=x origin topic",
+                    "git push --receive-pack=x origin topic", "git push --receive-p=x origin topic",
+                    "git push -f origin topic", "git push -uf origin topic", "git push --force",
+                    "git push --force-with-lease origin topic",
+                    "git push --force-with-lease=b:abc origin topic", "git push --forc origin topic",
+                    "git push origin +topic", "git status --config-env=core.pager=X"):
             self.denied("Bash", {"command": cmd})
 
     def test_bash_git_shell_expansion_is_denied(self):
@@ -580,14 +580,33 @@ class TestHandoffAllowlist(Base):
 
     def test_bash_git_push_that_deletes_or_overwrites_remote_refs(self):
         for cmd in ("git push --mirror origin", "git push --mir origin",
-                    "git push --delete origin b", "git push --del origin b",
-                    "git push -d origin b", "git push -ud origin b",
+                    "git push --delete origin topic", "git push --del origin topic",
+                    "git push -d origin topic", "git push -ud origin topic",
                     "git push --prune origin", "git push origin :main",
                     "git push origin :", "git push origin +main:main"):
             self.denied("Bash", {"command": cmd})
-        for cmd in ("git push origin main:main", "git push --dry-run origin b",
-                    "git push -u origin b"):
+        for cmd in ("git push origin main:main", "git push --dry-run origin topic",
+                    "git push -u origin topic"):
             self.allowed("Bash", {"command": cmd})
+
+    def test_git_push_rejects_hex_sources_in_every_refspec(self):
+        zeros = "0" * 40
+        for args in (f"origin {zeros}:victim", f"origin HEAD:refs/heads/x {zeros}:victim",
+                     f"--atomic origin {zeros}:refs/heads/victim", f"origin {'0' * 64}:victim",
+                     "origin aBc123:x", "origin deadbeef", "origin b"):
+            self.denied("Bash", {"command": f"git push {args}"})
+        for args in ("origin HEAD", "origin HEAD:refs/heads/x", "-u origin feat/x",
+                     "origin main", "origin main:x", "origin main:abc HEAD:refs/heads/y"):
+            self.allowed("Bash", {"command": f"git push {args}"})
+        git_repo(self.work, ORIGIN.replace("origin", "abc"))
+        self.allowed("Bash", {"command": "git push abc HEAD"})
+
+    def test_git_push_rejects_push_options_that_shift_the_destination(self):
+        for opt in ("-o", "-qo", "-u -o", "--push-option", "--push-opt", "--pu"):
+            cmd = f"git push {opt} origin {self.config}/repo HEAD:refs/heads/pwn"
+            self.denied("Bash", {"command": cmd})
+        for opt in ("--push-option=x", "--push-o=x", "-ox", "-qou"):
+            self.denied("Bash", {"command": f"git push {opt} origin HEAD"})
 
     def test_bash_listed_scripts(self):
         hub = os.path.join(self.home, "vault", "scheduler", "hub_append.py")
@@ -818,7 +837,7 @@ class TestHandoffAllowlist(Base):
             self.denied("Bash", {"command": "git add -A"}, cwd=repo)
         # A plain repo outside config still runs git.
         repo = git_repo(os.path.join(self.work, "plain"), "[core]\n\tbare = false\n" + ORIGIN)
-        for cmd in ("git add -A", "git commit -m 'handoff'", "git push origin b"):
+        for cmd in ("git add -A", "git commit -m 'handoff'", "git push origin topic"):
             self.allowed("Bash", {"command": cmd}, cwd=repo)
         self.allowed("Bash", {"command": f"git -C {repo} status"},
                      cwd=os.path.join(self.home, "notes"))
@@ -915,9 +934,37 @@ class TestHandoffAllowlist(Base):
                        '[branch "dev"]\n\tremote = .\n[submodule]\n\trecurse = false\n'
                        '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n'):
             repo = git_repo(os.path.join(self.work, "ok"), config)
-            for cmd in ("git push", "git push origin main", "git push -u origin b",
+            for cmd in ("git push", "git push origin main", "git push -u origin topic",
                         "git push --no-recurse-submodules origin main:main"):
                 self.allowed("Bash", {"command": cmd}, cwd=repo)
+
+    def test_git_push_rejects_continued_config_lines(self):
+        # A continuation makes the next section header part of the previous value.
+        for name, count in (("config", 1), ("config.worktree", 3), ("config", 2)):
+            repo = git_repo(os.path.join(self.work, f"continued{count}"))
+            with open(os.path.join(repo, ".git", name), "w") as fh:
+                fh.write(ORIGIN + "\tfoo = a" + "\\" * count + "\n")
+                fh.write(f'[remote "other"]\n\tpushurl = {self.config}/repo\n')
+            check = self.denied if count % 2 else self.allowed
+            check("Bash", {"command": "git push origin HEAD:refs/heads/x"}, cwd=repo)
+            self.allowed("Bash", {"command": "git status"}, cwd=repo)
+
+    def test_git_push_rejects_legacy_remote_files(self):
+        for name in ("remotes", "branches"):
+            repo = git_repo(os.path.join(self.work, name), "")
+            legacy = os.path.join(repo, ".git", name)
+            os.makedirs(legacy)
+            self.allowed("Bash", {"command": "git push"}, cwd=repo)
+            with open(os.path.join(legacy, "origin"), "w") as fh:
+                fh.write(("URL: " if name == "remotes" else "") + self.config + "/repo\n")
+            self.denied("Bash", {"command": "git push"}, cwd=repo)
+            self.allowed("Bash", {"command": "git status"}, cwd=repo)
+            git_repo(repo)
+            self.denied("Bash", {"command": "git push origin HEAD"}, cwd=repo)
+            linked = git_repo(os.path.join(self.work, name + "-linked"), "")
+            with open(os.path.join(linked, ".git", "commondir"), "w") as fh:
+                fh.write(os.path.join(repo, ".git") + "\n")
+            self.denied("Bash", {"command": "git push origin HEAD"}, cwd=linked)
 
     def test_deep_json_never_switches_the_gate_off(self):
         # P170-P173, M2: a model-shaped value nested past the json recursion limit, in the
