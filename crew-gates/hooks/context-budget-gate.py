@@ -478,14 +478,25 @@ def _has_legacy_remotes(gitdir):
 
 def _push_metadata_safe(gitdir):
     """Keep push metadata inside its git dir, itself checked by _touches_config.
-    Git can write through config (-u) and update tracking refs and their reflogs.
-    Check links throughout refs and logs since fetch refspecs choose the paths."""
+    Git can update config (-u), append to reflogs in place and write loose or
+    packed objects at a local destination. A hard link can share any such file
+    outside the git dir even when its path resolves inside."""
+    def hard_linked(st):
+        return stat.S_ISREG(st.st_mode) and st.st_nlink > 1
+
     for name in ("config", "config.worktree", "commondir", "HEAD", "packed-refs",
                  "objects", "shallow", "remotes", "branches", "refs", "logs"):
         path = os.path.join(gitdir, name)
         if os.path.islink(path) and _below(path, gitdir) is None:
             return False
-    pending = [os.path.join(gitdir, name) for name in ("refs", "logs")]
+        try:
+            if hard_linked(os.stat(path)):
+                return False
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+    pending = [os.path.join(gitdir, name) for name in ("refs", "logs", "objects")]
     seen = set()
     while pending:
         real = os.path.realpath(pending.pop())
@@ -497,13 +508,21 @@ def _push_metadata_safe(gitdir):
                 for entry in entries:
                     if entry.is_symlink() and _below(entry.path, gitdir) is None:
                         return False
-                    if entry.is_dir():
+                    try:
+                        st = entry.stat()
+                    except FileNotFoundError:
+                        continue  # a dangling internal link must not skip its siblings
+                    if hard_linked(st):
+                        return False
+                    if stat.S_ISDIR(st.st_mode):
                         pending.append(entry.path)
         except FileNotFoundError:
             continue  # e.g. no reflogs yet
         except OSError:
             return False
-    return True
+    # Alternate object stores are outside the scope of this walk.
+    return not any(os.path.lexists(os.path.join(gitdir, "objects", "info", name))
+                   for name in ("alternates", "http-alternates"))
 
 
 def _repo_configs(d, push=False):

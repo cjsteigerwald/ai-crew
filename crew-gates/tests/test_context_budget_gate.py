@@ -1033,6 +1033,43 @@ class TestHandoffAllowlist(Base):
                 for cmd in ("git push origin main", "git push -u origin main"):
                     self.denied("Bash", {"command": cmd}, cwd=repo)
 
+    def test_git_push_rejects_hard_linked_metadata(self):
+        dest = git_repo(os.path.join(self.td.name, "dest"))
+        git_repo(self.work, f'[remote "origin"]\n\turl = {dest}\n')
+        cmd = {"command": "git push -u origin main:topic"}
+        self.allowed("Bash", cmd)
+        target = os.path.join(self.config, "shared")
+        for repo, name in ((self.work, "logs/refs/remotes/origin/topic"),
+                           (dest, "logs/refs/heads/topic"), (self.work, "config"),
+                           (self.work, "refs/heads/main"), (dest, "objects/pack/test.pack")):
+            path = os.path.join(repo, ".git", name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "a").close()
+            os.link(path, target)
+            with self.subTest(repo=repo, name=name):
+                self.denied("Bash", cmd)
+            os.unlink(target)
+
+    def test_git_push_checks_local_remote_objects(self):
+        bare = bare_repo(os.path.join(self.td.name, "remote.git"))
+        git_repo(self.work, f'[remote "origin"]\n\turl = {bare}\n')
+        objects = os.path.join(bare, "objects")
+        cmd = {"command": "git push origin main"}
+        self.allowed("Bash", cmd)
+        for name in ("ab", "pack", "info"):
+            path = os.path.join(objects, name)
+            os.symlink(self.config, path)
+            with self.subTest(name=name):
+                self.denied("Bash", cmd)
+            os.unlink(path)
+        os.mkdir(os.path.join(objects, "info"))
+        for name in ("alternates", "http-alternates"):
+            path = os.path.join(objects, "info", name)
+            open(path, "w").close()
+            with self.subTest(name=name):
+                self.denied("Bash", cmd)
+            os.unlink(path)
+
     def test_git_push_checks_links_in_local_remote(self):
         bare = bare_repo(os.path.join(self.td.name, "remote.git"))
         git_repo(self.work, f'[remote "origin"]\n\turl = {bare}\n')
@@ -1046,6 +1083,10 @@ class TestHandoffAllowlist(Base):
 
     def test_git_push_checks_linked_worktree_and_common_metadata(self):
         common = os.path.join(self.work, ".git")
+        pack = os.path.join(common, "objects", "pack")
+        os.makedirs(pack)
+        for ext in ("pack", "idx", "rev"):
+            open(os.path.join(pack, f"pack-{'a' * 40}.{ext}"), "w").close()
         gitdir = os.path.join(common, "worktrees", "linked")
         linked = os.path.join(self.td.name, "linked")
         os.makedirs(gitdir)
