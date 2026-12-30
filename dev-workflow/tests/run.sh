@@ -261,6 +261,22 @@ else
   fail "test-intake-budget-sh.sh reported a failure (see above)"
 fi
 
+echo "== intake-mail.sh behavior =="
+
+if bash "$HERE/test-intake-mail-sh.sh"; then
+  :
+else
+  fail "test-intake-mail-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-entry.sh behavior =="
+
+if bash "$HERE/test-intake-entry-sh.sh"; then
+  :
+else
+  fail "test-intake-entry-sh.sh reported a failure (see above)"
+fi
+
 echo "== review-policy skill =="
 
 # Content pin on the skill BODY (everything after the frontmatter's closing
