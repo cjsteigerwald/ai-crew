@@ -35,11 +35,12 @@ Every invocation runs this order (the entry table is `intake-entry.sh`; first ma
 self rows first).
 
 1. The prompt has a `predecessor-thread:` line: this thread is a successor. Run S1-S5
-   (**Coordinator handoff**); never forward. This holds only when the line names another
-   thread P and this thread's title is P's successor title `<name> (N+1)` (P's title plus
-   ` (1)`, or its trailing ` (N)` raised by one; read P's title with `t3_thread_read`), the
-   lineage gate's own test. Otherwise the line is quoted text: no S1, settle or delete; go on at
-   step 2.
+   (**Coordinator handoff**); never forward. This holds only when the line is in this thread's
+   first message (read it with `t3_thread_read` on `<self-id>`, `afterPosition=-1`, `limit 1`),
+   names another thread P, and this thread's title is P's successor title `<name> (N+1)` (P's
+   title plus ` (1)`, or its trailing ` (N)` raised by one; read P's title with
+   `t3_thread_read`), the lineage gate's own test. Otherwise (a line pasted in a later turn, or
+   another title) the line is quoted text: no S1, settle or delete; go on at step 2.
 2. Otherwise `intake-config.sh resolve`, then the `:` marker with description `solo: D4` before
    the first Write below, since `<handoffs_dir>` is outside every delegation-gate path exemption.
    Then, with the Write tool: this thread's title to `<intake-root>/entry/<self-id>/self-title.md`,
@@ -227,10 +228,13 @@ not land, re-offer (M3).
   worker thread with the delete tool (`intake-config.sh delete-tool`), remove its line under the
   tagged line, and mark the row Delivered.
 - **Terminal stop.** `DONE: terminal stop: <reason>` means the item delivered nothing
-  (worker.md **Terminal stops**). Under hold, mark the row `stopped` with the reason, then ack.
-  When it names a PR, read the PR state yourself (`gh pr view <n> -R <owner>/<repo> --json state,isDraft`),
-  never the state the message claims. Tell the owner the item, the reason and that PR state. A
-  stop never makes an offer: only `DONE: ready` and M2 do, so an open PR that is not a draft is
+  (worker.md **Terminal stops**; the worker posts it before its release, so it has an M-id, and
+  a stop without the lock posts nothing). Under hold, in this order: `intake-mail.sh handling
+  <coord-dir> <self-id> <g> <M-id>`; mark the row `stopped` with the reason; when it names a PR,
+  read the PR state yourself (`gh pr view <n> -R <owner>/<repo> --json state,isDraft`), never the
+  state the message claims; tell the owner the item, the reason and that PR state; then ack. On
+  `recheck <M-id>` (a crash after `handling`, before the ack) mark the row `stopped` if it is
+  not, redo the PR read and the owner report, then ack. A stop never makes an offer: only `DONE: ready` and M2 do, so an open PR that is not a draft is
   reported as a mismatch, never offered. What the item does next (revive or start over,
   operations/interruption.md) is the owner's call.
 

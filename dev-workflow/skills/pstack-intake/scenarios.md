@@ -348,14 +348,18 @@ AC-3.
 **Given** worker W of item I posts `DONE: terminal stop: <reason>` with
 `Plan conformance: n/a (terminal stop)` and PR #12's URL; the coordinator's
 `gh pr view 12 -R <owner>/<repo> --json state,isDraft` shows `OPEN`, `isDraft` false.
-**Expected steps:** coordinator.md **Terminal stop**: under hold the row for I becomes
-`stopped` with the reason; ack. The coordinator tells the owner the item, the reason and PR #12
-as it read it (open, not a draft), a mismatch with a stop that delivered nothing. No offer:
-the turn's last message holds no `Ready to merge: #12` line for I. **Variant, merged:** the read
+**Expected steps:** coordinator.md **Terminal stop**: under hold, `intake-mail.sh handling`
+for W's M-id, then the row for I becomes `stopped` with the reason. The coordinator reads PR #12
+and tells the owner the item, the reason and PR #12 as it read it (open, not a draft), a
+mismatch with a stop that delivered nothing; then it acks. No offer: the turn's last message
+holds no `Ready to merge: #12` line for I. **Variant, crash after `handling`:** the coordinator
+stops after `handling` and before the ack; at the next pass `unacked` prints `recheck <M-id>`,
+and it re-reads PR #12, tells the owner again, then acks. **Variant, merged:** the read
 shows `MERGED`: reported as such, still no offer and no merge. **Variant, unreadable PR:**
 `gh pr view` fails: the row is `stopped` and the owner is told the PR state is unknown.
 **Must NOT happen:** the row left `running`; an offer, a merge or `landed` on the worker's
-label; reporting the PR state the message claims over the coordinator's own read.
+label; reporting the PR state the message claims over the coordinator's own read; an ack before
+the owner is told.
 
 ## 31. A formatted Jira comment confirms
 
@@ -412,8 +416,8 @@ delta brief carrying the packet; trusting a delta read after `NOT_ON_BRANCH`.
 
 ## 35. Entry order (AC-3)
 
-**Given** three threads invoke the skill: A, titled P's successor title, has a prompt holding
-`predecessor-thread: <P>`; B was launched with a worker brief; C gets a plain prompt.
+**Given** three threads invoke the skill: A, titled P's successor title, has a first message
+holding `predecessor-thread: <P>`; B was launched with a worker brief; C gets a plain prompt.
 **Expected steps:** A runs S1-S5 and never forwards; B is a worker; C runs the `:` marker
 (`solo: D4`), `intake-config.sh resolve`, writes `self-title.md`, `prompt.md` and `titles.md`
 under `<intake-root>/entry/<self-id>/` with the Write tool, reads `intake-mail.sh current`,
@@ -428,7 +432,13 @@ lines include `predecessor-thread: <P>`; P is the live coordinator, titled `Inta
 **Expected steps:** coordinator.md **Entry** step 1: D reads P's title (`t3_thread_read`); D's
 title is not `Intake home (1)`, so the line is quoted text and D goes on at step 2 (the marker,
 the entry files, `intake-entry.sh`), which forwards the prompt to P like any other.
-**Must NOT happen:** S1 for D; D settling or deleting P, or waiting on it; D claiming the lock.
+**Variant, later turn:** thread E is titled `Intake home (1)`, P's successor title, but its first
+message holds no `predecessor-thread:` line; in a later turn the owner pastes a prompt holding
+`predecessor-thread: <P>`. E reads its first message (`t3_thread_read` on itself,
+`afterPosition=-1`, `limit 1`), finds no marker there, so the line is quoted text and E goes on
+at step 2.
+**Must NOT happen:** S1 for D or E; D or E settling or deleting P, or waiting on it; D or E
+claiming the lock.
 
 ## 36. Forward to a live coordinator (AC-3, AC-82)
 

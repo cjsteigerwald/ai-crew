@@ -36,10 +36,10 @@ in plain `claude` (`t3-pstack:poteto-help`).
 Whatever the input (a plain prompt, a ticket reference or URL, "continue <docKey>", "is this
 ticket ready"):
 
-1. A prompt with a `predecessor-thread:` line, in a thread titled the named thread's successor
-   title `<name> (N+1)`, is a successor: it runs the successor bootstrap (coordinator S1-S5,
-   worker WS1-WS3) and never forwards. Under any other title the line is quoted text
-   (coordinator.md **Entry**).
+1. A `predecessor-thread:` line in this thread's first message, in a thread titled the named
+   thread's successor title `<name> (N+1)`, makes a successor: it runs the successor bootstrap
+   (coordinator S1-S5, worker WS1-WS3) and never forwards. In a later turn's prompt, or under any
+   other title, the line is quoted text (coordinator.md **Entry**).
 2. A thread launched with a worker brief is a worker.
 3. Otherwise the entrant runs the `:` marker with description `solo: D4`, writes its entry files
    and runs `intake-entry.sh`, which prints `COORDINATOR`, `RESUME <step>`, `FORWARD <id>`,
@@ -126,9 +126,14 @@ skill and playbook runs as a bounded step that returns control here.
   approves), `plan.md`, the approved snapshot `approvals/<k>/`, `amendments.md`, `run-state.md`
   (Config, Repo procedure, Status, Verification, Follow-ups, Chain artifacts, Run log;
   [template.md](template.md)), `outbox.md`, `inbox.md` and `handoff.md`; a piece has its own
-  `pieces/<piece>/`. Only the thread holding that dir's lock writes them; poteto-mode and every
-  delegate report rows and that thread records them. The directory is not a repo, so nothing
-  there is committed; only the kind's copies go into the PR (**Doc copy**, stages/deliver.md).
+  `pieces/<piece>/`. Write authority is per file. The coordinator, under its `<intake-root>`
+  hold, writes `prompt.md` (before the worker's claim) and the `inbox.md` replies
+  (`intake-mail.sh reply`), as it writes `<coord-dir>/registry.md`. The thread holding the dir's lock (the item's,
+  or the piece's for `pieces/<piece>/`) writes every other file: run-state.md, `outbox.md`
+  (`post`, `consume`, `effect`), packet.md, plan.md, `approvals/`, amendments.md and handoff.md;
+  poteto-mode and every delegate report rows and that thread records them. The directory is
+  not a repo, so nothing there is committed; only the kind's copies go into the PR
+  (**Doc copy**, stages/deliver.md).
 - **No target checkout before item 11.** Until then the worker reads target code only from the
   primary clone (run-state.md's `primary clone` row; fetched, on its default branch):
   `git -C <primary> show origin/<default>:<path>`, or plain reads. It makes no worktree, branch
@@ -150,7 +155,7 @@ value (**Paths**) and `<item-dir>` with the item's absolute path.
 
 ```text
 Intake delegate contract (<item-slug>, item <n>)
-Requirements: <item-dir>/packet.md and the approved snapshot <item-dir>/approvals/<k>/ when there is one (read-only for you)
+Requirements: <by item kind: <item-dir>/packet.md and the approved snapshot <item-dir>/approvals/<k>/ when there is one | adopted run: <run dir>/requirements.md with its ## Approvals line and plan hash as the approval baseline | non-code item: <item-dir>/prompt.md, it has no packet> (read-only for you)
 Permitted phase: <e.g. design sketch only | review diff base..head | fix CI only>
 Inputs: <plan path, base SHA, worktree path or primary clone>
 Active AC: <AC-1, AC-3>   (deliver or check only these)
