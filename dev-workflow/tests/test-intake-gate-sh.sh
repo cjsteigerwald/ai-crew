@@ -126,9 +126,12 @@ write_plan() {  # write_plan <file> [extra unit U3]
   } > "$1"
 }
 
-# write_rs [tier] — run-state.md with every row at $H
+# write_rs [tier] — run-state.md with every row at $H; the conformance row records
+# amendments.md's sha256 (first 12 hex), or none when it is absent
 write_rs() {
   tier="${1:-Full}"
+  AREC="amendments none, sha256 none"
+  [ -f "$ITEM/amendments.md" ] && AREC="amendments A-1, sha256 $(sha12 "$ITEM/amendments.md")"
   {
     echo "# $KEY run state"
     echo
@@ -153,14 +156,14 @@ write_rs() {
       Full)
         echo "| review | $B | $H | interrogate: 0 fixed | d |"
         echo "| review | $B | $H | thermos: 0 fixed | d |"
-        if [ "$KIND" = full ]; then echo "| conformance | $B | $H | plan-conformance: PASS; reviewer r: U1 matches; U2 matches | d |"
-        else echo "| conformance | $B | $H | plan-conformance: PASS; reviewer r: S1 matches | d |"; fi ;;
+        if [ "$KIND" = full ]; then echo "| conformance | $B | $H | plan-conformance: PASS; reviewer r: U1 matches; U2 matches; $AREC | d |"
+        else echo "| conformance | $B | $H | plan-conformance: PASS; reviewer r: S1 matches; $AREC | d |"; fi ;;
       Routine)
         echo "| review | $B | $H | merged cold reviewer: 0 fixed | d |"
-        echo "| conformance | $B | $H | plan-conformance: PASS; reviewer r: U1 matches; U2 matches | d |" ;;
+        echo "| conformance | $B | $H | plan-conformance: PASS; reviewer r: U1 matches; U2 matches; $AREC | d |" ;;
       Exempt)
         echo "| review | - | $H | exempt (docs only) @$H | d |"
-        echo "| conformance | $B | $H | plan-conformance: PASS; reviewer n/a (Exempt) | d |" ;;
+        echo "| conformance | $B | $H | plan-conformance: PASS; reviewer n/a (Exempt); $AREC | d |" ;;
     esac
     echo "| pr | main | $H | #7, head $KEY/main, isDraft true | d |"
   } > "$ITEM/run-state.md"
@@ -306,6 +309,23 @@ expect "matches missing (Routine)" 1 "^intake-gate: FAIL MATCHES U1 "
 write_rs Routine
 run "$ITEM" "$PC" ready
 expect "Routine with matches" 0 "^intake-gate: OPEN ready"
+# a mechanical Routine change: `exempt (mechanical: <reason>) @<head>` stands in for the merged reviewer
+write_rs Routine
+edit "$ITEM/run-state.md" "s/| merged cold reviewer: 0 fixed |/| exempt (mechanical: dependency bump) @$H |/"
+run "$ITEM" "$PC" ready
+expect "Routine mechanical exempt with a reason" 0 "^intake-gate: OPEN ready"
+write_rs Routine
+edit "$ITEM/run-state.md" "s/| merged cold reviewer: 0 fixed |/| exempt (mechanical: ) @$H |/"
+run "$ITEM" "$PC" ready
+expect "Routine mechanical exempt, empty reason" 1 "^intake-gate: FAIL REVIEW merged cold reviewer "
+write_rs Routine
+edit "$ITEM/run-state.md" "s/| merged cold reviewer: 0 fixed |/| exempt (mechanical:) @$H |/"
+run "$ITEM" "$PC" ready
+expect "Routine mechanical exempt, no reason" 1 "^intake-gate: FAIL REVIEW merged cold reviewer "
+write_rs Full
+edit "$ITEM/run-state.md" "s/| interrogate: 0 fixed |/| exempt (mechanical: dependency bump) @$H |/; s/| thermos: 0 fixed |/| exempt (mechanical: dependency bump) @$H |/"
+run "$ITEM" "$PC" ready
+expect "Full: mechanical exempt replaces no reviewer" 1 "^intake-gate: FAIL REVIEW interrogate has no row$"
 
 new_item full exempt
 write_rs Exempt
@@ -319,6 +339,34 @@ stub_state OPEN "$H"
 run "$ITEM" "$PC" ready
 expect "amendments changed" 1 "^intake-gate: FAIL STALE_COPY docs/specs/$KEY-amendments.md"
 no_writes "amendments"
+
+# the conformance row's amendments sha256 must match amendments.md (deliver.md Freshness rules)
+new_item full amendsha
+printf '# amendments
+- A-1: U1 +api/x.py: AC-1 needs it (2026-01-01)
+' > "$ITEM/amendments.md"; docs_commit; write_rs
+stub_state OPEN "$H"
+run "$ITEM" "$PC" ready
+expect "amendments sha256 recorded and current" 0 "^intake-gate: OPEN ready"
+A1="$(sha12 "$ITEM/amendments.md")"
+printf -- '- A-2: U2 +api/y.py: AC-2 needs it (2026-01-02)
+' >> "$ITEM/amendments.md"; docs_commit; write_rs
+A2="$(sha12 "$ITEM/amendments.md")"
+edit "$ITEM/run-state.md" "s/sha256 $A2/sha256 $A1/"
+stub_state OPEN "$H"
+run "$ITEM" "$PC" ready
+expect "amendments sha256 differs from the row" 1 "^intake-gate: FAIL STALE conformance amendments.md sha256 $A2, row records $A1$"
+if printf '%s\n' "$OUT" | grep -q 'STALE_COPY'; then bad "amendments sha256: copy is current, no STALE_COPY: $OUT"; else ok "amendments sha256: only the row is stale"; fi
+write_rs; edit "$ITEM/run-state.md" "s/amendments A-1, sha256 $A2/amendments none, sha256 none/"
+run "$ITEM" "$PC" ready
+expect "amendments.md present, row records none" 1 "^intake-gate: FAIL STALE conformance amendments.md sha256 $A2, row records none$"
+write_rs; edit "$ITEM/run-state.md" "s/; amendments A-1, sha256 $A2//"
+run "$ITEM" "$PC" ready
+expect "row records no amendments sha256" 1 "^intake-gate: FAIL STALE conformance row records no amendments sha256 "
+new_item full amendgone
+edit "$ITEM/run-state.md" "s/amendments none, sha256 none/amendments A-1, sha256 0123456789ab/"
+run "$ITEM" "$PC" ready
+expect "amendments.md absent, row records a sha256" 1 "^intake-gate: FAIL STALE conformance amendments.md sha256 none, row records 0123456789ab$"
 
 new_item full acfail
 edit "$ITEM/run-state.md" 's/| AC-2 | verified |/| AC-2 | failed |/'

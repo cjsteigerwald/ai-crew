@@ -65,13 +65,18 @@
 #               or plan.md, amendments.md, base = merge-base of origin/<default
 #               branch> and the head: each FAIL line as `FAIL <kind> ...`.
 #            6. one current row per required reviewer (Full: interrogate and
-#               thermos; Routine: merged cold reviewer; Exempt: exempt):
+#               thermos; Routine: merged cold reviewer, or for a mechanical
+#               change `exempt (mechanical: <reason>)`, reason non-empty;
+#               Exempt: exempt):
 #               missing FAIL REVIEW; intake-covers.sh DELTA FAIL STALE,
 #               NOT_ON_BRANCH FAIL NOT_ON_BRANCH. A `BLOCKED: independent
 #               review` row after the last other review row: FAIL BLOCKED.
 #            7. the last conformance row, current, names `<unit> matches` for
 #               every unit (short: S1), else FAIL MATCHES; Exempt needs
-#               `reviewer n/a (Exempt)` there instead.
+#               `reviewer n/a (Exempt)` there instead. Every tier: the row's
+#               `amendments ..., sha256 <12 hex>|none` must equal amendments.md's
+#               sha256 (first 12 hex), or `none` when it is absent, else FAIL
+#               STALE (a row recording neither fails too).
 #            8. every active AC has a verify row: `verified` at a covered head
 #               or `unverified (post-merge)`; else FAIL AC (or FAIL STALE).
 #            9. copies at the head (docs/specs/<docKey>-requirements.md from
@@ -428,14 +433,20 @@ covers_check() {
 TIER="$(grep -E '^(- )?Tier:' "$RS" | tail -n 1)"
 case "$TIER" in
   *Full*) REQ="interrogate thermos" ;;
-  *Routine*) REQ="merged-cold-reviewer" ;;
+  *Routine*) REQ="merged-cold-reviewer" ;;  # or exempt (mechanical: <reason>), below
   *Exempt*) REQ="exempt" ;;
   *) REQ=""; fail "TIER no Tier: line in run-state.md" ;;
 esac
 for r in $REQ; do
   name="$(printf '%s' "$r" | tr '-' ' ')"
-  row="$(awk -F'\t' -v n="$name" '$2 == "review" && index($4, n) == 1 && $4 !~ /^BLOCKED/' "$TMPD/rows" | tail -n 1)"
-  if [ -z "$row" ]; then fail "REVIEW $name has no row"; continue; fi
+  mech=0; [ "$r" = merged-cold-reviewer ] && mech=1
+  row="$(awk -F'\t' -v n="$name" -v mech="$mech" '$2 == "review" && $4 !~ /^BLOCKED/ &&
+    (index($4, n) == 1 || (mech && $4 ~ /^exempt \(mechanical:[ \t]*[^ \t)]/))' "$TMPD/rows" | tail -n 1)"
+  if [ -z "$row" ]; then
+    if [ "$mech" -eq 1 ]; then fail "REVIEW $name (or exempt (mechanical: <reason>)) has no row"
+    else fail "REVIEW $name has no row"; fi
+    continue
+  fi
   covers_check "review $name" "$(printf '%s\n' "$row" | cut -f3)" || :
 done
 LB="$(awk -F'\t' '$2 == "review" && $4 ~ /BLOCKED: independent review/ {n = $1} END {print n + 0}' "$TMPD/rows")"
@@ -460,6 +471,15 @@ else
         case "$crec" in *"reviewer n/a (Exempt)"*) ;; *) fail "MATCHES Exempt row lacks reviewer n/a (Exempt)" ;; esac ;;
     esac
   fi
+  # the recorded amendments.md sha256 (first 12 hex) or none: the last `amendments` segment up to `;`
+  aseg="$(printf '%s\n' "$crec" | awk '{ i = 0; s = $0
+    while ((j = index(s, "amendments")) > 0) { i += j; s = substr(s, j + 1) }
+    if (i) { s = substr($0, i); sub(/;.*/, "", s); print s } }')"
+  arec="$(printf '%s\n' "$aseg" | grep -Eo 'sha256 [0-9a-f]{12}' | tail -n 1 | cut -d' ' -f2)"
+  [ -n "$arec" ] || case "$aseg" in *none*) arec=none ;; esac
+  ahave=none; [ -f "$ITEM/amendments.md" ] && ahave="$(sha256 "$ITEM/amendments.md" | cut -c1-12)"
+  if [ -z "$arec" ]; then fail "STALE conformance row records no amendments sha256 (amendments.md is $ahave)"
+  elif [ "$arec" != "$ahave" ]; then fail "STALE conformance amendments.md sha256 $ahave, row records $arec"; fi
 fi
 
 # 8. verified AC
