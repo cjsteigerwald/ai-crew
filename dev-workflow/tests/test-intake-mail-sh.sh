@@ -251,10 +251,28 @@ echo "-- seen (AC-82)"
 run seen "$CD" C1 1 thrE/0123456789ab item1; expect_rc "seen new" 0
 run seen "$CD" C1 1 thrE/0123456789ab item9; expect_rc "seen twice" 3; expect_out "seen twice names the item" "already item1"
 # the duplicate check waits for the registry mutex: a record another writer
-# adds while holding it is seen, and nothing is written twice
+# adds while holding it is seen, and nothing is written twice. A python3 shim
+# on PATH marks the child's failed mkdir of the held mutex, so the record goes
+# in only once the child is provably blocked on it.
+REAL_PY="$(command -v python3)"; mkdir -p "$TMP/shim"
+cat > "$TMP/shim/prologue.py" <<'EOF'
+import os as _os
+_mkdir = _os.mkdir
+def _marking_mkdir(p, *a, **k):
+    try:
+        return _mkdir(p, *a, **k)
+    except FileExistsError:
+        if str(p).endswith("registry.md.mutex"):
+            open(_os.environ["SEEN_BLOCKED"], "a").close()
+        raise
+_os.mkdir = _marking_mkdir
+EOF
+printf '#!/usr/bin/env bash\n{ cat "%s"; cat; } | "%s" "$@"\n' "$TMP/shim/prologue.py" "$REAL_PY" > "$TMP/shim/python3"
+chmod +x "$TMP/shim/python3"
 mkdir "$CD/registry.md.mutex"
-( bash "$SCRIPT" seen "$CD" C1 1 thrE/fedcba987654 item1 > "$TMP/seen.out" 2>&1; echo $? > "$TMP/seen.rc" ) &
-sleep 2
+( PATH="$TMP/shim:$PATH" SEEN_BLOCKED="$TMP/seen.blocked" bash "$SCRIPT" seen "$CD" C1 1 thrE/fedcba987654 item1 > "$TMP/seen.out" 2>&1; echo $? > "$TMP/seen.rc" ) &
+n=0; while [ ! -e "$TMP/seen.blocked" ] && [ "$n" -lt 100 ]; do sleep 0.05; n=$((n + 1)); done
+[ -e "$TMP/seen.blocked" ] && ok "seen blocked on the registry mutex" || bad "seen never tried the registry mutex"
 printf -- '- 2026-12-30T10:00:00Z | seen | thrE/fedcba987654 | item7\n' >> "$CD/registry.md"
 rmdir "$CD/registry.md.mutex"; wait
 OUT="$(cat "$TMP/seen.out")"; RC="$(cat "$TMP/seen.rc")"

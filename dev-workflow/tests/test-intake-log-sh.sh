@@ -104,6 +104,21 @@ bash "$LOCK" release "$N" C1 1 >/dev/null
 OUT="$(bash "$LOCK" claim "$N" C1 2>&1)"
 expect_line "next claim counts the logged one" '^intake-lock: claimed gen 2$'
 
+# a run doc that cannot be read: exit nonzero, the doc's bytes unchanged
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip: unreadable run doc (root reads any file)"
+else
+  for f in "$D/run-state.md" "$L/requirements.md"; do
+    cp "$f" "$TMP/unread-before.md"
+    chmod 000 "$f"
+    case "$f" in "$D"/*) run "$D" T1 1 owner - "$TMP/ev.md" ;; *) run "$L" T9 1 owner - "$TMP/ev.md" ;; esac
+    chmod 644 "$f"
+    [ "$RC" -ne 0 ] && ok "unreadable $(basename "$f"): exit $RC" || bad "unreadable $(basename "$f"): exit 0. Output:
+$OUT"
+    cmp -s "$f" "$TMP/unread-before.md" && ok "unreadable $(basename "$f") left unchanged" || bad "unreadable $(basename "$f") replaced: $(cat "$f")"
+  done
+fi
+
 # a dir with no run doc and no lock is a wrong dir: usage, nothing written
 W="$TMP/not-a-run"; mkdir -p "$W"
 run "$W" T1 1 owner - "$TMP/ev.md"

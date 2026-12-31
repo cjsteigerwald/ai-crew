@@ -70,23 +70,29 @@ LINE="- $(date '+%Y-%m-%d %H:%M') | $KIND | $EVENT | head $HEADV"
 
 TMPF="$(mktemp "$RUN.XXXXXX")" || exit 1
 trap 'rm -f "$TMPF"' EXIT
-# Insert after the last non-blank line of the `## Run log` section.
-LOGLINE="$LINE" awk '
-  { lines[NR] = $0 }
-  /^## Run log[ \t]*$/ { start = NR; next }
-  start && !end && /^##? / { end = NR }
-  END {
-    line = ENVIRON["LOGLINE"]
-    if (!start) {
-      for (i = 1; i <= NR; i++) print lines[i]
-      if (NR && lines[NR] != "") print ""
-      print "## Run log"; print line; exit
+if [ ! -f "$RUN" ]; then
+  # First claim: the new run-state.md is the header, then a Run log of this line.
+  printf '# %s run state\n\n## Run log\n%s\n' "$(basename "$DOC")" "$LINE" > "$TMPF" || exit 1
+else
+  # Insert after the last non-blank line of the `## Run log` section. awk reads
+  # the file itself, so a failed read exits nonzero and the doc is not replaced.
+  LOGLINE="$LINE" awk '
+    { lines[NR] = $0 }
+    /^## Run log[ \t]*$/ { start = NR; next }
+    start && !end && /^##? / { end = NR }
+    END {
+      line = ENVIRON["LOGLINE"]
+      if (!start) {
+        for (i = 1; i <= NR; i++) print lines[i]
+        if (NR && lines[NR] != "") print ""
+        print "## Run log"; print line; exit
+      }
+      last = (end ? end - 1 : NR)
+      while (last > start && lines[last] ~ /^[ \t]*$/) last--
+      for (i = 1; i <= NR; i++) { print lines[i]; if (i == last) print line }
     }
-    last = (end ? end - 1 : NR)
-    while (last > start && lines[last] ~ /^[ \t]*$/) last--
-    for (i = 1; i <= NR; i++) { print lines[i]; if (i == last) print line }
-  }
-' > "$TMPF" < <(if [ -f "$RUN" ]; then cat "$RUN"; else printf '# %s run state\n' "$(basename "$DOC")"; fi) || exit 1
+  ' "$RUN" > "$TMPF" || exit 1
+fi
 mv "$TMPF" "$RUN" || exit 1
 trap - EXIT
 printf '%s\n' "$LINE"
