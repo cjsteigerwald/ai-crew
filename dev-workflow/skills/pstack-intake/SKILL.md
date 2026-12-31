@@ -1,15 +1,15 @@
 ---
 name: pstack-intake
 description: >
-  Resumable intake for an existing ticket in a t3-pstack session: resolves and fetches it,
-  writes its requirements doc under the crew-config handoffs directory, then plans with a
-  verification block per slice and implements through one t3-pstack poteto-mode run in a
-  single worktree that opens one draft PR. Checks reviews by tier, verifies each AC and
-  cleans up branches and worktrees after
+  Resumable intake in a t3-pstack session for an existing ticket or any plain prompt: a
+  standing coordinator queues each item and launches a worker that writes its requirements
+  doc and plan under the crew-config handoffs directory, gets one owner approval, then
+  implements through one t3-pstack poteto-mode run in a single worktree that opens one draft
+  PR. Checks reviews by tier, verifies each AC and cleans up branches and worktrees after
   merge. Use for "intake PROJ-571", "pick up owner/repo#N", "start work on #12", "continue
-  PROJ-571", a pasted Jira or GitHub issue URL, or "is this ticket ready" in T3 Code sessions
-  started from the coordinator home. Needs the t3-pstack plugin. In T3, prefer this over
-  dev-workflow:intaking-work-items.
+  PROJ-571", a pasted Jira or GitHub issue URL, "is this ticket ready", or any plain prompt
+  in T3 Code sessions started from the coordinator home. Needs the t3-pstack plugin. In T3,
+  prefer this over dev-workflow:intaking-work-items.
 ---
 
 # pstack intake

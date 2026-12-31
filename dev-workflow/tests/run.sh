@@ -1064,13 +1064,13 @@ prb_chk "AC-7" "$prb_row" 'pr-body.md'
 prb_chk "AC-7" "$prb_row" 'Adapted from mattpocock/skills (MIT'
 prb_ac_done "AC-7 README opening-pull-requests row mentions the template and the adaptation credit"
 
-# AC-8: version 0.2.33 in the plugin manifest and the dev-workflow marketplace entry.
+# AC-8: version 0.3.0 in the plugin manifest and the dev-workflow marketplace entry.
 if python3 - "$ROOT/.claude-plugin/plugin.json" "$ROOT/../.claude-plugin/marketplace.json" <<'PY'
 import json, sys
 plugin = json.load(open(sys.argv[1]))
 market = json.load(open(sys.argv[2]))
 entry = [p for p in market["plugins"] if p.get("name") == "dev-workflow"]
-ok = plugin.get("version") == "0.2.33" and len(entry) == 1 and entry[0].get("version") == "0.2.33"
+ok = plugin.get("version") == "0.3.0" and len(entry) == 1 and entry[0].get("version") == "0.3.0"
 if not ok:
     print("plugin.json=%s marketplace=%s" % (plugin.get("version"), [e.get("version") for e in entry]))
 sys.exit(0 if ok else 1)
@@ -1078,9 +1078,9 @@ PY
 then
   :
 else
-  pfail "AC-8: dev-workflow version is not 0.2.33 in both plugin.json and marketplace.json"
+  pfail "AC-8: dev-workflow version is not 0.3.0 in both plugin.json and marketplace.json"
 fi
-prb_ac_done "AC-8 dev-workflow is 0.2.33 in plugin.json and marketplace.json"
+prb_ac_done "AC-8 dev-workflow is 0.3.0 in plugin.json and marketplace.json"
 
 echo "== setting-up-project-boards agent docs =="
 # Static structure checks only (NFR-4). Local counters, same convention as the PR-body section.
@@ -1554,7 +1554,7 @@ PIR_S34="$(pir_sec '34[.] ' "$PIR_DIR/scenarios.md")"
 pir_has "AC-5" "scenarios.md 32" "$PIR_S32" 'runs `plan-conformance.sh` (PASS) and `intake-coverage.sh` (exit 0), and dispatches no model reviewer'
 pir_has "AC-5" "scenarios.md 32" "$PIR_S32" 'the `review` row `exempt (docs only) @<sha>`'
 pir_has "AC-5" "scenarios.md 32" "$PIR_S32" 'no `dispatch` line for a model reviewer'
-pir_has "AC-5" "scenarios.md 32" "$PIR_S32" '**Must NOT happen:** a cold reviewer, `interrogate` or `thermos` dispatch for the Exempt diff; step 11 blocking on a missing reviewer verdict'
+pir_has "AC-5" "scenarios.md 32" "$PIR_S32" '**Must NOT happen:** a cold reviewer, `interrogate` or `thermos` dispatch for the Exempt diff; `ready` blocking on a missing reviewer verdict'
 pir_has "AC-5" "scenarios.md 33" "$PIR_S33" 'then the ONE merged cold reviewer dispatch of **Conformance**, item 2'
 pir_has "AC-5" "scenarios.md 33" "$PIR_S33" 'the review row is `exempt (mechanical: dependency bump) @<sha>`'
 pir_has "AC-5" "scenarios.md 33" "$PIR_S33" '**Must NOT happen:** a second model dispatch (`interrogate` or a separate conformance reviewer) for Routine'
@@ -1589,7 +1589,7 @@ pir_has "AC-3" deliver.md "$PIR_VAL" 'fix round); then rerun per **Fix-round con
 pir_has "AC-3" deliver.md "$PIR_VAL" 'Verify reruns on HEAD; review and conformance rerun per **Fix-round conformance re-review**. Resume at the earliest invalidated stage and log a `freshness` line.'
 pir_has "AC-3" deliver.md "$PIR_VAL" 'Then rerun per **Fix-round conformance re-review** (below). The diff reviewers start once the script prints PASS and the reviewer (none for Exempt) reports no `extra` or `missing`.'
 pir_has "AC-3" deliver.md "$PIR_VAL" '**Conformance** (per **Fix-round conformance re-review**) and **Verify**. Stop when checks are green or a human blocker is named'
-pir_has "AC-3" scenarios.md "$PIR_SCN" 're-run 8 (per **Fix-round conformance re-review**) and 9; checks green'
+pir_has "AC-3" scenarios.md "$PIR_SCN" 're-run **Conformance** (per **Fix-round conformance re-review**) and **Verify**; checks green'
 pir_not "AC-3" deliver.md "$PIR_VAL" 'Review reruns bounded on the delta'
 pir_not "AC-3" deliver.md "$PIR_VAL" 'fix delta only'
 pir_not "AC-3" deliver.md "$PIR_VAL" 'on the full range too'
@@ -1789,7 +1789,7 @@ sx_has "AC-3" interruption.md "$SX_INT" 'Cancel, with `task_cancel`, each of thi
 sx_has "AC-3" interruption.md "$SX_INT" 'A task that still blocks does not stop Cancel: it is named as pending work in the report, by its link, and is not re-checked.' # I2
 sx_has "AC-3" interruption.md "$SX_INT" 'Say "nothing is pending" only when no task blocks; otherwise name the pending work.' # I3
 sx_has "AC-8" SKILL.md "$SX_SKL" '`task_cancel` this thread'"'"'s tasks running that stage (the tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet; confirmed terminal per **Helper wait**, operations/worker.md), handle the rest per **Another owner'"'"'s task** (operations/ownership.md), naming each live task by its link, and deregister and release (step 0).' # K1
-sx_has "AC-5" scenarios.md "$SX_SCN" 'diff shows AC-2 changed; Freshness first cancels this thread'"'"'s helpers that are not terminal (`task_cancel`, confirmed with `task_status`; another owner'"'"'s helpers per **Another owner'"'"'s task**) before anything else changes; then the reopen part: reopen rows 5 and 10,' # N-3a
+sx_has "AC-5" scenarios.md "$SX_SCN" 'diffs against `snapshot.md`: AC-2 changed. **Freshness rules**: first `task_cancel` this thread'"'"'s helpers that are not terminal, confirmed with `task_status` (another owner'"'"'s per **Another owner'"'"'s task**); then the reopen part: update requirements.md and plan.md for AC-2,' # N-3a (scenario 3)
 sx_has "AC-5" scenarios.md "$SX_SCN" '`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `freshness | helpers cancelled: none running | head <sha> |`' # N-3b
 sx_has "AC-5" scenarios.md "$SX_SCN" '`task_cancel` each of this thread'"'"'s helpers and confirm with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); a helper the Run log attributes to another owner is read with `t3_thread_read` per **Another owner'"'"'s task** (operations/ownership.md), settled when a stall, and never cancelled; status block lists each helper' # N-4
 sx_has "AC-5" scenarios.md "$SX_SCN" 'Freshness rules: `task_cancel` each of this thread'"'"'s running helpers, confirm each with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); then the reopen part: reopen AC-1'"'"'s rows' # N-9a
@@ -1800,7 +1800,7 @@ sx_has "AC-5" scenarios.md "$SX_SCN" '- **Completed task:** a dispatched task wh
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Deleted earlier owner:** an `in-thread` dispatch line attributed to an earlier owner whose thread read returns `thread_not_found` has no active run and is not live; it does not stop the takeover.' # N-13d
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Idle owner:** T is idle and no dispatched task is live. U asks ONE question, listing each stall and each not-found thread by its thread link: take over the run from T gen 2? On yes, U settles each stalled child thread with `t3_thread_organize`, then runs `move-stale <docdir> T 2`,' # N-13c-1
 sx_has "AC-5" scenarios.md "$SX_SCN" 'then U runs **Claim** (gen 3), logs the claim and the move, then one completion line per settled stall, not-found thread and completed task, and goes on with Resume.' # N-13c-2
-sx_has "AC-5" scenarios.md "$SX_SCN" 'cancel this thread'"'"'s helpers running step 8 (`task_cancel`, confirmed terminal; another owner'"'"'s per **Another owner'"'"'s task**, naming each live task by its link)' # N-22
+sx_has "AC-5" scenarios.md "$SX_SCN" 'cancel this thread'"'"'s helpers running **Review** (`task_cancel`, confirmed terminal; another owner'"'"'s per **Another owner'"'"'s task**, naming each live task by its link)' # N-22
 sx_not "AC-2" deliver.md "$SX_VAL" '`task_cancel` each recorded or reported task' # X1
 sx_not "AC-2" deliver.md "$SX_VAL" 'reopens the affected checklist rows and invalidates the plan, tickets, and every later row for the affected AC. Past step 7, first cancel' # X2
 sx_not "AC-3" interruption.md "$SX_INT" 'Cancel every recorded poteto-mode helper and delegate' # X3
@@ -1868,25 +1868,25 @@ if [ -z "$SX_VS" ] || [ -z "$SX_V1" ] || [ -z "$SX_V2" ]; then
 elif ! { [ "$SX_V1" -lt "$SX_VS" ] && [ "$SX_VS" -lt "$SX_V2" ]; }; then
   fail "#85 A-5 SNAPSHOT: deliver.md live path must read reopen part < snapshot rewrite < helpers cancelled log (got $SX_V1 $SX_VS $SX_V2)"
 fi
-# A-5 (a): scenarios.md Scenarios 3 and 9 read reopen part < `helpers cancelled` < rest (Status Draft), in the steps and in the Run log.
+# A-5 (a): scenarios.md Scenarios 3 and 9 read reopen part < `helpers cancelled` < rest (ac-delta, packet question), in the steps and in the Run log.
 sx_sln() { printf '%s\n' "$SX_SCN" | grep -obF -- "$1" | head -1 | cut -d: -f1; }
-SX_S3A=$(sx_sln 'then the reopen part: reopen rows 5 and 10')
-SX_S3B=$(sx_sln 'then log `helpers cancelled`; Resume 2 runs')
-SX_S3C=$(sx_sln 'Status Draft; status block; Suggested next step 3 for AC-2')
+SX_S3A=$(sx_sln 'then the reopen part: update requirements.md and plan.md for AC-2')
+SX_S3B=$(sx_sln 'then log `helpers cancelled`; then the rest: `intake-gate.sh <item-dir> - ac-delta`')
+SX_S3C=$(sx_sln 'a new packet question, and after the consumed `APPROVED`, call 2 with consolidated scope')
 SX_S3D=$(sx_sln '`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `freshness | helpers cancelled: none running')
 SX_S9A=$(sx_sln 'then the reopen part: reopen AC-1')
-SX_S9B=$(sx_sln 'then log `helpers cancelled`; then Status Draft; step 3 for AC-1')
+SX_S9B=$(sx_sln 'then log `helpers cancelled`; then `ac-delta` prints `REAPPROVE AC-1`, a new packet question goes out')
 SX_S9C1=$(sx_sln '`freshness | AC-1 changed (user): invalidated plan, review, verify | head <sha> |`,')
-SX_S9C2=$(sx_sln '`freshness | helpers cancelled: <id1>, <id2> | head <sha> |`,')
-SX_S3R=$(sx_sln 'update `requirements.md`, and rewrite `snapshot.md`; then log `helpers cancelled`')
-SX_S3RS=$(sx_sln 'and rewrite `snapshot.md`')
-SX_S9R=$(sx_sln 'later rows for AC-1, update `requirements.md`; then log `helpers cancelled`')
+SX_S9C2=$(sx_sln '`freshness | helpers cancelled: <id1>, <id2> | head <sha> |`')
+SX_S3R=$(sx_sln 'rewrite `snapshot.md`; then log `helpers cancelled`; then the rest')
+SX_S3RS=$(sx_sln 'invalidate every later row for it, rewrite `snapshot.md`')
+SX_S9R=$(sx_sln 'update packet.md and plan.md for AC-1 and invalidate every later row for it; then log `helpers cancelled`')
 if [ -z "$SX_S3A" ] || [ -z "$SX_S3B" ] || [ -z "$SX_S3C" ] || [ -z "$SX_S3D" ] || [ -z "$SX_S9A" ] || [ -z "$SX_S9B" ] || [ -z "$SX_S9C1" ] || [ -z "$SX_S9C2" ] || [ -z "$SX_S3R" ] || [ -z "$SX_S3RS" ] || [ -z "$SX_S9R" ]; then
   fail "#85 A-5 SCENARIOS: a Scenario 3 or 9 order sentence is missing (got $SX_S3A $SX_S3B $SX_S3C $SX_S3D $SX_S9A $SX_S9B $SX_S9C1 $SX_S9C2 $SX_S3R $SX_S3RS $SX_S9R)"
 elif ! { [ "$SX_S3A" -lt "$SX_S3B" ] && [ "$SX_S3B" -lt "$SX_S3C" ] && [ "$SX_S9A" -lt "$SX_S9B" ] && [ "$SX_S9C1" -lt "$SX_S9C2" ]; }; then
-  fail "#85 A-5 SCENARIOS: scenarios.md steps and Run log must read reopen part < helpers cancelled < Status Draft (got $SX_S3A $SX_S3B $SX_S3C $SX_S9A $SX_S9B $SX_S9C1 $SX_S9C2)"
+  fail "#85 A-5 SCENARIOS: scenarios.md steps and Run log must read reopen part < helpers cancelled < rest (ac-delta, packet question) (got $SX_S3A $SX_S3B $SX_S3C $SX_S9A $SX_S9B $SX_S9C1 $SX_S9C2)"
 elif ! { [ "$SX_S3A" -lt "$SX_S3RS" ] && [ "$SX_S3RS" -lt "$SX_S3B" ] && [ "$SX_S9A" -lt "$SX_S9R" ] && [ "$SX_S9R" -lt "$SX_S9B" ]; }; then
-  fail "#85 A-5 SCENARIOS: Scenarios 3 and 9 reopen-part phrases (snapshot rewrite, update requirements.md) must come before the log anchor (got $SX_S3A $SX_S3RS $SX_S3B $SX_S9A $SX_S9R $SX_S9B)"
+  fail "#85 A-5 SCENARIOS: Scenarios 3 and 9 reopen-part phrases (snapshot rewrite, packet.md/plan.md update) must come before the log anchor (got $SX_S3A $SX_S3RS $SX_S3B $SX_S9A $SX_S9R $SX_S9B)"
 fi
 sx_not "AC-5" scenarios.md "$SX_SCN" 'update `requirements.md`; then log it;' # old Scenario 9 order/referent
 sx_not "AC-5" scenarios.md "$SX_SCN" 'log it; reopen AC-1'"'"'s rows' # old Scenario 9 order
@@ -2326,6 +2326,29 @@ else
 fi
 fi
 echo "ok: pstack-intake worker asserts ran (U7)"
+
+echo "== pstack-intake removed questions and entry triggers (U8: AC-1, AC-29) =="
+# AC-29 (redesign-requirements.md:115): the removed owner questions are gone from the whole pi:
+# tree, scenarios.md included; the scenarios that replace them exist.
+U8_PI="$ROOT/skills/pstack-intake"
+u8_hits="$(grep -rnE 'who merges the PR|Suggested next|t3-pstack:reflect|continue in this thread \(Recommended|ask ONE question: retry the|migrate[[:space:]]*$|\(Recommended\) or start over|offer its rewrite' "$U8_PI")"
+[ -z "$u8_hits" ] || fail "U8 AC-29: pi: still asks a removed question: $u8_hits"
+for u8_sc in 'launch retry' 'legacy run' 'broad ask'; do
+  grep -iE '^## [0-9]+[a-z]?\. ' "$U8_PI/scenarios.md" | grep -qiF -- "$u8_sc" \
+    || fail "U8 AC-29: scenarios.md has no scenario heading naming '$u8_sc'"
+done
+# AC-1 (redesign-requirements.md:72): SKILL.md frontmatter keeps its name and triggers, adds
+# plain prompts, and drops the removed interview and sub-issue claims.
+u8_fm="$(awk 'NR==1 && $0=="---" {f=1; next} f && $0=="---" {exit} f' "$U8_PI/SKILL.md")"
+u8_desc="$(bdocs_join "$(printf '%s\n' "$u8_fm" | sed -n '/^description:/,$p')")"
+printf '%s\n' "$u8_fm" | grep -qx 'name: pstack-intake' || fail "U8 AC-1: SKILL.md frontmatter lacks 'name: pstack-intake'"
+printf '%s\n' "$u8_desc" | grep -qiE 'ticket ref|issue URL|PROJ-[0-9]' || fail "U8 AC-1: SKILL.md description names no ticket ref"
+printf '%s\n' "$u8_desc" | grep -qF '"continue' || fail "U8 AC-1: SKILL.md description lacks \"continue\""
+printf '%s\n' "$u8_desc" | grep -qiF 'any plain prompt' || fail "U8 AC-1: SKILL.md description lacks 'any plain prompt'"
+for u8_old in 'interviews the user one question at a time' 'splits large items into GitHub sub-issues'; do
+  if printf '%s\n' "$u8_desc" | grep -qiF -- "$u8_old"; then fail "U8 AC-1: SKILL.md description still says '$u8_old'"; fi
+done
+echo "ok: pstack-intake AC-1 and AC-29 asserts ran (U8)"
 
 echo "== Result =="
 if [ "$FAIL" -ne 0 ]; then
