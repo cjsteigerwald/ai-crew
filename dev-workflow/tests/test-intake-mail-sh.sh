@@ -127,6 +127,9 @@ run post "$I2" W1 1 MOVED "$(txt m5.md 'MOVED: now W3 gen 3')"
 st_item; has "now gen 3 after now gen 4 is ignored" "item2 active link W4 gen 4"
 run post "$I2" W1 1 MOVED "$(txt m6.md 'MOVED: pending Old (2) gen 2')"
 st_item; has "a stale pending below the recorded gen is ignored" "item2 active link W4 gen 4"
+run post "$I2" W1 1 MOVED "$(txt m7.md 'MOVED: pending New (5) gen 4')"
+run post "$I2" W1 1 MOVED "$(txt m8.md 'MOVED: aborted gen 4')"
+st_item; has "aborted at the pending gen leaves moving" "item2 active link W1 gen 4"
 
 echo "-- AC-73 verdicts"
 T0=2026-12-30T10:00:00Z; T1=2026-12-30T11:00:00Z; T2=2026-12-30T12:00:00Z; T3=2026-12-30T13:00:00Z

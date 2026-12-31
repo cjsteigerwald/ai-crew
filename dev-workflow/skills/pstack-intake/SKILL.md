@@ -27,7 +27,8 @@ in plain `claude` (`t3-pstack:poteto-help`).
   [operations/coordinator.md](operations/coordinator.md).
 - **Worker**: a `t3_thread_launch` thread per item (the integration worker) or per piece. It
   plans, implements through poteto-mode and reports to the coordinator through its outbox; it
-  never asks the owner. The **Stages** below.
+  never asks the owner. [operations/worker.md](operations/worker.md), then
+  [stages/deliver.md](stages/deliver.md).
 - **Entrant**: any thread this skill is invoked in, until its entry decision says what it is.
 
 ## Entry
@@ -45,13 +46,13 @@ ticket ready"):
 
 **Requires:** the t3-pstack plugin (`poteto-mode`, `interrogate`, `thermos`, `architect`,
 `figure-it-out`, `fix-ci`); for a large item, a `gh` whose `gh issue create --help` lists
-`--parent` and `--blocked-by` (checked in step 6, item 4).
+`--parent` and `--blocked-by` (sub-issues, operations/worker.md items 6 and 10).
 
 ## Invariants
 
 1. **Pin.** The coordinator pins when it claims and stays pinned, through close-out. A successor
    pins itself only after it deletes its predecessor (the lineage gate allows nothing else
-   first). A worker pins first (step 0, [stages/preflight.md](stages/preflight.md)); only a
+   first). A worker pins first (item 1, [operations/worker.md](operations/worker.md)); only a
    worker unpins, at its own terminal stop. An entrant that forwards does not pin.
 2. **Hold.** The coordinator holds `<intake-root>` and runs `hold` before each mutation
    (coordinator.md **Hold fence**). One worker owns a run at a time, through `<handoffs_dir>/<docKey>/owner.lock/`
@@ -61,30 +62,24 @@ ticket ready"):
    (**Hold**, [operations/ownership.md](operations/ownership.md)).
 3. **Controls** (below) govern every question, skip, Non-skippable stage and external write.
 4. **covers** is the one predicate for whether a review, verify or conformance row covers
-   HEAD; it lives in **Freshness rules** ([stages/validate.md](stages/validate.md)).
+   HEAD; it lives in **Freshness rules** ([stages/deliver.md](stages/deliver.md)).
 5. **Paths**, pstack skills as bounded steps and **Prohibited playbooks**: **Ownership** below.
-   **Review tiers** live in [stages/validate.md](stages/validate.md); step 6 applies them to the
-   plan.
+   **Review tiers** live in [stages/deliver.md](stages/deliver.md); worker.md item 6 applies them
+   to the plan.
 
 ## Stages
 
-Steps run in order. Before acting in a stage, read its file whole; an operation file is read
-whole when its trigger comes up. The files sit beside this one: `<pstack-intake path>` with
-`SKILL.md` replaced by `stages/<file>` or `operations/<file>`. A "step N" reference lives in
-the stage file this table names. A bold section name with no step or path is in the same
-file, in this file, or in the operation file the second table lists for it.
-
-| Stage file | Steps | Prerequisites | Required outputs | Next stage |
-|---|---|---|---|---|
-| [stages/preflight.md](stages/preflight.md) | 0 | none (Invariant 1 pins first) | paths resolved; thread pinned and registered; items 3-5 once the lock is claimed (step 1 or Resume) | intake.md, or Resume |
-| [stages/intake.md](stages/intake.md) | 1-5 | step 0, items 1-2 | Owner lock claimed; `snapshot.md`; `requirements.md` approved, Status Ready; step 3 gate passed; writeback offer made | plan.md (a readiness question stops at step 2) |
-| [stages/plan.md](stages/plan.md) | 6 | Status Ready | `plan.md` passing the coverage check; `gh` checked and sub-issues for a large item; plan pass (Full tier); Approval logged; handoff (item 7) | implement.md |
-| [stages/implement.md](stages/implement.md) | 7 | Approval and the step 6 handoff logged | worktree and run branch logged; draft PR; poteto-mode run row and dispatch ledger, every task terminal | validate.md |
-| [stages/validate.md](stages/validate.md) | 8-10 | the run's PR exists | conformance row PASS; review rows; Verification table and verify row; draft PR with doc copies and ticket references; CI green or blocker named | close.md |
-| [stages/close.md](stages/close.md) | 11-12 | step 11: review, verify and conformance rows cover the PR head; step 12: the PR merged | Status Delivered or Partial; close-out offers; after merge, the step 12 cleanup line | none |
+A worker's lifecycle is the numbered items of [operations/worker.md](operations/worker.md); its
+delivery (item 13) is [stages/deliver.md](stages/deliver.md). Read a file whole before acting in
+it; an operation file is read whole when its trigger comes up. The files sit beside this one:
+`<pstack-intake path>` with `SKILL.md` replaced by `stages/<file>` or `operations/<file>`. A
+"step N" in an older run's Run log maps to worker.md items 1-12 (steps 0-7) and deliver.md (steps
+8-12). A bold section name with no path is in the same file, in this file, or in the operation
+file the table lists for it.
 
 | Operation file | Covers | When |
 |---|---|---|
+| [operations/worker.md](operations/worker.md) | brief, rules, item worker, pieces, non-code items, ticket writes, **Wake rule**, **Helper wait**, worker handoff | every worker, always |
 | [operations/coordinator.md](operations/coordinator.md) | entry, each pass, new prompt, launch, relay, merge, worker moved, coordinator handoff, `coordinate-threads` precedence | the coordinator and every entrant, always |
 | [operations/ownership.md](operations/ownership.md) | **Owner lock** (Claim, Hold, Release, Stale lock), **Takeover** | step 1 claims; Hold before every write; Resume, Cancel, Start over and the handoff claim or release |
 | [operations/handoff.md](operations/handoff.md) | step 6, item 7: `handoff.md`, resume memory, this thread or a fresh thread, Continue here | after Approval, before step 7 |
@@ -96,8 +91,8 @@ file, in this file, or in the operation file the second table lists for it.
 Once this skill is entered, first entry or resume, it is the outer workflow. Every pstack
 skill and playbook runs as a bounded step that returns control here.
 
-- The session-start nudge to enter `t3-pstack:poteto-mode` is satisfied by step 7, which
-  invokes it with the **Step 7 prompt**. Do not enter poteto-mode earlier.
+- The session-start nudge to enter `t3-pstack:poteto-mode` is satisfied by the worker's two
+  calls (worker.md items 6 and 12; call 2 takes the **Implementation prompt**). Do not enter poteto-mode earlier.
 - Invoke a pstack skill as `t3-pstack:<name>` (`/t3-pstack:<name>` or the Skill tool). Most
   are `disable-model-invocation`; when the Skill tool refuses one, read
   `<plugin root>/skills/<name>/SKILL.md` whole and follow it, as poteto-mode does.
@@ -110,14 +105,14 @@ skill and playbook runs as a bounded step that returns control here.
   version. Fallback: the directory containing `skills/poteto-mode/SKILL.md` under
   that home's `plugins/cache/`. Validate that `skills/poteto-mode/SKILL.md` exists there.
 - Paste the Delegate contract into every delegate this skill starts itself (`architect`,
-  `figure-it-out`, `interrogate`, step 8 reviewers, `fix-ci`). The poteto-mode run gets the
-  **Step 7 prompt** instead.
+  `figure-it-out`, `interrogate`, deliver.md's reviewers, `fix-ci`). Call 2 gets the
+  **Implementation prompt** (worker.md) instead.
 - `t3-pstack:architect` runs only with its checkpoint: design sketch, then stop before code.
 - `t3-pstack:figure-it-out` never runs in steps 1-5. In step 6 it designs the phase list only;
   execution happens in step 7.
 - **Prohibited playbooks:** `shipping`, `autopilot-full`, `autopilot-stack`,
   `autonomous-run`, `worktree-cleanup`, and `orchestrate` if a later t3-pstack adds it. They
-  never run in this skill; the Step 7 prompt carries the list.
+  never run in this skill; the Implementation prompt carries the list.
 - Start pstack-intake from the coordinator home (`<coordinator_home>`, step 0).
 - **Paths.** `<workspace_root>`, `<coordinator_home>`, `<handoffs_dir>`, `<t3_worktrees_dir>`
   and `<pstack-intake path>` are the absolute values step 0 resolves and step 1 records in
@@ -135,7 +130,7 @@ skill and playbook runs as a bounded step that returns control here.
   `git -C <primary> show origin/<default>:<path>`, or plain reads. It makes no worktree, branch
   or commit in the target repo. Delegates in steps 1-6 get the same rule. Step 7 creates the
   run's one worktree.
-- **Review.** **Review tiers** (stages/validate.md) is the policy. Do not load `dev-workflow:review-policy`.
+- **Review.** **Review tiers** (stages/deliver.md) is the policy. Do not load `dev-workflow:review-policy`.
   No `fresh-verifier`, no `codex-adversary`.
 - "Opening a PR" runs inside a step 7 poteto-mode run only while the run's PR does not exist
   yet. **Delivery choice** (step 7) looks the PR up before every invocation: with none, the
@@ -165,7 +160,7 @@ worktree-cleanup, orchestrate).
 Propagate: every child brief you write carries this entire block unchanged; permissions
 may only narrow, never widen; this block overrides any skill or playbook instruction it
 conflicts with; if you cannot propagate it, do not spawn, stop and report.
-Wake rule: <paste the rule paragraph of the **Wake rule** section below verbatim>
+Wake rule: <paste the rule paragraph of the **Wake rule** section of operations/worker.md verbatim>
 Return to the caller at the stop point with:
 what changed, commits (SHAs), evidence, open questions, the task id and any worktree or
 branch of every child you started, and the Chain artifacts rows, Verification rows and Run
@@ -174,28 +169,7 @@ log lines you produced.
 
 ## Wake rule
 
-This thread follows the rule below, and every delegate and helper brief carries it
-verbatim (**Delegate contract**, the **Step 7 prompt**).
-
-Before ending a turn, list your own pending background tasks.
-A subagent that T3 lists with runCount 0 and a blank prompt (in the recorded cases a background
-observer, which may have run in Claude Code and may show `running`) is cancelled or settled and
-removed, so the turn ends with no live child work and the completion reaches the parent.
-`waiting` is not healthy: read each `pendingBackgroundTasks` child's latest run status (the
-child thread's own list via `t3_thread_read`, or this thread's `delegate_task` tasks via
-`task_status`). A child whose latest run is `completed` and whose only pending work is subagents
-T3 lists with runCount 0 and a blank prompt, whatever their status, is a stall: read its result
-(`task_status` summary or `t3_thread_read`), `task_cancel` the child (a finished task keeps its
-result), confirm with `task_status` that it is terminal, then continue and tell the owner or
-coordinator. A completed child with a descendant that has a run in progress (subagents T3 lists
-with runCount 0 and a blank prompt do not count, whatever their status) is not a stall; check it
-again after 15 minutes. `task_status` alone cannot show the stall: its aggregate status stays
-`running` and `hasPendingChildRuns` covers later runs in the child's own thread, not
-descendants, so before cancelling `t3_thread_read` the child thread and each pending child under
-it and confirm no descendant run is in progress (subagents T3 lists with runCount 0 and a blank
-prompt do not count); an inspection you could not complete is unknown, not a stall, so check it
-again later. A descendant waiting on an approval or question (`pendingRequestCount` above 0) is
-not a stall: surface it to the owner or coordinator instead of cancelling.
+The one wake rule is **Wake rule** in [operations/worker.md](operations/worker.md).
 
 ## Controls
 
@@ -204,9 +178,10 @@ not a stall: surface it to the owner or coordinator instead of cancelling.
   makes a row Present. Skipping a whole step: warn in one line what it loses, log it in the
   Run log, continue. Skipped steps are named in the PR body.
 - **Non-skippable stages.** "skip" cannot bypass: the step 3 gate; **Sub-issues** for a large
-  item (step 6, item 4); step 8 review; step 9 verify; the step 10 ticket references. "skip" on
+  item (worker.md item 6); deliver.md's **Conformance** and **Review**, **Verify** and ticket
+  references. "skip" on
   one of these stops the run at that point: log
-  `step <n> | skip refused, run stopped (user) | head <sha> |`, `task_cancel` this thread's tasks running that stage (the tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet; confirmed terminal per **Helper wait**, stages/implement.md), handle the rest per **Another owner's task** (operations/ownership.md), naming each live task by its link, and deregister and release (step 0). The
+  `step <n> | skip refused, run stopped (user) | head <sha> |`, `task_cancel` this thread's tasks running that stage (the tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet; confirmed terminal per **Helper wait**, operations/worker.md), handle the rest per **Another owner's task** (operations/ownership.md), naming each live task by its link, and deregister and release (step 0). The
   run does not continue; Resume restarts at that stage. Optional offers and individual gap
   questions stay skippable.
 - External writes: each has one named gate, run by the worker; no per-write yes.

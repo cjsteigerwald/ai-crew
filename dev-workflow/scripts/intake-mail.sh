@@ -71,7 +71,8 @@
 #           or `<item> moving from <predecessor> gen <g>` followed by its AC-73
 #           verdict lines `<item> wait|nudge <id>|delete <id>|replace`. The
 #           worker link and gen update only on a `now`/`aborted` gen above the
-#           recorded one; a `pending` below it is stale. `--gone` and
+#           recorded one, or an `aborted` gen equal to the pending one; a
+#           `pending` below it is stale. `--gone` and
 #           `--stopped` take thread ids; a found thread in neither is running.
 #           `--successor <item> <id>` names the found Successor-title thread of
 #           a moving row; without it the successor is not found. The reference
@@ -594,7 +595,7 @@ def cmd_status(a):
             p = parse_moved(m["first"])
             if p["phase"] == "pending" and p["gen"] >= rec:
                 moving = dict(p, pred=m["tid"], stamp=m["stamp"])
-            elif p["phase"] in ("now", "aborted") and p["gen"] > rec:
+            elif p["phase"] in ("now", "aborted") and (p["gen"] > rec or (p["phase"] == "aborted" and moving and p["gen"] == moving["gen"])):
                 rec, moving = p["gen"], None
                 link = p["tid"] if p["phase"] == "now" else m["tid"]
         if not moving:

@@ -159,6 +159,7 @@ Every coordinator-to-worker payload is written to the worker's inbox first, then
   then `intake-mail.sh reply <item-dir> <self-id> <g> <M-id> APPROVED <text-file>`, send, ack.
 - **Pieces.** Relay each `DONE: piece` to the integration worker as an `ANSWER` reply holding the
   message verbatim and that piece's follow-ups.
+- Relay each `DONE: integrated <p> @<sha40>` to that piece's worker as an `ANSWER` reply `INTEGRATED <p>`.
 - A doc or content manual AC the coordinator verifies itself.
 
 ## Merge

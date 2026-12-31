@@ -1,6 +1,6 @@
 # Behavioural scenarios
 
-Read-only walk-throughs. A reviewer checks the skill (SKILL.md and its stages/ and operations/
+Read-only walk-throughs. A reviewer checks the skill (SKILL.md, stages/deliver.md and operations/
 files) produces each sequence and none of the forbidden actions. Run log lines are abbreviated (`<date> |` prefix omitted).
 
 ## 1. "Just build it" with unresolved requirements
@@ -279,7 +279,7 @@ line that no completion line covers.
 - **Live owner:** T has an active run, or a dispatched task's child thread has a run in
   progress, a descendant run in progress, `pendingRequestCount` above 0, or an inspection U
   could not complete. U stops and reports T's link, gen 2 and each live task. Nothing moves.
-- **Stalled task:** a dispatched task that is a stall per **Helper wait** (stages/implement.md)
+- **Stalled task:** a dispatched task that is a stall per **Helper wait** (operations/worker.md)
   is not live, whether it reads not terminal or `hasPendingChildRuns`; U lists it in the
   question and settles it on yes, and never `task_cancel`s it.
 - **Deleted helper thread:** a dispatched task whose child thread read returns `thread_not_found` for a well-formed id has no run and is not live; U lists it in the question by its link and logs its completion line after **Claim**.
@@ -722,7 +722,7 @@ step 11 blocking on a missing reviewer verdict; a conformance row with no FAIL/W
 **Given** `PROJ-571` Routine tier (two files, under 150 lines, no called signature changed);
 poteto-mode returned the draft PR at `<sha>` and ran no diff reviewer.
 **Expected steps:** 8 picks Routine, runs the scripts (PASS), then the ONE merged cold reviewer
-dispatch of step 8, item 2 (stages/validate.md): correctness findings and per-slice verdicts.
+dispatch of **Conformance**, item 2 (stages/deliver.md): correctness findings and per-slice verdicts.
 The thread records the `conformance` row (verdicts) and, once the findings are dispositioned,
 the `review` row (`merged cold reviewer`); step 11 accepts both rows. **Mechanical variant:**
 for a dependency bump the same reviewer runs conformance-only (no correctness findings); the
