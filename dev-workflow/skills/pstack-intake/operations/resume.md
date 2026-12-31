@@ -28,12 +28,14 @@ thread restarts mid-item. A successor with a `predecessor-thread:` line runs WS1
    facts only (worktree, branch, running or interrupted helpers, pause note), reading the
    dispatch ledger from the Run log's `dispatch` lines; it returns here before any execution.
    Run **Worktree identity** (worker.md) before anything reuses the recorded worktree.
-5. **Adopted ticket.** For an adopted run with `snapshot.md`: before the refetch, while the Run
-   log has a `freshness | requirements change blocked by` line with no later
+5. **Held change, then adopted ticket.** Every run, adopted or not: before the refetch, while
+   the Run log has a `freshness | requirements change blocked by` line with no later
    `freshness | helpers cancelled` line, rerun deliver.md's helper confirm (no ticket diff
    needed); when it passes, finish the held change as **Freshness rules** says (the reopen part
    once for the line's `trigger`, the `snapshot.blocked.md` promotion, then the
-   `helpers cancelled` line last). Refetch the ticket and its Equivalents and diff against `snapshot.md`. On a diff,
+   `helpers cancelled` line last). Refetch the ticket and its Equivalents and diff against `snapshot.md`.
+   The promotion and the refetch are for an adopted run with `snapshot.md` only; a fresh item
+   skips both, never the confirm. On a diff,
    apply **Freshness rules** (stages/deliver.md); rewrite the snapshot only after its helper
    confirm passes. While a task still blocks, hold again as deliver.md's Freshness says, keep
    the existing `snapshot.blocked.md` (do not rewrite it, since there is no new fetch), and

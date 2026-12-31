@@ -170,7 +170,7 @@ Lock: released | left-held gen <g>   (handing-off only)
 ```
 
 `<coord-dir>/registry.md`: one row per item. States: `queued`, `running`, `moving`, `offered`,
-`landed`, `Delivered`. The scripts append the `## Mail log` (ack, handling, seen, question,
+`landed`, `Delivered`, `stopped` (a `DONE: terminal stop:`). The scripts append the `## Mail log` (ack, handling, seen, question,
 nudged, checked) in their own format; an adopted item's row is the one `intake-adopt.sh` writes.
 
 ```markdown

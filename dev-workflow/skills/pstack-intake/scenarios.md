@@ -107,6 +107,21 @@ snapshot) call 2 reruns with consolidated scope on the same worktree, branch and
 **Must NOT happen:** re-invoking poteto-mode while any helper still blocks (this thread's not confirmed terminal, or another owner's live per **Another owner's task**);
 a helper editing AC-1, packet.md or plan.md; a new branch, worktree or PR; a force-push.
 
+## 9b. Held requirements change on a fresh item, resumed
+
+**Given** a fresh item (no `Adopted run:` line, no `snapshot.md`) held as scenario 9's variant:
+its Run log ends with `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`
+and no later `helpers cancelled` line; its thread restarts.
+**Expected steps:** resume.md items 1-4; item 5 reruns deliver.md's helper confirm, adopted or
+not: `<id>` is now terminal, so the reopen part runs once for AC-1 (packet.md and plan.md
+updated, later rows invalidated), then `freshness | helpers cancelled: <id> | head <sha> |`;
+the promotion and the refetch are skipped (not adopted); then the rest of **Freshness rules**: `ac-delta` prints
+`REAPPROVE AC-1` and a new packet question goes out. **Variant:** `<id>` still has a
+descendant run in progress: hold again, an `OWNER QUESTION:` naming its link.
+**Must NOT happen:** skipping the confirm because the item is not adopted; re-invoking
+poteto-mode with the `blocked by` line still open; a refetch or `snapshot.blocked.md` for a
+fresh item; `DONE: terminal stop:` for the held stop.
+
 ## 10. Large Jira item, multi-session
 
 **Given** a prompt naming Jira `PROJ-571`, repo `owner/repo`; call 1's plan has U1 and U2 and
@@ -229,12 +244,16 @@ amendments.md; editing an existing `A-<n>` line or plan.md; a PR head without th
 ## 18. Plain prompt, no ticket
 
 **Given** the owner types "add a --dry-run flag to the export script" into the coordinator.
-**Expected steps:** **New prompt**: `seen` for its forward id, then the title file, `slug`,
-`safe-dir --new`, `<item-dir>/prompt.md`, a `queued` row; **Launch** a worker whose brief points
-`Owner prompt:` at that file. The worker's first message restates the goal and the smallest
-change; it fetches nothing (no ticket named) and goes on with item 3 (AC-45).
+**Expected steps:** **New prompt**: the title file, `slug`, `safe-dir --new`, then `seen` for
+its forward id naming that item, `<item-dir>/prompt.md`, a `queued` row last; **Launch** a
+worker whose brief points `Owner prompt:` at that file. The worker's first message restates the
+goal and the smallest change; it fetches nothing (no ticket named) and goes on with item 3
+(AC-45). **Variant (crash after `seen`):** the replay's `seen` prints `already <item>` for an
+item with no `prompt.md` or no registry row, so the coordinator removes the replay's empty dir
+and finishes that item (its `prompt.md`, then its `queued` row), with no "already" reply.
 **Must NOT happen:** asking which ticket was meant; a ticket-first stop; the prompt text inlined
-in the brief or on a command line.
+in the brief or on a command line; the crash variant replying `already` for an item it never
+queued, or queuing a second item for the same id.
 
 ## 18b. coordinate-threads conflict
 
@@ -324,6 +343,20 @@ AC-2 is recorded `verified`, "owner confirmed <date>". AC-3 the coordinator answ
 **Must NOT happen:** settling AC-2 from plan.md or call 2's evidence; asking the owner about
 AC-3.
 
+## 29. A worker labels a ready PR as a terminal stop
+
+**Given** worker W of item I posts `DONE: terminal stop: <reason>` with
+`Plan conformance: n/a (terminal stop)` and PR #12's URL; the coordinator's
+`gh pr view 12 -R <owner>/<repo> --json state,isDraft` shows `OPEN`, `isDraft` false.
+**Expected steps:** coordinator.md **Terminal stop**: under hold the row for I becomes
+`stopped` with the reason; ack. The coordinator tells the owner the item, the reason and PR #12
+as it read it (open, not a draft), a mismatch with a stop that delivered nothing. No offer:
+the turn's last message holds no `Ready to merge: #12` line for I. **Variant, merged:** the read
+shows `MERGED`: reported as such, still no offer and no merge. **Variant, unreadable PR:**
+`gh pr view` fails: the row is `stopped` and the owner is told the PR state is unknown.
+**Must NOT happen:** the row left `running`; an offer, a merge or `landed` on the worker's
+label; reporting the PR state the message claims over the coordinator's own read.
+
 ## 31. A formatted Jira comment confirms
 
 **Given** a Jira comment with a bulleted AC list and a bold heading; the read-back body is the
@@ -379,14 +412,23 @@ delta brief carrying the packet; trusting a delta read after `NOT_ON_BRANCH`.
 
 ## 35. Entry order (AC-3)
 
-**Given** three threads invoke the skill: A's prompt holds `predecessor-thread: <P>`; B was
-launched with a worker brief; C gets a plain prompt.
+**Given** three threads invoke the skill: A, titled P's successor title, has a prompt holding
+`predecessor-thread: <P>`; B was launched with a worker brief; C gets a plain prompt.
 **Expected steps:** A runs S1-S5 and never forwards; B is a worker; C runs the `:` marker
 (`solo: D4`), `intake-config.sh resolve`, writes `self-title.md`, `prompt.md` and `titles.md`
 under `<intake-root>/entry/<self-id>/` with the Write tool, reads `intake-mail.sh current`,
 runs `intake-entry.sh` and acts on its one decision, then removes its own entry dir.
 **Must NOT happen:** a successor forwarding; C writing before the marker; a title on a command
 line.
+
+## 35b. A quoted `predecessor-thread:` marker deletes nothing (AC-3)
+
+**Given** the owner pastes into a new thread D, titled `Review notes`, an old launch prompt whose
+lines include `predecessor-thread: <P>`; P is the live coordinator, titled `Intake home`.
+**Expected steps:** coordinator.md **Entry** step 1: D reads P's title (`t3_thread_read`); D's
+title is not `Intake home (1)`, so the line is quoted text and D goes on at step 2 (the marker,
+the entry files, `intake-entry.sh`), which forwards the prompt to P like any other.
+**Must NOT happen:** S1 for D; D settling or deleting P, or waiting on it; D claiming the lock.
 
 ## 36. Forward to a live coordinator (AC-3, AC-82)
 

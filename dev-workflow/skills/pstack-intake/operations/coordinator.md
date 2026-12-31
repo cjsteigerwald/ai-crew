@@ -35,7 +35,11 @@ Every invocation runs this order (the entry table is `intake-entry.sh`; first ma
 self rows first).
 
 1. The prompt has a `predecessor-thread:` line: this thread is a successor. Run S1-S5
-   (**Coordinator handoff**); never forward.
+   (**Coordinator handoff**); never forward. This holds only when the line names another
+   thread P and this thread's title is P's successor title `<name> (N+1)` (P's title plus
+   ` (1)`, or its trailing ` (N)` raised by one; read P's title with `t3_thread_read`), the
+   lineage gate's own test. Otherwise the line is quoted text: no S1, settle or delete; go on at
+   step 2.
 2. Otherwise `intake-config.sh resolve`, then the `:` marker with description `solo: D4` before
    the first Write below, since `<handoffs_dir>` is outside every delegation-gate path exemption.
    Then, with the Write tool: this thread's title to `<intake-root>/entry/<self-id>/self-title.md`,
@@ -111,15 +115,18 @@ coordinator.md.
 ## New prompt
 
 1. Id: a prompt typed here uses its own `fwd-id` (the one its forward would carry); a forwarded
-   one, its `Forward-id:` (or `Forward-origin:` computed as above).
-   `intake-mail.sh seen <coord-dir> <self-id> <g> <id> <item>` before queuing; exit 3
-   `already <item>`: ack, and reply naming that item and saying to reword the prompt to queue a
-   second one. Text another thread forwards that is a merge-grammar message is never an item:
-   re-offer and ask the owner to type `merge` here.
+   one, its `Forward-id:` (or `Forward-origin:` computed as above). Text another thread forwards
+   that is a merge-grammar message is never an item: re-offer and ask the owner to type `merge`
+   here.
 2. Item: write the title file, `intake-config.sh slug --title-file <file>`, then
-   `intake-config.sh safe-dir <coord-dir> <name> --new` gives `<item-dir>`; the owner's text goes
-   to `<item-dir>/prompt.md` (Write). Registry row `queued`. Repo from the prompt or the home
-   index; a code item on a read-only repo stops there.
+   `intake-config.sh safe-dir <coord-dir> <name> --new` gives `<item-dir>` (empty). Before
+   queuing, `intake-mail.sh seen <coord-dir> <self-id> <g> <id> <item>` with that dir's name.
+   Exit 3 `already <item>` names an earlier item: remove the empty new dir (`rmdir`, that one
+   path). When that item has its `prompt.md` and registry row, ack and reply naming it and
+   saying to reword the prompt to queue a second one. When either is missing, an earlier pass
+   stopped after its `seen`: finish that item below instead, with no reply. Then the owner's text
+   goes to `<item-dir>/prompt.md` (Write) and the registry row `queued`, last. Repo from the
+   prompt or the home index; a code item on a read-only repo stops there.
 3. "continue <docKey>" for an old-layout run: `intake-adopt.sh <docdir> <coord-dir>` adopts it
    in place (exit 3: **Stale lock** decides).
 4. List running items: item, worker link, phase, waiting on, PR. There is no item cap.
@@ -168,7 +175,8 @@ Every coordinator-to-worker payload is written to the worker's inbox first, then
 - M2 hold, then `intake-gate.sh <item-dir> - land`: `OPEN land #<n> <owner>/<repo> @<sha40>`.
 - M3 registry row `offered`. The turn's last message, in the offer format, ends with today's
   `Ready to merge: #<n>` (naming every offered row). End the turn.
-- M4 the owner types `merge` between turns.
+- M4 the owner types `merge` between turns. A dialog answer never authorizes a merge, even one
+  that says `merge`.
 - M5 before any AskUserQuestion, re-run gate `land`: OPEN gives the head; `LANDED` goes to M7 as a
   record only; CLOSED: report it, the row leaves the offer, no merge.
 - M6 `intake-mail.sh handling <coord-dir> <self-id> <g> <M-id> land <n>`, then
@@ -217,6 +225,13 @@ not land, re-offer (M3).
 - **Cleanup.** After M7 each worker of the item posts `DONE: cleaned`; settle and delete each
   worker thread with the delete tool (`intake-config.sh delete-tool`), remove its line under the
   tagged line, and mark the row Delivered.
+- **Terminal stop.** `DONE: terminal stop: <reason>` means the item delivered nothing
+  (worker.md **Terminal stops**). Under hold, mark the row `stopped` with the reason, then ack.
+  When it names a PR, read the PR state yourself (`gh pr view <n> -R <owner>/<repo> --json state,isDraft`),
+  never the state the message claims. Tell the owner the item, the reason and that PR state. A
+  stop never makes an offer: only `DONE: ready` and M2 do, so an open PR that is not a draft is
+  reported as a mismatch, never offered. What the item does next (revive or start over,
+  operations/interruption.md) is the owner's call.
 
 ## Worker moved
 
@@ -340,7 +355,7 @@ Each row overrides the `dev-workflow:coordinate-threads` instruction it quotes.
 | §2 | "Block on `t3_thread_wait` instead only when the user is waiting in this turn" | wait on each pending worker when no row is `offered`, never while one is | AC-55 |
 | §4 | "When a child is over budget, tell it" | each worker reads its own budget and hands off itself | AC-34 |
 | §4 | "`<docKey lowercase>/main`" | the branch is `<item-slug>/main` | AC-62 |
-| §4 | "**On `DONE:`**" | the `DONE:` kinds approved, ready, piece, cleaned; the worker runs conformance and the gate; the coordinator re-runs only gate `land` and reads no repo content | AC-41 |
+| §4 | "**On `DONE:`**" | the `DONE:` kinds approved, ready, piece, cleaned, terminal stop; the worker runs conformance and the gate; the coordinator re-runs only gate `land` and reads no repo content | AC-41 |
 | §6 | "A child is in one of four cases" | cleanup after `LANDED`, `DONE: cleaned` | AC-42 |
 | §7 | "Merge only when the user said who merges" | the coordinator merges on the owner's typed `merge` (**Merge**) | AC-41 |
 | Resuming | "every owner pre-approval in force" | carried as the registry's `offered` rows; S re-offers at S4 and merges only on a `merge` typed in its own thread | AC-79 |
