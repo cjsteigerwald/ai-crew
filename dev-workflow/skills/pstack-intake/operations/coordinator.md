@@ -99,8 +99,9 @@ path, never a pattern). At the ceiling it leaves it for the next entry to overwr
 2. `intake-lock.sh hold <intake-root> <self-id> <g>`.
 3. After an aborted handoff, the orphan sweep (**Orphan guard**) before other work.
 4. `intake-mail.sh unacked <coord-dir>`, drained whole: `new <M-id> <kind>` handle by kind;
-   `ask <M-id>` relay to the owner; `recheck <M-id>` check the effect (PR state, thread gone,
-   reply written) before redoing; `resend R-<n> re: <M-id>` resend, never re-ask. Ack each id
+   `ask <M-id>` relay to the owner; `moot <M-id>` ack without asking the owner; `recheck <M-id>`
+   check the effect (PR state, thread gone, reply written) before redoing;
+   `resend R-<n> re: <M-id>` resend, never re-ask. Ack each id
    on its own once handled: `intake-mail.sh ack <coord-dir> <self-id> <g> <M-id>`. Before an
    action with an outside effect: `intake-mail.sh handling <coord-dir> <self-id> <g> <M-id>`.
 5. Moving rows (**Worker moved**).

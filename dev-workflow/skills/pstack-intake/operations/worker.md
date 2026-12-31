@@ -338,7 +338,8 @@ two outbox entries in the script's format with the next M-ids: `MOVED: pending <
 (that token order), then the Stale-lock `OWNER QUESTION:` naming this thread, gen g and
 "planned ceiling handoff; predecessor deleted at WS1". Then `t3_thread_send` the MOVED entry;
 W4 is skipped; W5 with `t3_thread_launch` and `t3_thread_list` only. A second failure: Edit
-run-state.md `State: active` and send `MOVED: aborted gen <g>` (the lock is still held). The successor
+run-state.md `State: active` and the outbox entry `MOVED: aborted gen <g>` in the script's format
+with the next M-id, then send it (the lock is still held). The successor
 takes WS2 (a).
 
 **Crashes.** Before W3, the lock is held by a gone or stopped thread: the coordinator nudges,

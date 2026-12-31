@@ -153,6 +153,25 @@ run post "$CD/item4" W1 1 MOVED "$(txt b2.md 'MOVED: pending Item four (3) gen 3
 run post "$CD/item4" W1 1 MOVED "$(txt b3.md 'MOVED: aborted gen 1')"
 st_item; has "a late abort of an older pending, no link yet: still moving" "item4 moving from W1 gen 3"
 
+echo "-- unacked: a ceiling Stale question made moot by its abort"
+QSC="$(txt qsc.md 'OWNER QUESTION: Stale lock: predecessor W1 gen 1, planned ceiling handoff; predecessor deleted at WS1')"
+I5="$CD/item5"; mkdir -p "$I5"; bash "$LOCK" claim "$I5" W1 >/dev/null
+run post "$I5" W1 1 MOVED "$(txt c1.md 'MOVED: pending Item five (2) gen 1 left-held')"
+run post "$I5" W1 1 OWNER QUESTION "$QSC"; expect_out "ceiling Stale question" "item5/M-2"
+run unacked "$CD"; has "Stale question, no abort: ask" "ask item5/M-2"
+run post "$I5" W1 1 MOVED "$(txt c2.md 'MOVED: aborted gen 1')"
+run unacked "$CD"; has "abort at the pending gen: moot" "moot item5/M-2"; hasnt "a moot question is never asked" "ask item5/M-2"
+I6="$CD/item6"; mkdir -p "$I6"; bash "$LOCK" claim "$I6" W1 >/dev/null
+run post "$I6" W1 1 MOVED "$(txt c3.md 'MOVED: pending Item six (2) gen 1 left-held')"
+run post "$I6" W1 1 OWNER QUESTION "$QSC"
+run post "$I6" W1 1 MOVED "$(txt c4.md 'MOVED: aborted gen 2')"
+run unacked "$CD"; has "abort of another gen: still ask" "ask item6/M-2"; hasnt "abort of another gen: not moot" "moot item6/M-2"
+I7="$CD/item7q"; mkdir -p "$I7"; bash "$LOCK" claim "$I7" W1 >/dev/null
+run post "$I7" W1 1 MOVED "$(txt c5.md 'MOVED: pending Item seven (2) gen 1')"
+run post "$I7" W1 1 OWNER QUESTION "$QSC"
+run post "$I7" W1 1 MOVED "$(txt c6.md 'MOVED: aborted gen 1')"
+run unacked "$CD"; has "a question after a pending that is not left-held: ask" "ask item7q/M-2"
+
 echo "-- AC-73 verdicts"
 T0=2026-12-30T10:00:00Z; T1=2026-12-30T11:00:00Z; T2=2026-12-30T12:00:00Z; T3=2026-12-30T13:00:00Z
 K=0

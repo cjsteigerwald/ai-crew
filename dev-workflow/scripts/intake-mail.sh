@@ -65,7 +65,9 @@
 # unacked   one line per unacked message of every item and piece dir under
 #           <coord-dir>, and of every dir an item row's `Dir` cell names by an
 #           absolute path (an adopted run, intake-adopt.sh): `resend R-<n> re: <M-id>` (reply written), else
-#           `ask <M-id>` (an OWNER QUESTION), else `recheck <M-id>` (handling
+#           `moot <M-id>` (a Stale OWNER QUESTION right after a `pending ...
+#           gen <g> left-held`, with a later `aborted gen <g>`: ack, never
+#           ask), else `ask <M-id>` (an OWNER QUESTION), else `recheck <M-id>` (handling
 #           recorded: check the effect before redoing), else `new <M-id> <kind>`.
 # seen      exit 0 `seen <id>` when new (recorded); exit 3 `already <item>`.
 #           The check and the write share the registry mutex.
@@ -565,12 +567,26 @@ def cmd_unacked(a):
     handled = {f[0] for _, t, f in reg if t == "handling"}
     for d in mail_dirs(cd):
         replies = {r["re"]: r["id"] for r in inbox_replies(d)}
-        for m in outbox(d)[0]:
+        msgs = outbox(d)[0]
+        # a ceiling Stale question directly follows its `pending ... gen <g>
+        # left-held`; a later `aborted gen <g>` makes it moot
+        stale, moot, prev = {}, set(), None
+        for m in msgs:
+            p = parse_moved(m["first"]) if m["kind"] == "MOVED" else None
+            if (m["kind"] == "OWNER QUESTION" and prev and prev["phase"] == "pending"
+                    and prev["left_held"]):
+                stale[m["id"]] = prev["gen"]
+            if p and p["phase"] == "aborted":
+                moot.update(q for q, g in stale.items() if g == p["gen"])
+            prev = p
+        for m in msgs:
             mid = m["id"]
             if mid in acked:
                 continue
             if mid in replies:
                 print("resend %s re: %s" % (short(replies[mid]), mid))
+            elif mid in moot:
+                print("moot " + mid)
             elif m["kind"] == "OWNER QUESTION":
                 print("ask " + mid)
             elif mid in handled:
