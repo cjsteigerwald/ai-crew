@@ -154,5 +154,12 @@ HOME="$HOME_SAVE"
 run bogus
 expect_rc "unknown subcommand" 2
 
+# --- invoked by path ------------------------------------------------------------
+# Skills run it as a command, not through bash, so it must stay executable.
+[ -x "$SCRIPT" ] && ok "intake-config.sh is executable" || bad "intake-config.sh is not executable (chmod +x)"
+OUT="$("$SCRIPT" resolve 2>&1)"; RC=$?
+expect_rc "resolve invoked by path" 0
+expect_line "resolve by path prints handoffs_dir" "^\| handoffs_dir \| $TMP/handoffs \|\$"
+
 echo "== test-intake-config-sh: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

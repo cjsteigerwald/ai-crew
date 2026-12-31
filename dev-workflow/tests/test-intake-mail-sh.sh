@@ -131,6 +131,28 @@ run post "$I2" W1 1 MOVED "$(txt m7.md 'MOVED: pending New (5) gen 4')"
 run post "$I2" W1 1 MOVED "$(txt m8.md 'MOVED: aborted gen 4')"
 st_item; has "aborted at the pending gen leaves moving" "item2 active link W1 gen 4"
 
+echo "-- aborted: the re-claimed gen, its own pending only"
+I3="$CD/item3"; mkdir -p "$I3"
+printf '# item3 run state\n\n## Run log\n- 2026-12-30 10:00 | owner | claimed gen 1 | head -\n' > "$I3/run-state.md"
+bash "$LOCK" claim "$I3" W1 >/dev/null   # gen 2
+ITEM=item3
+run post "$I3" W1 2 MOVED "$(txt a1.md 'MOVED: pending Item three (2) gen 2')"
+bash "$LOCK" release "$I3" W1 2 >/dev/null
+printf -- '- 2026-12-30 10:05 | owner | claimed gen 2 | head -\n' >> "$I3/run-state.md"
+bash "$LOCK" claim "$I3" W1 >/dev/null   # gen 3: the W5 re-claim
+run post "$I3" W1 3 MOVED "$(txt a2.md 'MOVED: aborted gen 2')"
+st_item; expect_out "aborted reports the re-claimed gen" "item3 active link W1 gen 3"
+run post "$I3" W1 3 MOVED "$(txt a3.md 'MOVED: pending Item three (3) gen 3')"
+run post "$I3" W1 3 MOVED "$(txt a4.md 'MOVED: aborted gen 2')"
+st_item; has "an older abort leaves a newer pending moving" "item3 moving from W1 gen 3"
+run post "$I3" W1 3 MOVED "$(txt a5.md 'MOVED: aborted gen 4')"
+st_item; has "an abort above the pending gen is stale" "item3 moving from W1 gen 3"
+mkdir -p "$CD/item4"; bash "$LOCK" claim "$CD/item4" W1 >/dev/null; ITEM=item4
+run post "$CD/item4" W1 1 MOVED "$(txt b1.md 'MOVED: pending Item four (2) gen 1')"
+run post "$CD/item4" W1 1 MOVED "$(txt b2.md 'MOVED: pending Item four (3) gen 3')"
+run post "$CD/item4" W1 1 MOVED "$(txt b3.md 'MOVED: aborted gen 1')"
+st_item; has "a late abort of an older pending, no link yet: still moving" "item4 moving from W1 gen 3"
+
 echo "-- AC-73 verdicts"
 T0=2026-12-30T10:00:00Z; T1=2026-12-30T11:00:00Z; T2=2026-12-30T12:00:00Z; T3=2026-12-30T13:00:00Z
 K=0
@@ -209,6 +231,25 @@ verdict --gone P; expect_out "Q-1 answered, no progress since checked: replace" 
 echo "-- seen (AC-82)"
 run seen "$CD" C1 1 thrE/0123456789ab item1; expect_rc "seen new" 0
 run seen "$CD" C1 1 thrE/0123456789ab item9; expect_rc "seen twice" 3; expect_out "seen twice names the item" "already item1"
+# the duplicate check waits for the registry mutex: a record another writer
+# adds while holding it is seen, and nothing is written twice
+mkdir "$CD/registry.md.mutex"
+( bash "$SCRIPT" seen "$CD" C1 1 thrE/fedcba987654 item1 > "$TMP/seen.out" 2>&1; echo $? > "$TMP/seen.rc" ) &
+sleep 2
+printf -- '- 2026-12-30T10:00:00Z | seen | thrE/fedcba987654 | item7\n' >> "$CD/registry.md"
+rmdir "$CD/registry.md.mutex"; wait
+OUT="$(cat "$TMP/seen.out")"; RC="$(cat "$TMP/seen.rc")"
+expect_rc "seen racing a writer" 3; expect_out "seen racing a writer names its item" "already item7"
+[ "$(grep -c '| seen | thrE/fedcba987654 |' "$CD/registry.md")" -eq 1 ] && ok "one seen record" || bad "seen recorded twice"
+
+echo "-- adopted run outside <coord-dir> (intake-adopt.sh)"
+OLD="$H/PROJ-9-old-run"; mkdir -p "$OLD"; printf '# old\n\n## Approvals\nok\n' > "$OLD/requirements.md"
+bash "$HERE/../scripts/intake-adopt.sh" "$OLD" "$CD" >/dev/null || bad "setup: adopt failed"
+bash "$LOCK" claim "$OLD" W7 >/dev/null
+run post "$OLD" W7 1 DONE "$DONE_F"; expect_out "adopted post" "PROJ-9-old-run/M-1"
+run unacked "$CD"; has "adopted item's message listed" "new PROJ-9-old-run/M-1 DONE"
+run post "$OLD" W7 1 MOVED "$(txt ad.md 'MOVED: pending Old run (2) gen 1')"
+ITEM=PROJ-9-old-run; st_item; has "adopted item in status" "PROJ-9-old-run moving from W7 gen 1"
 
 echo "-- fwd-id (AC-81 (2), AC-82)"
 printf 'Fix gh merge auth\nand the GraphQL client\n' > "$TMP/p-lf.md"

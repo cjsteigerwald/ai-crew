@@ -88,5 +88,27 @@ run "$L" T9 1 resume - "$TMP/ev.md"
 expect_rc "legacy requirements.md" 0
 [ "$(tail -2 "$L/requirements.md" | head -1)" = "## Run log" ] && ok "Run log section added" || bad "no Run log section: $(cat "$L/requirements.md")"
 
+# first claim: no run doc yet, the claim line starts run-state.md
+N="$TMP/pstack-intake"; mkdir -p "$N"
+bash "$LOCK" claim "$N" C1 >/dev/null || bad "setup: first claim failed"
+printf 'claimed gen 1\nthread t3://C1\n' > "$TMP/claim.md"
+run "$N" C2 1 owner - "$TMP/claim.md"
+expect_rc "first claim, wrong thread" 3
+[ ! -e "$N/run-state.md" ] && ok "hold failure created no run-state.md" || bad "hold failure created run-state.md"
+run "$N" C1 1 owner - "$TMP/claim.md"
+expect_rc "first claim log" 0
+[ "$(sed -n 1p "$N/run-state.md")" = "# pstack-intake run state" ] && [ "$(sed -n 3p "$N/run-state.md")" = "## Run log" ] \
+  && ok "run-state.md created with a Run log" || bad "new run-state.md: $(cat "$N/run-state.md")"
+file_has "claim line logged" '| owner | claimed gen 1 | head - | thread t3://C1' "$N/run-state.md"
+bash "$LOCK" release "$N" C1 1 >/dev/null
+OUT="$(bash "$LOCK" claim "$N" C1 2>&1)"
+expect_line "next claim counts the logged one" '^intake-lock: claimed gen 2$'
+
+# a dir with no run doc and no lock is a wrong dir: usage, nothing written
+W="$TMP/not-a-run"; mkdir -p "$W"
+run "$W" T1 1 owner - "$TMP/ev.md"
+expect_rc "no run doc, no lock" 2
+[ -z "$(ls -A "$W")" ] && ok "wrong dir left empty" || bad "wrong dir written: $(ls -A "$W")"
+
 echo "== test-intake-log-sh: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

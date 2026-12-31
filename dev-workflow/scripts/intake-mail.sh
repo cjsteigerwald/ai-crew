@@ -63,16 +63,20 @@
 #           `redo R-<n>` (consumed, no effect line: re-check before acting),
 #           `done R-<n>` (effect written).
 # unacked   one line per unacked message of every item and piece dir under
-#           <coord-dir>: `resend R-<n> re: <M-id>` (reply written), else
+#           <coord-dir>, and of every dir an item row's `Dir` cell names by an
+#           absolute path (an adopted run, intake-adopt.sh): `resend R-<n> re: <M-id>` (reply written), else
 #           `ask <M-id>` (an OWNER QUESTION), else `recheck <M-id>` (handling
 #           recorded: check the effect before redoing), else `new <M-id> <kind>`.
 # seen      exit 0 `seen <id>` when new (recorded); exit 3 `already <item>`.
+#           The check and the write share the registry mutex.
 # status    read-only. Per item or piece: `<item> active link <id|-> gen <g>`,
 #           or `<item> moving from <predecessor> gen <g>` followed by its AC-73
 #           verdict lines `<item> wait|nudge <id>|delete <id>|replace`. The
-#           worker link and gen update only on a `now`/`aborted` gen above the
-#           recorded one, or an `aborted` gen equal to the pending one; a
-#           `pending` below it is stale. `--gone` and
+#           worker link and gen update only on a `now` gen above the recorded
+#           one, or an `aborted` gen equal to the pending one (the link becomes
+#           its sender at the gen of its `from:` line, the gen it re-claimed,
+#           when that is higher); any other `aborted` and a `pending` below the
+#           recorded gen are stale. `--gone` and
 #           `--stopped` take thread ids; a found thread in neither is running.
 #           `--successor <item> <id>` names the found Successor-title thread of
 #           a moving row; without it the successor is not found. The reference
@@ -310,12 +314,25 @@ def registry(cd):
     return out
 
 
-def mail_dirs(cd):
+def row_dirs(cd):
+    """Absolute `Dir` cells of registry.md's item table (an adopted run's dir
+    lies outside <coord-dir>)."""
     out = []
-    for e in sorted(os.listdir(cd)):
-        d = os.path.join(cd, e)
-        if not os.path.isdir(d) or e == "pstack-intake":
+    for l in read_lines(os.path.join(cd, "registry.md")):
+        if l.startswith("|"):
+            c = [x.strip() for x in l.strip().strip("|").split("|")]
+            if len(c) >= 3 and c[2].startswith("/") and os.path.isdir(c[2]):
+                out.append(c[2])
+    return out
+
+
+def mail_dirs(cd):
+    out, done = [], set()
+    items = [os.path.join(cd, e) for e in sorted(os.listdir(cd)) if e != "pstack-intake"]
+    for d in items + row_dirs(cd):
+        if not os.path.isdir(d) or os.path.realpath(d) in done:
             continue
+        done.add(os.path.realpath(d))
         if os.path.isfile(os.path.join(d, "outbox.md")) or os.path.isfile(os.path.join(d, "inbox.md")):
             out.append(d)
         pd = os.path.join(d, "pieces")
@@ -498,11 +515,15 @@ def cmd_seen(a):
         usage("bad id: " + sid)
     item = name(a[4], "item") if len(a) == 5 else "-"
     hold(intake_root(cd), tid, g)
-    for _, t, f in registry(cd):
-        if t == "seen" and f[0] == sid:
-            print("already " + (f[1] if len(f) > 1 else "-"))
-            sys.exit(3)
-    coord_write(cd, tid, g, ["- %s | seen | %s | %s" % (now(), sid, item)])
+    path = os.path.join(cd, "registry.md")
+    with Mutex(path):
+        prev = next(((f[1] if len(f) > 1 else "-") for _, t, f in registry(cd)
+                     if t == "seen" and f[0] == sid), None)
+        if prev is None:
+            append(path, ["- %s | seen | %s | %s" % (now(), sid, item)], "## Mail log")
+    if prev is not None:
+        print("already " + prev)
+        sys.exit(3)
     print("seen " + sid)
 
 
@@ -595,9 +616,12 @@ def cmd_status(a):
             p = parse_moved(m["first"])
             if p["phase"] == "pending" and p["gen"] >= rec:
                 moving = dict(p, pred=m["tid"], stamp=m["stamp"])
-            elif p["phase"] in ("now", "aborted") and (p["gen"] > rec or (p["phase"] == "aborted" and moving and p["gen"] == moving["gen"])):
-                rec, moving = p["gen"], None
-                link = p["tid"] if p["phase"] == "now" else m["tid"]
+            elif p["phase"] == "now" and p["gen"] > rec:
+                rec, moving, link = p["gen"], None, p["tid"]
+            elif p["phase"] == "aborted" and moving and p["gen"] == moving["gen"]:
+                # the predecessor re-claimed (gen g+1) or still holds gen g
+                held = int(m["gen"]) if m["gen"].isdigit() else 0
+                rec, moving, link = max(p["gen"], held), None, m["tid"]
         if not moving:
             print("%s active link %s gen %s" % (item, link or "-", rec or "-"))
             continue

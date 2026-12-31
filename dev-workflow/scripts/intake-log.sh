@@ -21,11 +21,14 @@
 # (without ` | <note>` when the note is empty) as the last line of the
 # `## Run log` section of <docdir>/run-state.md, or of requirements.md when
 # run-state.md is missing (a legacy run doc, as intake-lock.sh reads it); a
-# missing section is added at the end. Written whole (temp file, then mv).
-# Prints the line.
+# missing section is added at the end. With neither file but an
+# <docdir>/owner.lock (a first claim's log line: the coordinator's first start,
+# a worker's item 1), the line starts a new run-state.md, `# <docdir name> run
+# state` then `## Run log`, written after the hold. Written whole (temp file,
+# then mv). Prints the line.
 #
 # Exit 0 written; 3/1/2 from hold; 2 usage (bad kind, head or file, empty
-# event, no run doc).
+# event, no run doc and no owner.lock).
 #
 # Bash 3.2 compatible.
 set -u
@@ -51,7 +54,8 @@ esac
 
 if [ -f "$DOC/run-state.md" ]; then RUN="$DOC/run-state.md"
 elif [ -f "$DOC/requirements.md" ]; then RUN="$DOC/requirements.md"
-else usage "no run-state.md or requirements.md in $DOC"; fi
+elif [ -d "$DOC/owner.lock" ]; then RUN="$DOC/run-state.md"   # created below, under hold
+else usage "no run-state.md, requirements.md or owner.lock in $DOC"; fi
 
 # Hold before every write: nothing is written unless this thread holds the lock.
 HOLD_OUT="$(bash "$HERE/intake-lock.sh" hold "$DOC" "$TID" "$GEN" 2>&1)" || { rc=$?; printf '%s\n' "$HOLD_OUT"; exit "$rc"; }
@@ -82,7 +86,7 @@ LOGLINE="$LINE" awk '
     while (last > start && lines[last] ~ /^[ \t]*$/) last--
     for (i = 1; i <= NR; i++) { print lines[i]; if (i == last) print line }
   }
-' "$RUN" > "$TMPF" || exit 1
+' > "$TMPF" < <(if [ -f "$RUN" ]; then cat "$RUN"; else printf '# %s run state\n' "$(basename "$DOC")"; fi) || exit 1
 mv "$TMPF" "$RUN" || exit 1
 trap - EXIT
 printf '%s\n' "$LINE"
