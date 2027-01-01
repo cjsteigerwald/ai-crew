@@ -54,8 +54,8 @@ ticket ready"):
 
 1. **Pin.** The coordinator pins when it claims and stays pinned, through close-out. A successor
    pins itself only after it deletes its predecessor (the lineage gate allows nothing else
-   first). A worker pins first (item 1, [operations/worker.md](operations/worker.md)); only a
-   worker unpins, at its own terminal stop. An entrant that forwards does not pin.
+   first). No other thread pins or unpins: item, piece and integration workers never pin, and
+   an entrant that forwards does not pin.
 2. **Hold.** The coordinator holds `<intake-root>` and runs `hold` before each mutation
    (coordinator.md **Hold fence**). One worker owns an item or piece at a time, through
    `<dir>/owner.lock/` (`<dir>` is `<item-dir>` or `<item-dir>/pieces/<piece>`). Before every

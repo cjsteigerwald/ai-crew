@@ -13,7 +13,7 @@ effect. Every question below goes out as one `OWNER QUESTION:` (worker.md **Mail
 Past call 2, run poteto-mode's `pause-safely` playbook in `<worktree>`; it cancels helpers,
 commits WIP on the item branch and writes the note. Tell it to end the WIP commit with the
 trailer `Slice: U<n>` of the unit in progress. After it returns, append
-`<date time> | pause | wip committed | head <wip sha> | note <path>`. The lock and pin stay.
+`<date time> | pause | wip committed | head <wip sha> | note <path>`. The lock stays.
 
 ## Cancel
 

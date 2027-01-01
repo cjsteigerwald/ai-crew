@@ -351,7 +351,7 @@ Each row overrides the `dev-workflow:coordinate-threads` instruction it quotes.
 
 | Section | Phrase | pstack-intake instead | AC |
 |---|---|---|---|
-| §1 | "until a handoff ("Resuming" step 5) unpins it" | the coordinator stays pinned; a successor pins itself after the delete; only a worker unpins | AC-7 |
+| §1 | "until a handoff ("Resuming" step 5) unpins it" | the coordinator stays pinned; a successor pins itself after the delete; no other thread pins or unpins (owner amendment 2027-01-01: workers never pin; only the owner-facing coordinator pins) | AC-7 |
 | §1 | "**Credentials.**" and "**Pull main.**" | done by each worker for its item's repo, not at coordinator preflight | AC-8 |
 | §2 | "**One-shot job**" | every worker is a `t3_thread_launch` thread | AC-8 |
 | §2 | "so snooze it with `t3_thread_organize`" | never snooze a worker | AC-54 |

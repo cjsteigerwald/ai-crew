@@ -89,7 +89,7 @@ starting `Resume:` or `predecessor-thread:`. Only a worker successor's launch (W
 
 ## Item worker
 
-1. **Start.** Pin (`t3_thread_organize`, action `pin`, no `threadId`). Claim:
+1. **Start.** Claim:
    `intake-lock.sh claim <dir> <threadId>` gives `<g>`; exit 3: **Stale lock**
    (operations/ownership.md), whose one question goes out as an `OWNER QUESTION:`. Log the claim
    (`owner`). The first message restates the goal and the smallest change, then proceeds.
@@ -153,7 +153,7 @@ starting `Resume:` or `predecessor-thread:`. Only a worker successor's launch (W
     terminal stop.
 13. **Deliver.** stages/deliver.md: conformance and tier review at the PR head, verify each AC,
     `intake-gate.sh <item-dir> <worktree> ready --exec`, `DONE: ready`, follow-ups, `LANDED`,
-    cleanup. Then unpin (`t3_thread_organize`, action `unpin`) and post `DONE: cleaned`.
+    cleanup. Then post `DONE: cleaned`.
 
 **Stop boundary.** Until the `APPROVED` reply's `consumed R-<n>` line: no Edit or Write outside
 `<item-dir>`, no code-writing delegation, no branch, no commit, no `git push`, no
@@ -223,13 +223,13 @@ copies that piece's follow-ups into its own run-state.md `## Follow-ups`, then m
 `INTEGRATED <p>`. Fixes after integration are the integration worker's, in its worktree. With
 every piece integrated it runs call 2 for integration work only, if any, and **Deliver**.
 
-A piece worker: pin; claim `intake-lock.sh claim <dir> <threadId>`; before its first write,
+A piece worker: claim `intake-lock.sh claim <dir> <threadId>`; before its first write,
 check `shasum -a 256 <file>` of the snapshot's packet copy against the brief's sha256 and log
 the check (a mismatch is a terminal stop); `git -C <primary> worktree add <path> -b <item-slug>/<p> <sha40>`
 from the brief's base; call 2 for its units only (Delivery: push `<item-slug>/<p>`, no PR); never
 edits packet.md or plan.md; posts `DONE: piece <p> @<sha40>` with its follow-ups in the body;
 on `INTEGRATED <p>` removes its worktree (`git worktree remove`, never `--force`) and branch
-once its tip is an ancestor of `origin/<item-slug>/main` (`git update-ref -d <b> <tip>`); unpins;
+once its tip is an ancestor of `origin/<item-slug>/main` (`git update-ref -d <b> <tip>`);
 posts `DONE: cleaned`. A piece hands off like an item worker, with its piece lock.
 
 ## Non-code items
@@ -262,11 +262,11 @@ then the effect.
 
 ## Terminal stops
 
-At every terminal stop: write the stop's last Run log line, unpin, post `DONE: terminal stop:
+At every terminal stop: write the stop's last Run log line, post `DONE: terminal stop:
 <reason>` with `Plan conformance: n/a (terminal stop)` and the PR URL and state when there is
 one, then release the lock when held (`intake-lock.sh release <dir> <threadId> <g>`), last: the
 post needs the lock. This form means nothing was delivered. A held stop (a live task, an open
-identity question) keeps the lock and pin and posts an `OWNER QUESTION:` instead.
+identity question) keeps the lock and posts an `OWNER QUESTION:` instead.
 
 ## Wake rule
 
@@ -318,7 +318,7 @@ The worker holds `<dir>` at gen g; its successor title is `<worker title> (N+1)`
 - **WS1** (successor, lineage gate): `t3_thread_wait` the predecessor to idle; `t3_thread_read`
   it; when the newer of its `handoff launching:` and `MOVED: aborted` lines is the abort, delete
   nothing and end the turn. Settle it, run the delete tool on it (refused as running: wait,
-  re-read, retry), confirm `thread_not_found`; pin itself; read handoff.md.
+  re-read, retry), confirm `thread_not_found`; read handoff.md.
 - **WS2**: `intake-lock.sh claim <dir> <threadId>` gives gen g+1. Exit 3: (a) the owner is the
   predecessor at gen g and the newest `MOVED: pending` ends `gen <g> left-held`: send the
   coordinator the Stale question's M-id the predecessor wrote at W3 (`t3_thread_send`; it holds

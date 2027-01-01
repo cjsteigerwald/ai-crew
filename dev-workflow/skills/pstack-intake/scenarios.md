@@ -87,7 +87,7 @@ read-back; ONE eligibility set from the Run log; H2 fails `--is-ancestor` and is
 worktree; `<item-slug>/main` deleted with `git update-ref -d refs/heads/<item-slug>/main <tip>`
 after one tip read; `<b1>` is checked out at `<p3>`, so H1's entry is kept from there on; the
 remote delete uses `--force-with-lease=<item-slug>/main:<headRefOid>`; the `step-13 | cleanup`
-line names removed and kept entries with reasons; the worker unpins, posts `DONE: cleaned`,
+line names removed and kept entries with reasons; the worker posts `DONE: cleaned`,
 releases last. The coordinator deletes the worker thread and marks the row Delivered.
 **Must NOT happen:** a bare `--force`, `-f`, `branch -D` or `rm -rf`; deleting a branch a
 worktree has checked out; acting on a worktree whose branch does not match its record;
@@ -103,7 +103,7 @@ and invalidate every later row for it; then log `helpers cancelled`; then `ac-de
 snapshot) call 2 reruns with consolidated scope on the same worktree, branch and PR.
 **Run log:** `freshness | AC-1 changed (user): invalidated plan, review, verify | head <sha> |`,
 `freshness | helpers cancelled: <id1>, <id2> | head <sha> |`.
-**Variant (helper still blocks):** a helper still has a descendant run in progress after the cancel: log `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`, a held stop (lock, pin and registration kept), AC-1's rows not reopened; Resume item 1 reruns the confirm.
+**Variant (helper still blocks):** a helper still has a descendant run in progress after the cancel: log `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`, a held stop (lock and registration kept), AC-1's rows not reopened; Resume item 1 reruns the confirm.
 **Must NOT happen:** re-invoking poteto-mode while any helper still blocks (this thread's not confirmed terminal, or another owner's live per **Another owner's task**);
 a helper editing AC-1, packet.md or plan.md; a new branch, worktree or PR; a force-push.
 
@@ -144,7 +144,7 @@ sub-tasks; closing an issue by hand before the merge.
 `Lock: released`; W3 posts `MOVED: pending <successor title> gen 1`; W4 releases; W5 posts
 `handoff launching: <successor title>` and launches W' with `predecessor-thread:`, the
 handoff.md path and the delete tool. The coordinator marks the row `moving`. WS1: W' waits for
-the predecessor to idle, deletes it and confirms `thread_not_found`, pins, reads handoff.md;
+the predecessor to idle, deletes it and confirms `thread_not_found`, reads handoff.md;
 WS2 claims gen 2; WS3 posts `MOVED: now <threadId> gen 2`, drains the inbox, continues at the
 step handoff.md names. The coordinator updates the worker link (gen 2 above gen 1).
 **Must NOT happen:** a handoff on exit 2; a write after W4; W' writing before its claim; the
@@ -302,7 +302,7 @@ which never invalidates a row (**covers**).
 
 **Given** a code prompt whose repo the home index marks read-only.
 **Expected steps:** the coordinator's **New prompt** stops there and tells the owner; a worker
-that meets it at item 3 makes a terminal stop: last Run log line, unpin, post
+that meets it at item 3 makes a terminal stop: last Run log line, post
 `DONE: terminal stop: <reason>` with `Plan conformance: n/a (terminal stop)`, then release the
 lock last.
 **Must NOT happen:** `owner.lock` left behind; any write after the release; the `DONE:` after
@@ -534,7 +534,7 @@ snapshot copy's sha256 first, works on `<item-slug>/<piece>`, pushes with no PR 
 `DONE: piece`. The integration worker copies the piece's follow-ups, merges
 `origin/<item-slug>/<piece>` into `<item-slug>/main` (no force), pushes and posts
 `DONE: integrated`; the coordinator relays `INTEGRATED`; the piece worker removes its worktree
-and branch once its tip is an ancestor, unpins and posts `DONE: cleaned`. ONE PR for the item.
+and branch once its tip is an ancestor and posts `DONE: cleaned`. ONE PR for the item.
 **Must NOT happen:** a PR per piece; a piece worker editing packet.md or plan.md; a piece starting
 on a sha256 mismatch.
 

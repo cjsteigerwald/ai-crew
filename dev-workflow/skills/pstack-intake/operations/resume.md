@@ -16,7 +16,7 @@ thread restarts mid-item. A successor with a `predecessor-thread:` line runs WS1
    snapshot, and `--legacy-through` from its registry row). Use the paths in run-state.md's
    Config; when one differs from `intake-config.sh resolve`, stop and ask which holds (an
    `OWNER QUESTION:`).
-2. **Lock.** Pin, then `intake-lock.sh claim <dir> <threadId>`: `held gen <n>` is this thread's
+2. **Lock.** `intake-lock.sh claim <dir> <threadId>`: `held gen <n>` is this thread's
    own lock. Exit 3 is **Stale lock** (operations/ownership.md); a replacement holds no lock to
    post with, so it sends the Stale question with no M-id (`t3_thread_send`) and the coordinator
    records it as `Q-<n>`. A written Stale answer in the inbox is used only while the owner and

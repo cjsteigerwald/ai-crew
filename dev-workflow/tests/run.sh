@@ -1775,7 +1775,7 @@ sx_has "AC-1" deliver.md "$SX_CLO" 'An `in-thread` entry is judged per **Line sh
 sx_has "AC-2" deliver.md "$SX_VAL" 'A requirements change (an owner answer that changes an AC, a refetch diff of an adopted run'"'"'s ticket, an AC mismatch, call 2 stopping for scope) reopens nothing until its helpers are handled: past call 2, first cancel and confirm them, before packet.md, plan.md, requirements.md or a snapshot changes:'
 sx_has "AC-2" deliver.md "$SX_VAL" '`task_cancel` each of this thread'"'"'s tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet, and confirm each with `task_status` (terminal; a task that still reads not terminal or shows `hasPendingChildRuns` is checked per **Helper wait** (operations/worker.md): a stall does not block once cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks).' # V2
 sx_has "AC-2" deliver.md "$SX_VAL" 'Another owner'"'"'s task is never `task_cancel`ed or `task_status`ed here: it is handled per **Another owner'"'"'s task** (operations/ownership.md).' # V3
-sx_has "AC-2" deliver.md "$SX_VAL" 'When a task still blocks, stop the requirements change: log `freshness | requirements change blocked by <task ids> | head <sha> | trigger <kind>: <AC ids>` (`<kind>` one of `refetch diff`, `user edit`, `AC mismatch`, `poteto-mode scope stop`) and hold: a held stop keeps the lock and the pin (not a terminal stop) and posts an `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`.'
+sx_has "AC-2" deliver.md "$SX_VAL" 'When a task still blocks, stop the requirements change: log `freshness | requirements change blocked by <task ids> | head <sha> | trigger <kind>: <AC ids>` (`<kind>` one of `refetch diff`, `user edit`, `AC mismatch`, `poteto-mode scope stop`) and hold: a held stop keeps the lock (not a terminal stop) and posts an `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`.'
 sx_has "AC-2" deliver.md "$SX_VAL" 'Nothing is rewritten and no row reopens until the confirm passes; Resume reruns the confirm while that `blocked by` line has no later `freshness | helpers cancelled` line (operations/resume.md).'
 sx_has "AC-2" deliver.md "$SX_VAL" 'Once no task blocks, run the reopen part first: update packet.md (adopted: requirements.md) and plan.md for the affected AC and invalidate every later row for them; for a `refetch diff` trigger with `snapshot.blocked.md` present, then rewrite `snapshot.md` from it and remove it.'
 sx_has "AC-2" resume.md "$SX_RES" 'On a diff, apply **Freshness rules** (stages/deliver.md); rewrite the snapshot only after its helper confirm passes.' # R1
@@ -1793,7 +1793,7 @@ sx_has "AC-5" scenarios.md "$SX_SCN" 'diffs against `snapshot.md`: AC-2 changed.
 sx_has "AC-5" scenarios.md "$SX_SCN" '`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `freshness | helpers cancelled: none running | head <sha> |`' # N-3b
 sx_has "AC-5" scenarios.md "$SX_SCN" '`task_cancel` each of this thread'"'"'s helpers and confirm with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); a helper the Run log attributes to another owner is read with `t3_thread_read` per **Another owner'"'"'s task** (operations/ownership.md), settled when a stall, and never cancelled; status block lists each helper' # N-4
 sx_has "AC-5" scenarios.md "$SX_SCN" 'Freshness rules: `task_cancel` each of this thread'"'"'s running helpers, confirm each with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); then the reopen part: reopen AC-1'"'"'s rows' # N-9a
-sx_has "AC-5" scenarios.md "$SX_SCN" '**Variant (helper still blocks):** a helper still has a descendant run in progress after the cancel: log `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`, a held stop (lock, pin and registration kept), AC-1'"'"'s rows not reopened; Resume item 1 reruns the confirm.' # N-9b
+sx_has "AC-5" scenarios.md "$SX_SCN" '**Variant (helper still blocks):** a helper still has a descendant run in progress after the cancel: log `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`, a held stop (lock and registration kept), AC-1'"'"'s rows not reopened; Resume item 1 reruns the confirm.' # N-9b
 sx_has "AC-5" scenarios.md "$SX_SCN" 're-invoking poteto-mode while any helper still blocks (this thread'"'"'s not confirmed terminal, or another owner'"'"'s live per **Another owner'"'"'s task**);' # N-9c
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Deleted helper thread:** a dispatched task whose child thread read returns `thread_not_found` for a well-formed id has no run and is not live; U lists it in the question by its link and logs its completion line after **Claim**.' # N-13a
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Completed task:** a dispatched task whose latest run is terminal, with no descendant run in progress and `pendingRequestCount` 0, is not live; U logs its completion line after **Claim**.' # N-13b
@@ -1912,6 +1912,24 @@ printf '%s\n' "$TM_SCN" | grep -qF -- 'its short final message (no code fence, n
   || fail "#94 AC-8: scenarios.md must quote the short final message close-out"
 tm_not 'once it is ready and CI is green, merge it (live yes'
 echo "ok: close-out typed-merge asserts ran (#94)"
+
+echo "== pstack-intake: only the coordinator pins (AC-7, owner amendment 2027-01-01) =="
+# Item, piece and integration workers never pin or unpin; the coordinator pins at its claim and a
+# successor coordinator pins after the delete (S3).
+for op_f in operations/worker.md operations/resume.md operations/interruption.md operations/handoff.md \
+  operations/ownership.md stages/deliver.md; do
+  if grep -nE 'action `(un)?pin`|\b(un)?pins?\b|\bunpin' "$PIR_DIR/$op_f"; then
+    fail "AC-7 amendment: $op_f still has a worker pin/unpin rule"
+  fi
+done
+OP_COORD="$(pir_load "$PIR_DIR/operations/coordinator.md")"
+printf '%s\n' "$OP_COORD" | grep -qF -- 'pin (`t3_thread_organize`, action `pin`, no `threadId`)' \
+  || fail "AC-7 amendment: coordinator.md lost the coordinator's pin after a claim"
+printf '%s\n' "$OP_COORD" | grep -qF -- '`Successor-title:` cleared; replace the tagged line; pin.' \
+  || fail "AC-7 amendment: coordinator.md lost the successor's pin (S3)"
+printf '%s\n' "$(pir_load "$PIR_DIR/SKILL.md")" | grep -qF -- 'No other thread pins or unpins: item, piece and integration workers never pin' \
+  || fail "AC-7 amendment: SKILL.md Pin invariant lacks the workers-never-pin rule"
+echo "ok: only the coordinator pins"
 
 echo "== pstack-intake coordinator =="
 # U6 prose asserts on pi:operations/coordinator.md (the coordinator), the whole pi: tree
