@@ -75,11 +75,10 @@ P sent after it stopped; then P passes `--unresponsive <S>` and gets `RESUME H5 
 never rates a running S unresponsive; when the H5 delete of a found S is refused as running, P
 forwards unconfirmed and ends its turn.
 
-**After any claim** (`CLAIM`, or `STALE` then claim): log the claim with
-`intake-log.sh <intake-root> <self-id> <g> owner - <text-file>` (first line `claimed gen <g>`,
-then `thread <link>`); under the new hold rewrite coordinator.md (`Current:` this thread,
-`Generation:` the new gen, `State: active`, `Title:` this thread's title, `Successor-title:` and
-`Lock:` cleared, `Slug:` kept); replace this lineage's tagged line in
+**After any claim** (`CLAIM`, or `STALE` then claim; the claim logged its own Run log line):
+under the new hold rewrite coordinator.md (`Current:` this thread, `Generation:` the new gen,
+`State: active`, `Title:` this thread's title, `Successor-title:` and `Lock:` cleared, `Slug:`
+kept); replace this lineage's tagged line in
 `<handoffs_dir>/active-coordinators.md`; pin (`t3_thread_organize`, action `pin`, no
 `threadId`). A claim lost to a race: re-read up to 10 times, then forward. **First start** (no
 `Slug:`): write the title file, `intake-config.sh slug --title-file <file>`, then
@@ -293,7 +292,7 @@ P holds `<intake-root>` at gen g; S is its successor.
   (`stale-asked.md`, no re-ask);
   (b) the owner is live and not P: forward the gap items to it, ask it to delete S, end;
   (c) the owner is gone and not P, or P at another gen: `STALE`.
-- **S3** (S, hold g+1): Run log line; coordinator.md `Current:` S, `Generation:` g+1,
+- **S3** (S, hold g+1): coordinator.md `Current:` S, `Generation:` g+1,
   `State: active`, `Successor-title:` cleared; replace the tagged line; pin.
 - **S4** (S, hold g+1): drain `unacked`; handle each gap item once by its id (computing any hash
   now, after the claim); keep every `offered` row and re-offer them at the end of this turn.

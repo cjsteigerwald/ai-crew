@@ -19,8 +19,8 @@ permission), the call exits 1 at once with the reason. Never create, move or rem
 otherwise.
 
 - **Claim.** `<lock script> claim <docdir> <threadId>` creates `<lock>` atomically (`mkdir`,
-  never `-p`) and numbers the generation from the Run log's `owner | claimed gen <n>` lines.
-  On `claimed gen <n>`, log `<date time> | owner | claimed gen <n> | head <sha> | thread <link>`;
+  never `-p`), numbers the generation from the Run log's `owner | claimed gen <n>` lines and logs
+  `<date time> | owner | claimed gen <n> | head - | thread <threadId>` itself (never log it);
   `held gen <n>` means the `owner` file already names this thread and a valid generation, and
   `<n>` is that generation, whatever it is: the thread recovers its own lock and uses that `<n>`
   for **Hold**. A claim that fails after creating `<lock>` removes it again and exits 1. Exit 3

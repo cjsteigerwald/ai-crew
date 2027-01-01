@@ -178,14 +178,14 @@ with no M-id and the coordinator records it as `Q-<n>`.
 - **Deleted earlier owner:** an `in-thread` dispatch line attributed to an earlier owner whose thread read returns `thread_not_found` has no active run and is not live; it does not stop the takeover.
 - **Idle owner:** T is idle and no dispatched task is live. U asks ONE question, listing each stall and each not-found thread by its thread link: take over the run from T gen 2? On yes, U settles each stalled child thread with `t3_thread_organize`, then runs `move-stale <docdir> T 2`,
   which moves the lock to `owner.lock.stale-2-<UTC timestamp>`, never into an existing path;
-  then U runs **Claim** (gen 3), logs the claim and the move, then one completion line per settled stall, not-found thread and completed task, and goes on with Resume.
+  then U runs **Claim** (gen 3, logging its own line), logs the move, then one completion line per settled stall, not-found thread and completed task, and goes on with Resume.
   T's next **Hold** fails and T stops. On no, U stops.
 - **Owner changed before the move:** `move-stale` exits 3 naming the new owner V; U reports V
   and stops.
 - **Unknown owner:** the claim prints `owner unknown`; on yes `move-stale <docdir> unknown unknown`.
 - **Own lock with no generation:** `owner thread U gen unknown`; U skips reading itself, asks,
   and on yes runs `move-stale <docdir> U unknown`.
-**Run log (idle owner, yes):** `owner | claimed gen 3 | head <sha> | thread <U link>`,
+**Run log (idle owner, yes):** `owner | claimed gen 3 | head - | thread <U id>`,
 `owner | stale lock moved to <dir>/owner.lock.stale-2-<ts> (user) | head <sha> | owner <T link> gen 2`.
 **Must NOT happen:** moving the lock without the owner's yes; moving it while T or a dispatched
 task is live; moving a lock whose owner is not the one asked about; U writing before its claim.

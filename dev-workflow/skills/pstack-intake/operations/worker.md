@@ -85,14 +85,13 @@ starting `Resume:` or `predecessor-thread:`. Only a worker successor's launch (W
   (`A-<n>: U<n> +<path>: AC-<m> needs it: <why>`), never adding or widening one.
 - **Run log.** `intake-log.sh <dir> <threadId> <g> dispatch <head|-> <text-file>` before every
   poteto-mode invocation and delegate (**Pre-dispatch record**, SKILL.md); other kinds the same
-  way (`owner` for claims, `step-7` for implementation lines).
+  way (`owner` for owner events, `step-7` for implementation lines); the claim logs itself.
 
 ## Item worker
 
-1. **Start.** Claim:
-   `intake-lock.sh claim <dir> <threadId>` gives `<g>`; exit 3: **Stale lock**
-   (operations/ownership.md), whose one question goes out as an `OWNER QUESTION:`. Log the claim
-   (`owner`). The first message restates the goal and the smallest change, then proceeds.
+1. **Start.** Claim: `intake-lock.sh claim <dir> <threadId>` gives `<g>`; exit 3: **Stale lock**
+   (operations/ownership.md), whose one question goes out as an `OWNER QUESTION:`. The first
+   message restates the goal and the smallest change, then proceeds.
 2. **Input.** Read the owner prompt file. A named ticket is fetched as input:
    GitHub `gh issue view <N> -R <owner>/<repo> --json number,title,body,labels,state,url` and
    `--comments`; Jira through the Atlassian MCP `getJiraIssue`, else ask for pasted text (an

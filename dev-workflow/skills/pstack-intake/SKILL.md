@@ -209,8 +209,9 @@ Append one line to run-state.md's `## Run log` on every stage transition, skip, 
 stop and pause, with `intake-log.sh` (worker.md **Run log**):
 `<date time> | <kind> | <event> | head <sha or -> | <note>`. `<kind>` is one of `step-<n>`,
 `resume`, `freshness`, `pause`, `cancel`, `dispatch`, `owner`; the head field is always
-present. Before item 11 the head is the primary clone's `origin/<default>`; from item 11 it is
-the item branch's tip (`git -C <worktree> rev-parse HEAD`).
+present (`head -` on the claim line `intake-lock.sh claim` logs itself). Before item 11 the head
+is the primary clone's `origin/<default>`; from item 11 it is the item branch's tip
+(`git -C <worktree> rev-parse HEAD`).
 
 **Pre-dispatch record.** Before every delegate this skill starts itself, wherever it starts
 (any item, Resume, a Freshness rerun, Start over), and before each poteto-mode invocation

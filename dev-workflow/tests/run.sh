@@ -1799,7 +1799,7 @@ sx_has "AC-5" scenarios.md "$SX_SCN" '- **Deleted helper thread:** a dispatched 
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Completed task:** a dispatched task whose latest run is terminal, with no descendant run in progress and `pendingRequestCount` 0, is not live; U logs its completion line after **Claim**.' # N-13b
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Deleted earlier owner:** an `in-thread` dispatch line attributed to an earlier owner whose thread read returns `thread_not_found` has no active run and is not live; it does not stop the takeover.' # N-13d
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Idle owner:** T is idle and no dispatched task is live. U asks ONE question, listing each stall and each not-found thread by its thread link: take over the run from T gen 2? On yes, U settles each stalled child thread with `t3_thread_organize`, then runs `move-stale <docdir> T 2`,' # N-13c-1
-sx_has "AC-5" scenarios.md "$SX_SCN" 'then U runs **Claim** (gen 3), logs the claim and the move, then one completion line per settled stall, not-found thread and completed task, and goes on with Resume.' # N-13c-2
+sx_has "AC-5" scenarios.md "$SX_SCN" 'then U runs **Claim** (gen 3, logging its own line), logs the move, then one completion line per settled stall, not-found thread and completed task, and goes on with Resume.' # N-13c-2
 sx_has "AC-5" scenarios.md "$SX_SCN" 'cancel this thread'"'"'s helpers running **Review** (`task_cancel`, confirmed terminal; another owner'"'"'s per **Another owner'"'"'s task**, naming each live task by its link)' # N-22
 sx_not "AC-2" deliver.md "$SX_VAL" '`task_cancel` each recorded or reported task' # X1
 sx_not "AC-2" deliver.md "$SX_VAL" 'reopens the affected checklist rows and invalidates the plan, tickets, and every later row for the affected AC. Past step 7, first cancel' # X2
@@ -1821,7 +1821,7 @@ sx_not "AC-4" ownership.md "$SX_OWN" 'Otherwise ask ONE question, listing each s
 sx_not "AC-2" ownership.md "$SX_OWN" '**Start over** and **Pausing** keep the lock.' # X18
 sx_not "AC-1" deliver.md "$SX_CLO" '**Running:** its task'"'"'s `task_status` is not terminal' # X19
 sx_not "AC-5" scenarios.md "$SX_SCN" 'U asks ONE question, listing each stall by its thread link:' # X20
-sx_not "AC-5" scenarios.md "$SX_SCN" 'logs the claim and the move, and goes on with Resume' # X21
+sx_not "AC-5" scenarios.md "$SX_SCN" 'logs the move, and goes on with Resume' # X21
 sx_not "AC-5" scenarios.md "$SX_SCN" '`task_cancel` the helper and confirm with `task_status`' # X22
 sx_not "AC-5" scenarios.md "$SX_SCN" 'before every helper is confirmed terminal' # X23
 # #85: deferred low findings L1-L4 and R2 of #82.

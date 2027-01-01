@@ -22,8 +22,8 @@
 # `## Run log` section of <docdir>/run-state.md, or of requirements.md when
 # run-state.md is missing (a legacy run doc, as intake-lock.sh reads it); a
 # missing section is added at the end. With neither file but an
-# <docdir>/owner.lock (a first claim's log line: the coordinator's first start,
-# a worker's item 1), the line starts a new run-state.md, `# <docdir name> run
+# <docdir>/owner.lock (the first claim's line, which intake-lock.sh claim logs
+# through this script), the line starts a new run-state.md, `# <docdir name> run
 # state` then `## Run log`, written after the hold. Written whole (temp file,
 # then mv). Prints the line.
 #

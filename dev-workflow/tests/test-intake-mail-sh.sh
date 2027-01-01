@@ -138,7 +138,6 @@ bash "$LOCK" claim "$I3" W1 >/dev/null   # gen 2
 ITEM=item3
 run post "$I3" W1 2 MOVED "$(txt a1.md 'MOVED: pending Item three (2) gen 2')"
 bash "$LOCK" release "$I3" W1 2 >/dev/null
-printf -- '- 2026-12-30 10:05 | owner | claimed gen 2 | head -\n' >> "$I3/run-state.md"
 bash "$LOCK" claim "$I3" W1 >/dev/null   # gen 3: the W5 re-claim
 run post "$I3" W1 3 MOVED "$(txt a2.md 'MOVED: aborted gen 2')"
 st_item; expect_out "aborted reports the re-claimed gen" "item3 active link W1 gen 3"
@@ -222,8 +221,8 @@ scen; at $T0 post "$D" P 1 OWNER QUESTION "$QS"
 verdict --gone P --stopped S --successor $ITEM S; expect_out "successor completed, its Stale question unanswered: wait" "wait"
 
 scen; at $T0 post "$D" P 1 OWNER QUESTION "$QS"; at $T0 reply "$D" C1 1 M-2 ANSWER "$ANS_F"
-bash "$LOCK" move-stale "$D" P 1 >/dev/null; bash "$LOCK" claim "$D" S >/dev/null
-at $T1 consume "$D" S 1 R-1
+bash "$LOCK" move-stale "$D" P 1 >/dev/null; bash "$LOCK" claim "$D" S >/dev/null   # gen 2 (WS2: g+1)
+at $T1 consume "$D" S 2 R-1
 verdict --gone P --stopped S --successor $ITEM S; expect_out "Stale reply consumed, successor completed, no now: nudge" "nudge S"
 at $T2 nudged "$CD" C1 1 $ITEM S
 verdict --gone P --stopped S --successor $ITEM S; expect_out "no line after the nudge: replace" "replace"

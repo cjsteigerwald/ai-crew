@@ -44,10 +44,11 @@ run "$D" T1 1 owner - "$TMP/note.md"
 expect_rc "log written" 0
 expect_line "log line shape" '^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} \| owner \| scope answer \| head - \| GraphQL client scope kept and a gh merge word$'
 file_has "note written intact" '| owner | scope answer | head - | GraphQL client scope kept and a gh merge word' "$D/run-state.md"
-# placed under ## Run log, before ## Follow-ups
+# placed under ## Run log, after the claim's own line (5), before ## Follow-ups
 L_LOG="$(grep -n 'scope answer' "$D/run-state.md" | cut -d: -f1)"
 L_FU="$(grep -n '^## Follow-ups' "$D/run-state.md" | cut -d: -f1)"
-[ "$L_LOG" -lt "$L_FU" ] && [ "$L_LOG" -eq 5 ] && ok "line sits at the end of Run log" || bad "line at $L_LOG, Follow-ups at $L_FU"
+sed -n 5p "$D/run-state.md" | grep -q '| owner | claimed gen 1 | head - | thread T1$' && ok "claim logged its own line" || bad "line 5: $(sed -n 5p "$D/run-state.md")"
+[ "$L_LOG" -lt "$L_FU" ] && [ "$L_LOG" -eq 6 ] && ok "line sits at the end of Run log" || bad "line at $L_LOG, Follow-ups at $L_FU"
 
 # event only: no note column
 printf 'step done\n' > "$TMP/ev.md"
@@ -86,20 +87,20 @@ L="$TMP/LEGACY-1"; mkdir -p "$L"; printf '# legacy\n\n## Approvals\nok\n' > "$L/
 bash "$LOCK" claim "$L" T9 >/dev/null || bad "setup: legacy claim failed"
 run "$L" T9 1 resume - "$TMP/ev.md"
 expect_rc "legacy requirements.md" 0
-[ "$(tail -2 "$L/requirements.md" | head -1)" = "## Run log" ] && ok "Run log section added" || bad "no Run log section: $(cat "$L/requirements.md")"
+[ "$(tail -3 "$L/requirements.md" | head -1)" = "## Run log" ] && tail -2 "$L/requirements.md" | head -1 | grep -q '| owner | claimed gen 1 | head - | thread T9$' \
+  && ok "Run log section added (the claim's line, then this one)" || bad "no Run log section: $(cat "$L/requirements.md")"
 
-# first claim: no run doc yet, the claim line starts run-state.md
+# first claim: no run doc yet, the claim's own line (intake-lock.sh logs it
+# through this script) starts run-state.md
 N="$TMP/pstack-intake"; mkdir -p "$N"
 bash "$LOCK" claim "$N" C1 >/dev/null || bad "setup: first claim failed"
-printf 'claimed gen 1\nthread t3://C1\n' > "$TMP/claim.md"
-run "$N" C2 1 owner - "$TMP/claim.md"
-expect_rc "first claim, wrong thread" 3
-[ ! -e "$N/run-state.md" ] && ok "hold failure created no run-state.md" || bad "hold failure created run-state.md"
-run "$N" C1 1 owner - "$TMP/claim.md"
-expect_rc "first claim log" 0
 [ "$(sed -n 1p "$N/run-state.md")" = "# pstack-intake run state" ] && [ "$(sed -n 3p "$N/run-state.md")" = "## Run log" ] \
   && ok "run-state.md created with a Run log" || bad "new run-state.md: $(cat "$N/run-state.md")"
-file_has "claim line logged" '| owner | claimed gen 1 | head - | thread t3://C1' "$N/run-state.md"
+file_has "claim line logged" '| owner | claimed gen 1 | head - | thread C1' "$N/run-state.md"
+cp "$N/run-state.md" "$TMP/before-n.md"
+run "$N" C2 1 owner - "$TMP/ev.md"
+expect_rc "first claim, wrong thread" 3
+cmp -s "$N/run-state.md" "$TMP/before-n.md" && ok "hold failure wrote nothing" || bad "hold failure changed run-state.md"
 bash "$LOCK" release "$N" C1 1 >/dev/null
 OUT="$(bash "$LOCK" claim "$N" C1 2>&1)"
 expect_line "next claim counts the logged one" '^intake-lock: claimed gen 2$'
