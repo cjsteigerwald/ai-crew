@@ -31,10 +31,11 @@
 #             the lock exists). On success writes `owner` with
 #             n = 1 + the highest `| owner | claimed gen <n> |` in the
 #             `## Run log` of <docdir>/run-state.md, or of requirements.md when
-#             run-state.md is missing (a legacy run doc), else 1, and prints
-#             `intake-lock: claimed gen <n>`. The caller appends the Run log
-#             line (`owner | claimed gen <n> | head <sha> | thread <link>`):
-#             it has the date, head and link, this script does not.
+#             run-state.md is missing (a legacy run doc), else 1. Still under
+#             the mutex it logs the claim with intake-log.sh (the file it reads,
+#             or a new run-state.md), `- <date time> | owner | claimed gen <n> |
+#             head - | thread <threadId>`, and prints `intake-lock: claimed gen
+#             <n>`. The caller logs no claim line.
 #             When the lock exists and its owner file names this thread and a
 #             valid generation: `intake-lock: held gen <n>` with that
 #             generation, whatever it is (the thread recovers its own lock),
@@ -42,7 +43,8 @@
 #             an owner file naming this thread with a missing or non-numeric
 #             generation (`gen unknown`), which only Stale lock recovers. A
 #             failure after the mkdir (the Run log cannot be read, the owner
-#             file cannot be written) removes the lock again and exits 1.
+#             file or the claim line cannot be written) removes the lock again
+#             and exits 1. `held gen` logs nothing: that claim is logged.
 # hold        exit 0 when `owner` names <threadId> and <gen>; else names the
 #             owner (or `no lock`), exit 3. Read-only: no mutex, no write.
 # release     only when hold passes: removes `owner`, then the lock directory
@@ -103,7 +105,9 @@ check_gen() { valid_gen "$1" || usage "gen must be a positive integer: '$1'"; }
 
 # --- mutex -------------------------------------------------------------------
 HAVE_MUTEX=0
+CLAIM_TEXT=""
 cleanup() {
+  [ -z "$CLAIM_TEXT" ] || rm -f "$CLAIM_TEXT"
   if [ "$HAVE_MUTEX" = 1 ]; then rm -f "$MUTEX/pid"; rmdir "$MUTEX" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
@@ -250,7 +254,7 @@ case "$CMD" in
       TMPF="$LOCK/.owner.$$"
       # abort_claim <msg> — undo the mkdir so a failed claim leaves no lock.
       abort_claim() {
-        rm -f "$TMPF"
+        rm -f "$TMPF" "$OWNER"
         rmdir "$LOCK" 2>/dev/null || die "$1; cannot remove $LOCK, it stays"
         die "$1; lock removed"
       }
@@ -258,6 +262,12 @@ case "$CMD" in
       valid_gen "$GEN" || abort_claim "bad generation from the Run log: '$GEN'"
       printf 'thread %s\ngeneration %s\n' "$THREAD" "$GEN" 2>/dev/null > "$TMPF" || abort_claim "cannot write $TMPF"
       mv "$TMPF" "$OWNER" 2>/dev/null || abort_claim "cannot write $OWNER"
+      # The claim line, through intake-log.sh (its hold passes: the owner file
+      # names this thread and gen), so next_gen and Attribution read one format.
+      CLAIM_TEXT="$(mktemp "${TMPDIR:-/tmp}/intake-claim.XXXXXX")" || abort_claim "cannot make the claim line's text file"
+      printf 'claimed gen %s\nthread %s\n' "$GEN" "$THREAD" > "$CLAIM_TEXT" || abort_claim "cannot write $CLAIM_TEXT"
+      LOG_OUT="$(bash "$(dirname "$0")/intake-log.sh" "$DOCDIR" "$THREAD" "$GEN" owner - "$CLAIM_TEXT" 2>&1)" \
+        || abort_claim "cannot log the claim: $LOG_OUT"
       echo "intake-lock: claimed gen $GEN"
       exit 0
     fi

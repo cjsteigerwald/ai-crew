@@ -19,8 +19,8 @@ permission), the call exits 1 at once with the reason. Never create, move or rem
 otherwise.
 
 - **Claim.** `<lock script> claim <docdir> <threadId>` creates `<lock>` atomically (`mkdir`,
-  never `-p`) and numbers the generation from the Run log's `owner | claimed gen <n>` lines.
-  On `claimed gen <n>`, log `<date time> | owner | claimed gen <n> | head <sha> | thread <link>`;
+  never `-p`), numbers the generation from the Run log's `owner | claimed gen <n>` lines and logs
+  `<date time> | owner | claimed gen <n> | head - | thread <threadId>` itself (never log it);
   `held gen <n>` means the `owner` file already names this thread and a valid generation, and
   `<n>` is that generation, whatever it is: the thread recovers its own lock and uses that `<n>`
   for **Hold**. A claim that fails after creating `<lock>` removes it again and exits 1. Exit 3
@@ -47,7 +47,7 @@ otherwise.
   After a release, no write follows it until the thread claims the lock again ("continue
   here", step 6, item 7, or Resume). The
   step 6 handoff (item 7) and every terminal stop (step 0, **Cancel** included) release, so
-  the next intake of the ticket claims without a **Stale lock** question; **Start over**, **Pausing**, a held Freshness stop (stages/validate.md) and an interrupted run's held stop (operations/resume.md) keep the lock.
+  the next intake of the ticket claims without a **Stale lock** question; **Start over**, **Pausing**, a held Freshness stop (stages/deliver.md) and an interrupted run's held stop (operations/resume.md) keep the lock.
 - **Stale lock.** Recovery is confirmed by a person; no thread takes a lock over on its own.
   When a claim still fails after the caller's retries, it printed the owner line: thread T
   and its generation, or `owner unknown`. Keep T's id and generation from that line; the move
@@ -75,7 +75,7 @@ otherwise.
 
 ## Another owner's task
 
-**Another owner's task.** close.md **Running**, validate.md Freshness, interruption.md **Cancel**, resume.md, SKILL.md's refused skip, **Stale lock** and **Takeover** apply this one rule to a recorded task.
+**Another owner's task.** deliver.md **Running**, deliver.md **Freshness rules**, interruption.md **Cancel**, resume.md, SKILL.md's refused skip, **Stale lock** and **Takeover** apply this one rule to a recorded task.
 **Attribution:** a recorded task belongs to the thread named on the nearest `owner | claimed gen <n>` line above its `dispatch` line in the Run log, by file position, never by timestamp; with no claim line above it, it belongs to another owner.
 A task attributed to another thread is another owner's task; so is a task of this thread whose `task_status` returned `task_not_found`, which this thread does not `task_status` again.
 This thread never `task_status`es or `task_cancel`s another owner's task.
@@ -87,13 +87,13 @@ An `in-thread` line (or an `agent (Agent lane)` line, judged like one) with no `
 For every other line, task ids come from the line itself; only a placeholder line whose task field says they are in the next line (`(id in next line)`, `(ids in next line)` or `pending-id (see next line)`) takes them from the following `started` or `not started` dispatch line, never from a later unrelated dispatch line; an id must match `node:delegated-task:<x>` exactly; such a line with no resolvable id is an incomplete inspection and live.
 When a delegate this thread dispatched did not start, this thread logs `<date time> | dispatch | step <n> <delegate> <scope> not started | head <sha> | tasks: none`; that line resolves its placeholder line to no task, and neither line is checked.
 **Coverage:** a task that a later completion line naming its id already covers is skipped.
-**Check:** read its child thread with `t3_thread_read` (`node:delegated-task:<x>` is thread `thread:delegated-task:<x>`) and apply only **Helper wait**'s stall test (stages/implement.md), never its remedy: another owner's task is never `task_cancel`ed or confirmed with `task_status`.
+**Check:** read its child thread with `t3_thread_read` (`node:delegated-task:<x>` is thread `thread:delegated-task:<x>`) and apply only **Helper wait**'s stall test (operations/worker.md), never its remedy: another owner's task is never `task_cancel`ed or confirmed with `task_status`.
 The check classifies each task and settles a stall as below; the calling rule acts on the other outcomes as it says.
 A stall is not live; the check settles it at once with `t3_thread_organize` (action `settle`, that `threadId`), except under **Stale lock**, which settles only on yes (its on-yes item 1).
 `thread_not_found` for a well-formed id is no run, not live.
 A latest run that is terminal, with no descendant run in progress and `pendingRequestCount` 0, is completed, not live.
 Anything else (a run in progress, a descendant run in progress, `pendingRequestCount` above 0, any other read error or an incomplete inspection) is live: it is never cancelled or interrupted, and only its owner thread may cancel it.
-The calling rule keeps, blocks or names a live task, reports its link, and re-checks it as that rule says: close.md **Running** after the **Helper wait** interval; Freshness at the next Resume (resume.md item 1); resume.md's interrupted-run rule at the next Resume; SKILL.md's refused skip names it in the stop report (Resume restarts at that stage); **Stale lock** at its next try; **Takeover** at the next drain check of the old thread; **Cancel** names it and does not re-check.
+The calling rule keeps, blocks or names a live task, reports its link, and re-checks it as that rule says: deliver.md **Running** after the **Helper wait** interval; Freshness at the next Resume (resume.md item 1); resume.md's interrupted-run rule at the next Resume; SKILL.md's refused skip names it in the stop report (Resume restarts at that stage); **Stale lock** at its next try; **Takeover** at the next drain check of the old thread; **Cancel** names it and does not re-check.
 **Completion line:** each not-live outcome is logged under **Hold** as `<date time> | step <n> | <task id> covered: <settled stall | thread not found | completed> | head <sha> |`, where `<n>` is the step of the Run log's last `step <n>` line.
 A `settled stall` line is logged only after the settle returns without error; when the settle fails, the stall stays not live but uncovered, and the next check reads it again.
 
@@ -115,11 +115,14 @@ lock** before it writes anything.
 
 Once the claim succeeds, log `resume | takeover from <old link> gen <n> | head <sha> |`, `<n>`
 the generation this thread just claimed, when another thread held the run before, and remove
-that thread's line from `<handoffs_dir>/active-coordinators.md` (step 0 registered this one); after a pending-handoff
-takeover, mark it `forwarding to <this thread's link>` instead, and remove it at close-out. After a pending-handoff
-takeover, run the gap check in `dev-workflow:coordinate-threads` "Resuming" step 5 before any other
-action: the old thread already re-pointed the helpers `handoff.md` lists (step 6),
-so re-send "Coordinator moved" only to a helper whose re-point the Run log, `handoff.md` or the
-old thread shows failed or never went out. Record helper ACKs and close out the old thread as
-"Resuming" step 5 says, ticking the `new:` lines of the `handoff.md` checklist as each completes.
-For the old thread's `delegate_task` children, apply **Another owner's task** instead of that step's `task_status` drain check. A child that rule finds live keeps the old thread undrained: this thread never runs `t3-delete-thread` on the old thread while it has a live child, reports the child's link, and re-checks it at the next drain check.
+that thread's line from `<handoffs_dir>/active-coordinators.md` (step 0 registered this one).
+
+**Successor bootstrap** (AC-59): a thread whose launch prompt has a `predecessor-thread:` line
+runs the ordered protocol instead of a pending-handoff takeover: a coordinator successor
+S1-S5 ([coordinator.md](coordinator.md) **Coordinator handoff**), a worker successor WS1-WS3
+(the worker handoff). The predecessor writes nothing after its release: it does not rewrite
+`Current` and sends no wakes. The successor publishes `Current` (coordinator) or `MOVED: now`
+(worker) after its claim; nothing is forwarded or re-pointed, and workers find the coordinator
+by reading `Current` before each send. Before the delete, the successor runs only the calls the
+lineage gate allows (thread reads and waits, settle, the delete tool from
+`intake-config.sh delete-tool`). For the old thread's `delegate_task` children, apply **Another owner's task** instead of a `task_status` drain check before that delete. A child that rule finds live keeps the old thread undrained: this thread never runs `t3-delete-thread` on the old thread while it has a live child, reports the child's link, and re-checks it at the next drain check.

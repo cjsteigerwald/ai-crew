@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for dev-workflow/scripts/intake-lock.sh: claim (fresh, after earlier
+# Tests for dev-workflow/scripts/intake-lock.sh: claim (fresh, its own Run log
+# line and the next claim after a release, a failed log write, after earlier
 # generations, legacy Run log in requirements.md, held by another thread,
 # missing owner file, re-claim by the holder), hold and release by the right
 # and wrong thread or generation, release then re-claim, a claim that fails
@@ -52,6 +53,38 @@ run claim "$D" thread-a
 expect "claim fresh dir is gen 1" 0 '^intake-lock: claimed gen 1$'
 if [ "$(cat "$D/owner.lock/owner")" = "$(printf 'thread thread-a\ngeneration 1')" ]; then ok "claim writes owner file"
 else bad "claim owner file: $(cat "$D/owner.lock/owner" 2>&1)"; fi
+
+# claim logs its own Run log line, so a worker handoff (A releases as at W4,
+# B claims as at WS2) numbers B g+1 with no Run log write by either caller.
+new_dir claim-logs
+run claim "$D" thread-a
+expect "claim-logs: A claims gen 1" 0 '^intake-lock: claimed gen 1$'
+claim_lines() { grep -E '^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} \| owner \| claimed gen '"$1"' \| head - \| thread '"$2"'$' "$D/run-state.md" | wc -l | tr -d ' '; }
+[ "$(claim_lines 1 thread-a)" = 1 ] && [ "$(grep -c '| owner | claimed gen' "$D/run-state.md")" = 1 ] \
+  && ok "claim-logs: one claimed gen 1 line naming A" || bad "claim-logs: run-state.md: $(cat "$D/run-state.md" 2>&1)"
+run claim "$D" thread-a
+expect "claim-logs: A's re-claim is held" 0 '^intake-lock: held gen 1$'
+[ "$(grep -c '| owner | claimed gen' "$D/run-state.md")" = 1 ] && ok "claim-logs: held gen logs nothing" || bad "claim-logs: held gen logged: $(cat "$D/run-state.md")"
+run release "$D" thread-a 1
+expect "claim-logs: A releases" 0 '^intake-lock: released gen 1$'
+run claim "$D" thread-b
+expect "claim-logs: B claims gen 2" 0 '^intake-lock: claimed gen 2$'
+[ "$(sed -n 2p "$D/owner.lock/owner")" = "generation 2" ] && ok "claim-logs: owner file generation 2" || bad "claim-logs: owner file: $(cat "$D/owner.lock/owner")"
+[ "$(claim_lines 2 thread-b)" = 1 ] && ok "claim-logs: one claimed gen 2 line naming B" || bad "claim-logs: run-state.md: $(cat "$D/run-state.md")"
+
+# A claim whose Run log line cannot be written leaves no lock and no line:
+# a stand-in mktemp fails for intake-log.sh's temp file only.
+new_dir claim-log-fails
+mkdir -p "$TMP/mktemp-fail"
+{ echo '#!/usr/bin/env bash'
+  echo 'case "$1" in *intake-claim*) exec '"\"$(command -v mktemp)\""' "$@" ;; esac'
+  echo 'exit 1'; } > "$TMP/mktemp-fail/mktemp"
+chmod +x "$TMP/mktemp-fail/mktemp"
+OUT="$(PATH="$TMP/mktemp-fail:$PATH" bash "$SCRIPT" claim "$D" thread-a 2>&1)"; RC=$?
+expect "claim-log-fails: exit 1" 1 '^intake-lock: error: cannot log the claim'
+[ ! -e "$D/owner.lock" ] && [ ! -e "$D/run-state.md" ] && ok "claim-log-fails: no lock, no Run log" || bad "claim-log-fails left: $(ls -A "$D")"
+run claim "$D" thread-a
+expect "claim-log-fails: the next claim is gen 1" 0 '^intake-lock: claimed gen 1$'
 
 new_dir prior
 run_log "$D/run-state.md" \
@@ -196,20 +229,22 @@ export INTAKE_LOCK_TS=20261204T100000Z; run move-stale "$D" thread-a 1; unset IN
 expect "move-stale names the destination" 0 "^intake-lock: moved to $D/owner.lock.stale-1-20261204T100000Z$"
 [ ! -e "$D/owner.lock" ] && [ -f "$D/owner.lock.stale-1-20261204T100000Z/owner" ] && ok "move-stale moved the lock" || bad "move-stale did not move the lock"
 run claim "$D" thread-b
-expect "claim after move-stale succeeds" 0 '^intake-lock: claimed gen 1$'
-mkdir "$D/owner.lock.stale-1-20261204T100000Z-2"
+expect "claim after move-stale is the next gen" 0 '^intake-lock: claimed gen 2$'
+[ "$(grep -c '| owner | claimed gen' "$D/run-state.md")" -eq 2 ] && ok "move-stale then claim logs one claim line" || bad "claim lines after move-stale: $(cat "$D/run-state.md")"
+mkdir "$D/owner.lock.stale-2-20261204T100000Z" "$D/owner.lock.stale-2-20261204T100000Z-2"
 run move-stale "$D" thread-a 1
-expect "move-stale refuses an owner other than the expected one" 3 '^intake-lock: owner thread thread-b gen 1$'
+expect "move-stale refuses an owner other than the expected one" 3 '^intake-lock: owner thread thread-b gen 2$'
 printf '%s\n' "$OUT" | grep -q '^intake-lock: not moved: expected owner thread-a gen 1$' && ok "refusal names the expected owner" || bad "refusal line missing: $OUT"
 [ "$(sed -n 1p "$D/owner.lock/owner")" = "thread thread-b" ] && ok "refused move-stale leaves the lock" || bad "refused move-stale changed the lock"
-run move-stale "$D" thread-b 2
-expect "move-stale refuses the right thread at another gen" 3 '^intake-lock: owner thread thread-b gen 1$'
+run move-stale "$D" thread-b 1
+expect "move-stale refuses the right thread at another gen" 3 '^intake-lock: owner thread thread-b gen 2$'
 run move-stale "$D" unknown unknown
-expect "move-stale unknown refuses a lock with an owner file" 3 '^intake-lock: owner thread thread-b gen 1$'
+expect "move-stale unknown refuses a lock with an owner file" 3 '^intake-lock: owner thread thread-b gen 2$'
 [ -f "$D/owner.lock/owner" ] && ok "unknown refusal leaves the lock" || bad "unknown refusal moved the lock"
-export INTAKE_LOCK_TS=20261204T100000Z; run move-stale "$D" thread-b 1; unset INTAKE_LOCK_TS
-expect "move-stale skips existing destinations" 0 "^intake-lock: moved to $D/owner.lock.stale-1-20261204T100000Z-3$"
-if [ -z "$(ls -A "$D/owner.lock.stale-1-20261204T100000Z-2")" ] && [ "$(sed -n 1p "$D/owner.lock.stale-1-20261204T100000Z/owner")" = "thread thread-a" ]; then
+export INTAKE_LOCK_TS=20261204T100000Z; run move-stale "$D" thread-b 2; unset INTAKE_LOCK_TS
+expect "move-stale skips existing destinations" 0 "^intake-lock: moved to $D/owner.lock.stale-2-20261204T100000Z-3$"
+if [ -z "$(ls -A "$D/owner.lock.stale-2-20261204T100000Z")" ] && [ -z "$(ls -A "$D/owner.lock.stale-2-20261204T100000Z-2")" ] \
+  && [ "$(sed -n 1p "$D/owner.lock.stale-1-20261204T100000Z/owner")" = "thread thread-a" ]; then
   ok "move-stale never overwrites or nests into an existing path"
 else bad "existing stale dirs were changed"; fi
 
@@ -348,12 +383,13 @@ if [ "$(id -u)" -eq 0 ]; then
 else
   new_dir readonly
   run claim "$D" thread-a
+  before="$(ls -A "$D")"
   chmod 555 "$D"
   export INTAKE_LOCK_MUTEX_TRIES=3; run hold "$D" thread-a 1; unset INTAKE_LOCK_MUTEX_TRIES
   expect "hold passes on a read-only doc dir" 0 '^intake-lock: held gen 1$'
   run hold "$D" thread-b 1
   expect "hold on a read-only doc dir still names another owner" 3 '^intake-lock: owner thread thread-a gen 1$'
-  [ "$(ls -A "$D")" = owner.lock ] && ok "hold writes nothing under the doc dir" || bad "hold wrote: $(ls -A "$D")"
+  [ "$(ls -A "$D")" = "$before" ] && ok "hold writes nothing under the doc dir" || bad "hold wrote: $(ls -A "$D")"
   chmod 755 "$D"
   new_dir readonly-claim
   chmod 555 "$D"

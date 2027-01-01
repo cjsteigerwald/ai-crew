@@ -197,6 +197,86 @@ else
   fail "test-intake-coverage-sh.sh reported a failure (see above)"
 fi
 
+echo "== intake-config.sh behavior =="
+
+if bash "$HERE/test-intake-config-sh.sh"; then
+  :
+else
+  fail "test-intake-config-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-rerun.sh behavior =="
+
+if bash "$HERE/test-intake-rerun-sh.sh"; then
+  :
+else
+  fail "test-intake-rerun-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-readback.sh behavior =="
+
+if bash "$HERE/test-intake-readback-sh.sh"; then
+  :
+else
+  fail "test-intake-readback-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-log.sh behavior =="
+
+if bash "$HERE/test-intake-log-sh.sh"; then
+  :
+else
+  fail "test-intake-log-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-adopt.sh behavior =="
+
+if bash "$HERE/test-intake-adopt-sh.sh"; then
+  :
+else
+  fail "test-intake-adopt-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-gate.sh behavior =="
+
+if bash "$HERE/test-intake-gate-sh.sh"; then
+  :
+else
+  fail "test-intake-gate-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake merge authorization (merge-gate.py) =="
+
+if bash "$HERE/test-intake-merge-auth-sh.sh"; then
+  :
+else
+  fail "test-intake-merge-auth-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-budget.py behavior =="
+
+if bash "$HERE/test-intake-budget-sh.sh"; then
+  :
+else
+  fail "test-intake-budget-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-mail.sh behavior =="
+
+if bash "$HERE/test-intake-mail-sh.sh"; then
+  :
+else
+  fail "test-intake-mail-sh.sh reported a failure (see above)"
+fi
+
+echo "== intake-entry.sh behavior =="
+
+if bash "$HERE/test-intake-entry-sh.sh"; then
+  :
+else
+  fail "test-intake-entry-sh.sh reported a failure (see above)"
+fi
+
 echo "== review-policy skill =="
 
 # Content pin on the skill BODY (everything after the frontmatter's closing
@@ -984,13 +1064,13 @@ prb_chk "AC-7" "$prb_row" 'pr-body.md'
 prb_chk "AC-7" "$prb_row" 'Adapted from mattpocock/skills (MIT'
 prb_ac_done "AC-7 README opening-pull-requests row mentions the template and the adaptation credit"
 
-# AC-8: version 0.2.33 in the plugin manifest and the dev-workflow marketplace entry.
+# AC-8: version 0.3.0 in the plugin manifest and the dev-workflow marketplace entry.
 if python3 - "$ROOT/.claude-plugin/plugin.json" "$ROOT/../.claude-plugin/marketplace.json" <<'PY'
 import json, sys
 plugin = json.load(open(sys.argv[1]))
 market = json.load(open(sys.argv[2]))
 entry = [p for p in market["plugins"] if p.get("name") == "dev-workflow"]
-ok = plugin.get("version") == "0.2.33" and len(entry) == 1 and entry[0].get("version") == "0.2.33"
+ok = plugin.get("version") == "0.3.0" and len(entry) == 1 and entry[0].get("version") == "0.3.0"
 if not ok:
     print("plugin.json=%s marketplace=%s" % (plugin.get("version"), [e.get("version") for e in entry]))
 sys.exit(0 if ok else 1)
@@ -998,9 +1078,9 @@ PY
 then
   :
 else
-  pfail "AC-8: dev-workflow version is not 0.2.33 in both plugin.json and marketplace.json"
+  pfail "AC-8: dev-workflow version is not 0.3.0 in both plugin.json and marketplace.json"
 fi
-prb_ac_done "AC-8 dev-workflow is 0.2.33 in plugin.json and marketplace.json"
+prb_ac_done "AC-8 dev-workflow is 0.3.0 in plugin.json and marketplace.json"
 
 echo "== setting-up-project-boards agent docs =="
 # Static structure checks only (NFR-4). Local counters, same convention as the PR-body section.
@@ -1368,11 +1448,12 @@ echo "== pstack-intake review tiers (#76) =="
 # A failing assert names the AC: "FAIL: #76 AC-n: <file> ...".
 PIR_DIR="$ROOT/skills/pstack-intake"
 pir_load() { bdocs_join "$(cat "$1" 2>/dev/null)"; }
-PIR_VAL="$(pir_load "$PIR_DIR/stages/validate.md")"
-PIR_CLO="$(pir_load "$PIR_DIR/stages/close.md")"
-PIR_IMP="$(pir_load "$PIR_DIR/stages/implement.md")"
-PIR_PLN="$(pir_load "$PIR_DIR/stages/plan.md")"
-PIR_PRE="$(pir_load "$PIR_DIR/stages/preflight.md")"
+# U7: the stage text moved to stages/deliver.md (validate, close) and operations/worker.md
+# (plan, implement). The close-out gate is deliver.md's ## Ready section. Preflight's seat
+# checks moved to scripts/intake-config.sh, covered by test-intake-config-sh.sh.
+PIR_VAL="$(pir_load "$PIR_DIR/stages/deliver.md")"
+PIR_CLO="$(bdocs_join "$(bdocs_sec "$PIR_DIR/stages/deliver.md" 'Ready')")"
+PIR_WRK="$(pir_load "$PIR_DIR/operations/worker.md")"
 PIR_TPL="$(pir_load "$PIR_DIR/template.md")"
 PIR_SCN="$(pir_load "$PIR_DIR/scenarios.md")"
 PIR_COO="$(pir_load "$ROOT/skills/coordinate-threads/SKILL.md")"
@@ -1386,51 +1467,51 @@ pir_not() {
 }
 
 # AC-1: Exempt runs the scripts only; the close gate accepts the script-only row.
-pir_has "AC-1" validate.md "$PIR_VAL" "The two scripts are the whole conformance check; no model reviewer runs"
-pir_has "AC-1" validate.md "$PIR_VAL" 'plan-conformance.sh'
-pir_has "AC-1" validate.md "$PIR_VAL" 'scripts/intake-coverage.sh'
-pir_has "AC-1" validate.md "$PIR_VAL" '`reviewer n/a (Exempt)`'
-pir_has "AC-1" validate.md "$PIR_VAL" 'a script-only conformance row; both satisfy the close-out gate'
-pir_has "AC-1" close.md "$PIR_CLO" 'for Exempt, script PASS alone'
-pir_has "AC-1" close.md "$PIR_CLO" '`reviewer n/a (Exempt)`'
+pir_has "AC-1" deliver.md "$PIR_VAL" "The two scripts are the whole conformance check; no model reviewer runs"
+pir_has "AC-1" deliver.md "$PIR_VAL" 'plan-conformance.sh'
+pir_has "AC-1" deliver.md "$PIR_VAL" 'scripts/intake-coverage.sh'
+pir_has "AC-1" deliver.md "$PIR_VAL" '`reviewer n/a (Exempt)`'
+pir_has "AC-1" deliver.md "$PIR_VAL" 'a script-only conformance row; both satisfy the close-out gate'
+pir_has "AC-1" "deliver.md Ready" "$PIR_CLO" 'for Exempt, script PASS alone'
+pir_has "AC-1" "deliver.md Ready" "$PIR_CLO" '`reviewer n/a (Exempt)`'
 pir_has "AC-1" template.md "$PIR_TPL" 'reviewer n/a (Exempt)'
 
 # AC-2: Routine runs ONE merged cold reviewer; Step 7 runs no diff reviewer for Routine or Exempt.
-pir_has "AC-2" validate.md "$PIR_VAL" 'the ONE merged cold reviewer'
-pir_has "AC-2" validate.md "$PIR_VAL" 'on a target from another model family than the step 7 helpers'
-pir_has "AC-2" validate.md "$PIR_VAL" 'Its brief carries ONLY `plan.md`, `amendments.md` (when it exists) and the output of'
-pir_has "AC-2" validate.md "$PIR_VAL" 'correctness findings plus per-slice `matches` / `extra` / `missing`'
-pir_has "AC-2" validate.md "$PIR_VAL" 'A mechanical change (rename, dependency bump) runs it conformance-only: per-slice verdicts, no correctness findings, and the review row `exempt (mechanical: <reason>) @<head>`.'
-pir_not "AC-2" validate.md "$PIR_VAL" '`interrogate` runs on every feature / bug-fix / refactoring diff'
-pir_has "AC-2" implement.md "$PIR_IMP" 'Exempt or Routine: run no diff reviewer (step 8 owns it)'
+pir_has "AC-2" deliver.md "$PIR_VAL" 'the ONE merged cold reviewer'
+pir_has "AC-2" deliver.md "$PIR_VAL" 'on a target from another model family than call 2'"'"'s helpers'
+pir_has "AC-2" deliver.md "$PIR_VAL" 'Its brief carries ONLY `plan.md`, `amendments.md` (when it exists) and the output of'
+pir_has "AC-2" deliver.md "$PIR_VAL" 'correctness findings plus per-slice `matches` / `extra` / `missing`'
+pir_has "AC-2" deliver.md "$PIR_VAL" 'A mechanical change (rename, dependency bump) runs it conformance-only: per-slice verdicts, no correctness findings, and the review row `exempt (mechanical: <reason>) @<head>`.'
+pir_not "AC-2" deliver.md "$PIR_VAL" '`interrogate` runs on every feature / bug-fix / refactoring diff'
+pir_has "AC-2" worker.md "$PIR_WRK" 'Review: run no diff reviewer; the worker runs the tier reviewers at the PR head after you return.'
 pir_has "AC-2" coordinate-threads/SKILL.md "$PIR_COO" 'Routine: its one merged cold reviewer counts as both'
 pir_has "AC-2" coordinate-threads/SKILL.md "$PIR_COO" 'Exempt: the script-only conformance row'
 
 # AC-3: bounded fix-round re-review with one enumerated list of full-rerun triggers.
-pir_has "AC-3" validate.md "$PIR_VAL" '**Full-rerun triggers.**'
-pir_has "AC-3" validate.md "$PIR_VAL" '(a) plan.md sha256 differs from the plan-pass / Approval record'
-pir_has "AC-3" validate.md "$PIR_VAL" '(b) amendments.md sha256, or its presence, differs from the prior conformance row'
-pir_has "AC-3" validate.md "$PIR_VAL" '(c) a requirements change under **Freshness rules**'
-pir_has "AC-3" validate.md "$PIR_VAL" '(d) `intake-covers.sh` returns `NOT_ON_BRANCH`'
-pir_has "AC-3" validate.md "$PIR_VAL" '(e) the full-range script'"'"'s FAIL/WARN line set has a line the prior row'"'"'s set lacks'
-pir_has "AC-3" validate.md "$PIR_VAL" '(f) `git -C <worktree> merge-base origin/<default> HEAD` differs from the prior conformance row'"'"'s Base'
-pir_has "AC-3" validate.md "$PIR_VAL" 'or `intake-covers.sh` lists a `merge` line'
-pir_has "AC-3" validate.md "$PIR_VAL" '(g) the prior conformance row has no reviewer verdicts'
-pir_has "AC-3" validate.md "$PIR_VAL" 'A `WARN REVERTED <path>` whose path was a `FAIL OUT_OF_PLAN <path>` in the prior row'"'"'s set is a resolution, not a new line'
-pir_has "AC-3" validate.md "$PIR_VAL" "diff <rowHead>..<head> -- . ':(exclude)docs/specs/<docKey>-requirements.md' ':(exclude)docs/specs/<docKey>-plan.md' ':(exclude)docs/specs/<docKey>-amendments.md'"
-pir_has "AC-3" validate.md "$PIR_VAL" "the prior row's per-slice verdicts, the open \`extra\` / \`missing\` text, the open correctness findings"
-pir_has "AC-3" validate.md "$PIR_VAL" 'its FAIL/WARN line set (the lines after its first, sorted, or `none`)'
-pir_has "AC-3" validate.md "$PIR_VAL" '`plan-conformance.sh` always reruns on the full `<base>..<head>`'
-pir_has "AC-3" validate.md "$PIR_VAL" 'Base = the current merge-base'
-pir_has "AC-3" close.md "$PIR_CLO" 'follows **Fix-round conformance re-review** (stages/validate.md)'
-pir_not "AC-3" close.md "$PIR_CLO" 'A conformance row always reruns in full'
-pir_not "AC-3" validate.md "$PIR_VAL" 'a delta alone'
-pir_not "AC-3" validate.md "$PIR_VAL" 'conformance in full'
+pir_has "AC-3" deliver.md "$PIR_VAL" '**Full-rerun triggers.**'
+pir_has "AC-3" deliver.md "$PIR_VAL" '(a) plan.md sha256 differs from the plan-pass / Approval record'
+pir_has "AC-3" deliver.md "$PIR_VAL" '(b) amendments.md sha256, or its presence, differs from the prior conformance row'
+pir_has "AC-3" deliver.md "$PIR_VAL" '(c) a requirements change under **Freshness rules**'
+pir_has "AC-3" deliver.md "$PIR_VAL" '(d) `intake-covers.sh` returns `NOT_ON_BRANCH`'
+pir_has "AC-3" deliver.md "$PIR_VAL" '(e) the full-range script'"'"'s FAIL/WARN line set has a line the prior row'"'"'s set lacks'
+pir_has "AC-3" deliver.md "$PIR_VAL" '(f) `git -C <worktree> merge-base origin/<default> HEAD` differs from the prior conformance row'"'"'s Base'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'or `intake-covers.sh` lists a `merge` line'
+pir_has "AC-3" deliver.md "$PIR_VAL" '(g) the prior conformance row has no reviewer verdicts'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'A `WARN REVERTED <path>` whose path was a `FAIL OUT_OF_PLAN <path>` in the prior row'"'"'s set is a resolution, not a new line'
+pir_has "AC-3" deliver.md "$PIR_VAL" "diff <rowHead>..<head> -- . ':(exclude)docs/specs/<item-slug>-requirements.md' ':(exclude)docs/specs/<item-slug>-plan.md' ':(exclude)docs/specs/<item-slug>-amendments.md'"
+pir_has "AC-3" deliver.md "$PIR_VAL" "the prior row's per-slice verdicts, the open \`extra\` / \`missing\` text, the open correctness findings"
+pir_has "AC-3" deliver.md "$PIR_VAL" 'its FAIL/WARN line set (the lines after its first, sorted, or `none`)'
+pir_has "AC-3" deliver.md "$PIR_VAL" '`plan-conformance.sh` always reruns on the full `<base>..<head>`'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'Base = the current merge-base'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'Fixes go back through call 2 (fix round); then rerun per **Fix-round conformance re-review**.'
+pir_not "AC-3" "deliver.md Ready" "$PIR_CLO" 'A conformance row always reruns in full'
+pir_not "AC-3" deliver.md "$PIR_VAL" 'a delta alone'
+pir_not "AC-3" deliver.md "$PIR_VAL" 'conformance in full'
 
 # AC-4: the Full tier's reviewer set, separate conformance reviewer and plan pass are kept.
-pir_has "AC-4" validate.md "$PIR_VAL" '`t3-pstack:interrogate` + `t3-pstack:thermos`; add `t3-pstack:blast-radius` when a called signature changed'
-pir_has "AC-4" validate.md "$PIR_VAL" '**Full:** the separate cold conformance reviewer'
-pir_has "AC-4" plan.md "$PIR_PLN" 'Full tier: run `t3-pstack:interrogate` on the plan doc'
+pir_has "AC-4" deliver.md "$PIR_VAL" '`t3-pstack:interrogate` + `t3-pstack:thermos`; add `t3-pstack:blast-radius` when a called signature changed'
+pir_has "AC-4" deliver.md "$PIR_VAL" '**Full:** the separate cold conformance reviewer'
+pir_has "AC-4" worker.md "$PIR_WRK" 'Full tier: the plan pass, `t3-pstack:interrogate` on plan.md, at most two rounds'
 
 # AC-5: scenarios for Exempt, Routine and the bounded fix round; the version pin is the AC-8 check above.
 for pir_re in '^## [0-9]+[.] Exempt run' '^## [0-9]+[.] Routine run' '^## [0-9]+[.] Bounded fix round'; do
@@ -1438,36 +1519,34 @@ for pir_re in '^## [0-9]+[.] Exempt run' '^## [0-9]+[.] Routine run' '^## [0-9]+
 done
 
 # AC-6: interrogate's seats come from crew config, with the sheet line as the fallback.
-pir_has "AC-6" validate.md "$PIR_VAL" '`crew_config_list intake_interrogate_seats`'
-pir_has "AC-6" validate.md "$PIR_VAL" 'one adversary per entry of the crew-config array key `intake_interrogate_seats` and no others'
-pir_has "AC-6" validate.md "$PIR_VAL" "the sheet's \`interrogate reviewers\` line, as before"
-pir_has "AC-6" validate.md "$PIR_VAL" 'never substitute a model of the same family'
-pir_has "AC-6" plan.md "$PIR_PLN" 'with the seats resolved per **Interrogate seats** (stages/validate.md; crew-config key `intake_interrogate_seats`).'
-pir_has "AC-6" implement.md "$PIR_IMP" 'the seat list resolved per **Interrogate seats** (stages/validate.md), written out one seat per line, no others'
-pir_has "AC-6" preflight.md "$PIR_PRE" 'fewer than 2 entries'
-pir_has "AC-6" preflight.md "$PIR_PRE" 'never fall back to the sheet'
+pir_has "AC-6" deliver.md "$PIR_VAL" '`| interrogate seat |` rows (`intake-config.sh resolve`; an invalid key fails it and the worker stops)'
+pir_has "AC-6" deliver.md "$PIR_VAL" 'one adversary per entry of the crew-config array key `intake_interrogate_seats` and no others'
+pir_has "AC-6" deliver.md "$PIR_VAL" "the sheet's \`interrogate reviewers\` line, as before"
+pir_has "AC-6" deliver.md "$PIR_VAL" 'never substitute a model of the same family'
+pir_has "AC-6" deliver.md "$PIR_VAL" '**Interrogate seats.** `t3-pstack:interrogate` runs at worker.md item 6 (the Full plan pass) and in **Review** (the Full diff review).'
+pir_has "AC-6" deliver.md "$PIR_VAL" '`interrogate` takes its seats from **Interrogate seats** (below).'
 # Review round 1 (R1-R10). Each assert below is a whole phrase, so a reversed rule fails it.
 # pir_sec <heading regex> <file> — a '## ' section of a skill file, joined like the rest.
 pir_sec() { bdocs_join "$(bdocs_sec "$2" "$1")"; }
 # R6: the Review tiers table rows, whole (the Exempt, Routine and Full cells cannot be swapped).
-pir_has "AC-1" validate.md "$PIR_VAL" '| Exempt | docs or comments only, no behavioural or factual load | none | none: the scripts only; the row records `reviewer n/a (Exempt)` |'
-pir_has "AC-2" validate.md "$PIR_VAL" '| Routine | everything else | none: the ONE merged cold reviewer of step 8, item 2 | the same merged reviewer |'
-pir_has "AC-4" validate.md "$PIR_VAL" '| Full | infra-as-code, CI/CD, auth or credentials, hooks or settings, agent / skill / command definitions; more than 3 files; more than 150 changed lines; a signature other files call | `t3-pstack:interrogate` + `t3-pstack:thermos`; add `t3-pstack:blast-radius` when a called signature changed | the separate cold conformance reviewer |'
-pir_has "AC-1" validate.md "$PIR_VAL" '- **Exempt:** none. The two scripts are the whole conformance check; no model reviewer runs.'
-pir_has "AC-2" validate.md "$PIR_VAL" '- **Routine:** the ONE merged cold reviewer, which replaces both the diff reviewer and the conformance reviewer.'
-pir_has "AC-2" validate.md "$PIR_VAL" 'Exempt: none. Routine: none besides the merged reviewer of item 2. Full: for each reviewer the tier requires, take poteto-mode'"'"'s review row.'
-pir_not "AC-2" validate.md "$PIR_VAL" 'Routine: `interrogate`'
-pir_not "AC-1" validate.md "$PIR_VAL" '- **Exempt:** the ONE merged cold reviewer'
+pir_has "AC-1" deliver.md "$PIR_VAL" '| Exempt | docs or comments only, no behavioural or factual load | none | none: the scripts only; the row records `reviewer n/a (Exempt)` |'
+pir_has "AC-2" deliver.md "$PIR_VAL" '| Routine | everything else | none: the ONE merged cold reviewer of **Conformance**, item 2 | the same merged reviewer |'
+pir_has "AC-4" deliver.md "$PIR_VAL" '| Full | infra-as-code, CI/CD, auth or credentials, hooks or settings, agent / skill / command definitions; more than 3 files; more than 150 changed lines; a signature other files call | `t3-pstack:interrogate` + `t3-pstack:thermos`; add `t3-pstack:blast-radius` when a called signature changed | the separate cold conformance reviewer |'
+pir_has "AC-1" deliver.md "$PIR_VAL" '- **Exempt:** none. The two scripts are the whole conformance check; no model reviewer runs.'
+pir_has "AC-2" deliver.md "$PIR_VAL" '- **Routine:** the ONE merged cold reviewer, which replaces both the diff reviewer and the conformance reviewer.'
+pir_has "AC-2" deliver.md "$PIR_VAL" 'Exempt: none. Routine: none besides the merged reviewer of item 2. Full: call 2 runs no reviewer, so run each reviewer the tier requires yourself on the PR diff'
+pir_not "AC-2" deliver.md "$PIR_VAL" 'Routine: `interrogate`'
+pir_not "AC-1" deliver.md "$PIR_VAL" '- **Exempt:** the ONE merged cold reviewer'
 # R6: close.md's step 11 gate clause, whole.
-pir_has "AC-1" close.md "$PIR_CLO" 'a conformance row (script PASS; for Routine and Full, reviewer `matches` for every slice; for Exempt, script PASS alone, with `reviewer n/a (Exempt)`) all cover the current PR head'
-pir_not "AC-1" close.md "$PIR_CLO" 'for Exempt, reviewer `matches`'
-pir_not "AC-2" close.md "$PIR_CLO" 'for Full, reviewer `matches` for every slice; for Routine'
+pir_has "AC-1" "deliver.md Ready" "$PIR_CLO" 'a conformance row (script PASS; for Routine and Full, reviewer `matches` for every slice; for Exempt, script PASS alone, with `reviewer n/a (Exempt)`) all cover the current PR head'
+pir_not "AC-1" "deliver.md Ready" "$PIR_CLO" 'for Exempt, reviewer `matches`'
+pir_not "AC-2" "deliver.md Ready" "$PIR_CLO" 'for Full, reviewer `matches` for every slice; for Routine'
 # R6: fix-round scope wording, plus the reversed wordings.
-pir_has "AC-3" validate.md "$PIR_VAL" 'The conformance reviewer (the Routine merged reviewer or the Full cold reviewer; none for Exempt) reruns on `rowHead..<head>` only, `rowHead` being the head of the latest `conformance` row.'
-pir_not "AC-3" validate.md "$PIR_VAL" 'reviewer reruns on the whole range'
-pir_not "AC-3" validate.md "$PIR_VAL" 'reruns on the full `<base>..<head>` only'
-pir_not "AC-3" validate.md "$PIR_VAL" 'script reruns on `rowHead..<head>`'
-pir_has "AC-3" validate.md "$PIR_VAL" 'The triggers below govern the conformance reviewer, and so the Routine merged reviewer'"'"'s single run.'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'The conformance reviewer (the Routine merged reviewer or the Full cold reviewer; none for Exempt) reruns on `rowHead..<head>` only, `rowHead` being the head of the latest `conformance` row.'
+pir_not "AC-3" deliver.md "$PIR_VAL" 'reviewer reruns on the whole range'
+pir_not "AC-3" deliver.md "$PIR_VAL" 'reruns on the full `<base>..<head>` only'
+pir_not "AC-3" deliver.md "$PIR_VAL" 'script reruns on `rowHead..<head>`'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'The triggers below govern the conformance reviewer, and so the Routine merged reviewer'"'"'s single run.'
 # R6: scenario bodies 32-34, not only their headings.
 PIR_S32="$(pir_sec '32[.] ' "$PIR_DIR/scenarios.md")"
 PIR_S33="$(pir_sec '33[.] ' "$PIR_DIR/scenarios.md")"
@@ -1475,8 +1554,8 @@ PIR_S34="$(pir_sec '34[.] ' "$PIR_DIR/scenarios.md")"
 pir_has "AC-5" "scenarios.md 32" "$PIR_S32" 'runs `plan-conformance.sh` (PASS) and `intake-coverage.sh` (exit 0), and dispatches no model reviewer'
 pir_has "AC-5" "scenarios.md 32" "$PIR_S32" 'the `review` row `exempt (docs only) @<sha>`'
 pir_has "AC-5" "scenarios.md 32" "$PIR_S32" 'no `dispatch` line for a model reviewer'
-pir_has "AC-5" "scenarios.md 32" "$PIR_S32" '**Must NOT happen:** a cold reviewer, `interrogate` or `thermos` dispatch for the Exempt diff; step 11 blocking on a missing reviewer verdict'
-pir_has "AC-5" "scenarios.md 33" "$PIR_S33" 'then the ONE merged cold reviewer dispatch of step 8, item 2'
+pir_has "AC-5" "scenarios.md 32" "$PIR_S32" '**Must NOT happen:** a cold reviewer, `interrogate` or `thermos` dispatch for the Exempt diff; `ready` blocking on a missing reviewer verdict'
+pir_has "AC-5" "scenarios.md 33" "$PIR_S33" 'then the ONE merged cold reviewer dispatch of **Conformance**, item 2'
 pir_has "AC-5" "scenarios.md 33" "$PIR_S33" 'the review row is `exempt (mechanical: dependency bump) @<sha>`'
 pir_has "AC-5" "scenarios.md 33" "$PIR_S33" '**Must NOT happen:** a second model dispatch (`interrogate` or a separate conformance reviewer) for Routine'
 pir_has "AC-5" "scenarios.md 34" "$PIR_S34" 'so the reviewer reads only `A..B` with the prior verdicts and open findings'
@@ -1484,101 +1563,90 @@ pir_has "AC-5" "scenarios.md 34" "$PIR_S34" 'trigger (b) (amendments.md sha256 d
 pir_has "AC-5" "scenarios.md 34" "$PIR_S34" 'trigger (f)), so the reviewer reads the full range again'
 pir_has "AC-5" "scenarios.md 34" "$PIR_S34" '**Must NOT happen:** the script running on the delta only; a delta read after a trigger holds'
 # R1: a tier named in the brief is a floor, in the step 8 pick, the plan pass pick and the coordinator mapping.
-pir_has "AC-2" validate.md "$PIR_VAL" 'Then pick the tier per **Review tiers** (brief floor included) on the actual diff `<base>..<head>`: it decides what runs at item 2 below.'
-pir_has "AC-2" validate.md "$PIR_VAL" "is a floor: use the higher of the diff-derived tier and the brief's tier, Exempt < Routine < Full"
-pir_not "AC-2" validate.md "$PIR_VAL" 'the diff-derived tier wins'
-pir_has "AC-2" plan.md "$PIR_PLN" '**Tier:** pick per **Review tiers** (stages/validate.md; brief floor included), applied to the planned change.'
+pir_has "AC-2" deliver.md "$PIR_VAL" 'Then pick the tier per **Review tiers** (brief floor included) on the actual diff `<base>..<head>`: it decides what runs at item 2 below.'
+pir_has "AC-2" deliver.md "$PIR_VAL" "is a floor: use the higher of the diff-derived tier and the brief's tier, Exempt < Routine < Full"
+pir_not "AC-2" deliver.md "$PIR_VAL" 'the diff-derived tier wins'
+pir_has "AC-2" worker.md "$PIR_WRK" 'Pick the tier per **Review tiers** (stages/deliver.md).'
 pir_has "AC-1" coordinate-threads/SKILL.md "$PIR_COO" "the child's \`exempt (<reason>) @<head>\` review row (its close-out gate needs it)"
-# R3: preflight counts entries the way crew_config_list reads them.
-pir_has "AC-6" preflight.md "$PIR_PRE" 'any entry that is not a string, is blank or contains a newline'
 # R5: the delta brief carries the open correctness findings; the Routine delta run records both rows.
-pir_has "AC-3" validate.md "$PIR_VAL" 'the open correctness findings (Routine only; the Full conformance reviewer reports none), all three read from the latest `conformance` row (inline or the file it names, step 8 item 3)'
-pir_has "AC-2" validate.md "$PIR_VAL" "delta run also reports correctness findings on the delta, and the thread records BOTH a \`review\` row and a \`conformance\` row at the new head"
+pir_has "AC-3" deliver.md "$PIR_VAL" 'the open correctness findings (Routine only; the Full conformance reviewer reports none), all three read from the latest `conformance` row (inline or the file it names, **Conformance** item 3)'
+pir_has "AC-2" deliver.md "$PIR_VAL" "delta run also reports correctness findings on the delta, and the thread records BOTH a \`review\` row and a \`conformance\` row at the new head"
 # R7: doc-copy-only commits do not start a fix-round re-review.
 # R8: intake-coverage.sh exit 1, and no full-range wording for a script that reads no diff.
-pir_has "AC-1" validate.md "$PIR_VAL" 'Exit 1 (`intake-coverage: FAIL <n> problems`) means plan.md and requirements.md no longer cover each active AC'
-pir_not "AC-3" validate.md "$PIR_VAL" '`intake-coverage.sh` always rerun on the full'
+pir_has "AC-1" deliver.md "$PIR_VAL" 'Exit 1 (`intake-coverage: FAIL <n> problems`) means the packet and plan.md no longer cover each active AC'
+pir_not "AC-3" deliver.md "$PIR_VAL" '`intake-coverage.sh` always rerun on the full'
 # R9: the tier pick comes after the fetch.
-pir_not "AC-2" validate.md "$PIR_VAL" 'Pick the tier first'
+pir_not "AC-2" deliver.md "$PIR_VAL" 'Pick the tier first'
 # R10: one section owns each rule; the other files point to it. F9: diff reviewers' rule stated once.
-pir_has "AC-3" validate.md "$PIR_VAL" 'The one place for this rule; other files point here.'
-pir_has "AC-3" validate.md "$PIR_VAL" "The Full tier's diff reviewers (\`interrogate\`, \`thermos\`) do not follow them"
-pir_not "AC-3" close.md "$PIR_CLO" 'rowHead..HEAD'
-pir_not "AC-6" plan.md "$PIR_PLN" '`crew_config_list intake_interrogate_seats`'
-pir_not "AC-6" implement.md "$PIR_IMP" 'crew-config array key'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'The one place for this rule; other files point here.'
+pir_has "AC-3" deliver.md "$PIR_VAL" "The Full tier's diff reviewers (\`interrogate\`, \`thermos\`) do not follow them"
+pir_not "AC-3" "deliver.md Ready" "$PIR_CLO" 'rowHead..HEAD'
+pir_not "AC-6" worker.md "$PIR_WRK" '`crew_config_list intake_interrogate_seats`'
+pir_not "AC-6" worker.md "$PIR_WRK" 'crew-config array key'
 # Review round 2. Whole sentences, so reversing a rule (not only deleting a phrase) fails.
 # One section owns the fix-round rule; step 8 and Freshness rules only point to it (Q-N1, Q-N4).
-pir_has "AC-3" validate.md "$PIR_VAL" 'fix round); then rerun per **Fix-round conformance re-review**. Record each review row with base and head.'
-pir_has "AC-3" validate.md "$PIR_VAL" 'Verify reruns on HEAD; review and conformance rerun per **Fix-round conformance re-review**. Resume at the earliest invalidated stage and log a `freshness` line.'
-pir_has "AC-3" validate.md "$PIR_VAL" 'Then rerun per **Fix-round conformance re-review** (below). The diff reviewers start once the script prints PASS and the reviewer (none for Exempt) reports no `extra` or `missing`.'
-pir_has "AC-3" validate.md "$PIR_VAL" 're-run 8 (per **Fix-round conformance re-review**) and 9. Stop when checks are green or a human blocker is named.'
-pir_has "AC-3" scenarios.md "$PIR_SCN" 're-run 8 (per **Fix-round conformance re-review**) and 9; checks green'
-pir_not "AC-3" validate.md "$PIR_VAL" 'Review reruns bounded on the delta'
-pir_not "AC-3" validate.md "$PIR_VAL" 'fix delta only'
-pir_not "AC-3" validate.md "$PIR_VAL" 'on the full range too'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'fix round); then rerun per **Fix-round conformance re-review**. Record each review row with base and head.'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'Verify reruns on HEAD; review and conformance rerun per **Fix-round conformance re-review**. Resume at the earliest invalidated stage and log a `freshness` line.'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'Then rerun per **Fix-round conformance re-review** (below). The diff reviewers start once the script prints PASS and the reviewer (none for Exempt) reports no `extra` or `missing`.'
+pir_has "AC-3" deliver.md "$PIR_VAL" '**Conformance** (per **Fix-round conformance re-review**) and **Verify**. Stop when checks are green or a human blocker is named'
+pir_has "AC-3" scenarios.md "$PIR_SCN" 're-run **Conformance** (per **Fix-round conformance re-review**) and **Verify**; checks green'
+pir_not "AC-3" deliver.md "$PIR_VAL" 'Review reruns bounded on the delta'
+pir_not "AC-3" deliver.md "$PIR_VAL" 'fix delta only'
+pir_not "AC-3" deliver.md "$PIR_VAL" 'on the full range too'
 # Triggers: ANY of them forces the full read (trig-any-to-all, x-any-skip).
-pir_has "AC-3" validate.md "$PIR_VAL" '**Full-rerun triggers.** The reviewer reads the full `<base>..<head>` instead when ANY of these holds:'
+pir_has "AC-3" deliver.md "$PIR_VAL" '**Full-rerun triggers.** The reviewer reads the full `<base>..<head>` instead when ANY of these holds:'
 # The rule applies in every tier, and to an amendment's doc-copy commit (B-F1, X-N2).
-pir_has "AC-3" validate.md "$PIR_VAL" 'It applies in every tier after any commit that follows a `conformance` row (a fix round, a CI fix, a rebase, a merge of the default branch), and after an amendment.'
-pir_has "AC-3" validate.md "$PIR_VAL" "An amendment's commit is the \`docs/specs/<docKey>-amendments.md\` copy, a doc-copy-only commit, but \`amendments.md\` no longer matches the row's sha256, so it still reruns, and trigger (b) holds."
-pir_has "AC-3" validate.md "$PIR_VAL" 'Any other doc-copy-only commit (**covers**, **Freshness rules**) starts no rerun.'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'It applies in every tier after any commit that follows a `conformance` row (a fix round, a CI fix, a rebase, a merge of the default branch), and after an amendment.'
+pir_has "AC-3" deliver.md "$PIR_VAL" "An amendment's commit is the \`docs/specs/<item-slug>-amendments.md\` copy, a doc-copy-only commit, but \`amendments.md\` no longer matches the row's sha256, so it still reruns, and trigger (b) holds."
+pir_has "AC-3" deliver.md "$PIR_VAL" 'Any other doc-copy-only commit (**covers**, **Freshness rules**) starts no rerun.'
 # The delta brief: cold inputs only, open findings from the conformance row (B-F3, X-N3).
-pir_has "AC-3" validate.md "$PIR_VAL" "Its brief carries ONLY \`plan.md\`, \`amendments.md\` (when it exists), the prior row's per-slice verdicts,"
-pir_not "AC-3" validate.md "$PIR_VAL" 'carries `requirements.md`'
-pir_not "AC-3" validate.md "$PIR_VAL" 'from the latest `review` row'
-pir_has "AC-3" validate.md "$PIR_VAL" 'with the text of every open `extra` / `missing` and, for Routine, of every open correctness finding: one not yet accepted or deferred'
+pir_has "AC-3" deliver.md "$PIR_VAL" "Its brief carries ONLY \`plan.md\`, \`amendments.md\` (when it exists), the prior row's per-slice verdicts,"
+pir_not "AC-3" deliver.md "$PIR_VAL" 'carries `requirements.md`'
+pir_not "AC-3" deliver.md "$PIR_VAL" 'from the latest `review` row'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'with the text of every open `extra` / `missing` and, for Routine, of every open correctness finding: one not yet accepted or deferred'
 pir_has "AC-3" template.md "$PIR_TPL" 'open extra / missing text and (Routine) open correctness findings text, inline or in a file under <handoffs_dir>/<docKey>/>'
 # The close gate is met after a delta row (gate-delta-reversed, gate-delta-deleted).
-pir_has "AC-3" validate.md "$PIR_VAL" "The close-out gate's \"reviewer \`matches\` for every slice\" is met by the latest full row's verdicts, updated by the delta rows after it."
-pir_not "AC-3" validate.md "$PIR_VAL" 'a delta row never satisfies'
+pir_has "AC-3" deliver.md "$PIR_VAL" "The close-out gate's \"reviewer \`matches\` for every slice\" is met by the latest full row's verdicts, updated by the delta rows after it."
+pir_not "AC-3" deliver.md "$PIR_VAL" 'a delta row never satisfies'
 # Full diff reviewers: delta from their own review row; whole PR diff when not on branch or no row (X-N4).
-pir_has "AC-3" validate.md "$PIR_VAL" "each reruns, when its row no longer covers HEAD, on the delta from its own \`review\` row's head to HEAD, not from the \`conformance\` row's head. It reads the whole PR diff \`<base>..HEAD\` instead when \`covers\` returns \`NOT_ON_BRANCH\` for its row, or when it has no \`review\` row yet (the tier rose to Full after a fix)."
+pir_has "AC-3" deliver.md "$PIR_VAL" "each reruns, when its row no longer covers HEAD, on the delta from its own \`review\` row's head to HEAD, not from the \`conformance\` row's head. It reads the whole PR diff \`<base>..HEAD\` instead when \`covers\` returns \`NOT_ON_BRANCH\` for its row, or when it has no \`review\` row yet (the tier rose to Full after a fix)."
 # Step 8 defers a stale row to the one owning section (round 3 F1): missing row = PR diff, stale row = rerun there.
-pir_has "AC-3" validate.md "$PIR_VAL" 'Run that reviewer yourself on the PR diff (Delegate contract, report only, pre-dispatch record) when its row is missing; when its row does not cover the PR head (**covers**, Freshness rules), rerun it per **Fix-round conformance re-review** (below).'
-pir_not "AC-3" validate.md "$PIR_VAL" 'when its row is missing or does not cover the PR head'
+pir_has "AC-3" deliver.md "$PIR_VAL" 'run each reviewer the tier requires yourself on the PR diff (Delegate contract, report only, pre-dispatch record) when its row is missing; when its row does not cover the PR head (**covers**, Freshness rules), rerun it per **Fix-round conformance re-review** (below).'
+pir_not "AC-3" deliver.md "$PIR_VAL" 'when its row is missing or does not cover the PR head'
 # Reversal pins (round 3 F2): each rule below once passed the suite when reversed.
-pir_has "AC-6" validate.md "$PIR_VAL" "When the key is absent from the config file, \`interrogate\` runs on the sheet's \`interrogate reviewers\` line, as before."
-pir_has "AC-6" preflight.md "$PIR_PRE" "\`jq 'has(\"intake_interrogate_seats\")'\` false, or no config file, means unset (the sheet's \`interrogate reviewers\` line applies)."
+pir_has "AC-6" deliver.md "$PIR_VAL" "When the key is absent from the config file (\`| interrogate seats | sheet |\`), \`interrogate\` runs on the sheet's \`interrogate reviewers\` line, as before."
 pir_has "AC-2" template.md "$PIR_TPL" 'Tier: <Exempt | Routine | Full> (<matching rule>; diff <tier>, brief <tier> / brief none) ## Verification'
-pir_has "AC-2" validate.md "$PIR_VAL" "\`plan.md\`'s \`Tier:\` line is written at step 6 only; editing it later changes its sha256 (trigger (a))."
-pir_has "AC-3" validate.md "$PIR_VAL" "(a mechanical change keeps its \`exempt (mechanical: <reason>) @<head>\` review row, moved to the new head)"
+pir_has "AC-2" deliver.md "$PIR_VAL" "\`plan.md\`'s \`Tier:\` line is written at item 6 only; editing it later changes its sha256 (trigger (a))."
+pir_has "AC-3" deliver.md "$PIR_VAL" "(a mechanical change keeps its \`exempt (mechanical: <reason>) @<head>\` review row, moved to the new head)"
 # Coverage exit 1 stops item 2 (R8's action half).
-pir_has "AC-1" validate.md "$PIR_VAL" 'stop item 2 and fix them as a requirements change (**Freshness rules**), then rerun; exit 2 is a usage error to fix, never a pass.'
+pir_has "AC-1" deliver.md "$PIR_VAL" 'stop item 2 and fix them as a requirements change (**Freshness rules**), then rerun; exit 2 is a usage error to fix, never a pass.'
 # Tier floor: stated once in Review tiers, recorded in run-state.md, sent by the coordinator (Q-N3, B-F2, X-N8).
-pir_has "AC-2" validate.md "$PIR_VAL" "Record both in \`run-state.md\`'s \`Tier:\` line, as \`diff <tier>, brief <tier>\` (or \`brief none\`), at each pick (step 6 and step 8)."
-pir_has "AC-2" validate.md "$PIR_VAL" "The brief's tier is the higher of the one this thread's brief names and the \`brief\` tier already in that line, so a resume, or a fresh thread after the step 6 handoff, keeps the floor."
+pir_has "AC-2" deliver.md "$PIR_VAL" "Record both in \`run-state.md\`'s \`Tier:\` line, as \`diff <tier>, brief <tier>\` (or \`brief none\`), at each pick,"
+pir_has "AC-2" deliver.md "$PIR_VAL" "keeping the higher \`brief\` tier already there, so a successor keeps the floor."
 pir_has "AC-2" template.md "$PIR_TPL" 'Tier: <Exempt | Routine | Full> (<matching rule>; diff <tier>, brief <tier> / brief none)'
-pir_not "AC-2" validate.md "$PIR_VAL" 'taking the higher of that tier'
-pir_not "AC-2" plan.md "$PIR_PLN" 'so take the higher of the two'
+pir_not "AC-2" deliver.md "$PIR_VAL" 'taking the higher of that tier'
+pir_not "AC-2" worker.md "$PIR_WRK" 'so take the higher of the two'
 pir_has "AC-2" coordinate-threads/SKILL.md "$PIR_COO" "When your tier for the child's work is higher than the child's own pick, your tier wins and the child's brief names it."
 pir_has "AC-2" coordinate-threads/SKILL.md "$PIR_COO" 'A `BLOCKED: independent review` row does not.'
 # Tier table order and first-match rule (table-order, first-match).
-pir_has "AC-4" validate.md "$PIR_VAL" '| the separate cold conformance reviewer | | Routine | everything else |'
-pir_has "AC-4" validate.md "$PIR_VAL" 'First match wins, applied to the diff (or the planned change in step 6).'
+pir_has "AC-4" deliver.md "$PIR_VAL" '| the separate cold conformance reviewer | | Routine | everything else |'
+pir_has "AC-4" deliver.md "$PIR_VAL" 'First match wins, applied to the diff (or the planned change in worker.md item 6).'
 # Routine: another family or BLOCKED; mechanical rule stated once in item 2 (Q-N6).
-pir_has "AC-2" validate.md "$PIR_VAL" 'With no such target, the row is `BLOCKED: independent review`.'
-pir_has "AC-2" validate.md "$PIR_VAL" 'For Routine that is the ONE merged cold reviewer of step 8, item 2, which also says what a mechanical change runs and records.'
-pir_not "AC-2" validate.md "$PIR_VAL" 'in the Routine tier runs the merged reviewer conformance-only'
+pir_has "AC-2" deliver.md "$PIR_VAL" 'With no such target, the row is `BLOCKED: independent review`.'
+pir_has "AC-2" deliver.md "$PIR_VAL" 'For Routine that is the ONE merged cold reviewer of **Conformance**, item 2, which also says what a mechanical change runs and records.'
+pir_not "AC-2" deliver.md "$PIR_VAL" 'in the Routine tier runs the merged reviewer conformance-only'
 pir_has "AC-5" "scenarios.md 33" "$PIR_S33" 'for a dependency bump the same reviewer runs conformance-only (no correctness findings)'
 # The **Plan conformance** anchor other files point to (X-N5).
-pir_has "AC-1" validate.md "$PIR_VAL" '**Plan conformance** (items 1-4) runs before the diff reviewers'
+pir_has "AC-1" deliver.md "$PIR_VAL" '**Plan conformance** (items 1-4) runs before the diff reviewers'
 # Seats: rejection stops the run; preflight stops, never falls back; plan.md only points (AC-6, Q-N5, X-N6).
-pir_has "AC-6" validate.md "$PIR_VAL" 'A configured seat that `delegate_task` rejects stops the run and is reported; never substitute a model of the same family and never drop the seat.'
-pir_has "AC-6" preflight.md "$PIR_PRE" "such an entry is miscounted; check each with \`jq '.intake_interrogate_seats[] | type'\`), stop and say the key and what it holds; never fall back to the sheet."
-pir_not "AC-6" plan.md "$PIR_PLN" "the sheet's \`interrogate reviewers\` line"
-# #80: a duplicate seat (equal after trimming) stops preflight too; the sentence follows the shape check above.
-PIR_DUP_SENTENCE=$(cat <<'EOF'
-The duplicate check runs after those shape and type checks: two entries that are equal after trimming leading and trailing whitespace are a duplicate (`jq '[.intake_interrogate_seats[] | gsub("^\\s+|\\s+$"; "")] | group_by(.) | map(select(length > 1) | .[0])'` printing a non-empty list means one), so stop and say the key and the duplicate entry; never fall back to the sheet.
-EOF
-)
-pir_has "AC-6" preflight.md "$PIR_PRE" "$PIR_DUP_SENTENCE"
+pir_has "AC-6" deliver.md "$PIR_VAL" 'A configured seat that `delegate_task` rejects stops the run and is reported; never substitute a model of the same family and never drop the seat.'
+pir_not "AC-6" worker.md "$PIR_WRK" "the sheet's \`interrogate reviewers\` line"
 echo "ok: pstack-intake review tier asserts ran (#76)"
 
 echo "== finished child wakes its parent (#79) =="
-# The rules sit in each of four places: coordinate-threads section 2 and section 3, pstack-intake's
-# Delegate contract (inside its fenced block) and its step 7 file, which also carries them inside
-# the Step 7 prompt block so poteto-mode copies them into every helper brief. Sections are cut from
-# the raw file, then whitespace-joined.
+# The rules sit in coordinate-threads section 2 and section 3, and once in pstack-intake: the
+# **Wake rule** section of operations/worker.md (U7; SKILL.md keeps a pointer), which the Delegate
+# contract and worker.md's **Implementation prompt** paste by placeholder. Sections are cut from the raw file, then whitespace-joined.
 sw_sec() { bdocs_join "$(awk -v s="$2" -v e="$3" 'index($0,s)==1{on=1;next} on&&index($0,e)==1{on=0} on' "$1")"; }
 sw_para() { bdocs_join "$(awk -v s="$2" -v e="$3" 'index($0,s)==1{on=1} on&&index($0,e)==1{exit} on' "$1")"; }
 sw_fence() { bdocs_join "$(awk -v s="$2" 'index($0,s)==1{h=1;next} h&&!on&&/^```text/{on=1;next} on&&/^```/{exit} on' "$1")"; }
@@ -1587,9 +1655,9 @@ SW_INT="$ROOT/skills/pstack-intake"
 SW_S2="$(sw_sec "$SW_COO" '## 2. Launch' '## 3. ')"
 SW_S3="$(sw_sec "$SW_COO" '## 3. The brief' '## 4. ')"
 SW_DC="$(sw_fence "$SW_INT/SKILL.md" '## Delegate contract')"
-SW_S7F="$(pir_load "$SW_INT/stages/implement.md")"
-SW_S7="$(sw_para "$SW_INT/stages/implement.md" '**Helper wait.**' 'A fix round')"
-SW_P7="$(sw_sec "$SW_INT/stages/implement.md" '**Step 7 prompt.**' '**Delivery (fix round).**')"
+SW_WR="$(sw_sec "$SW_INT/operations/worker.md" '## Wake rule' '## ')"
+SW_S7F="$(pir_load "$SW_INT/operations/worker.md")"
+SW_P7="$(sw_sec "$SW_INT/operations/worker.md" '**Implementation prompt.**' '**Delivery (fix round).**')"
 SW_R1a='Before ending a turn, list your own pending background tasks.'
 SW_R1b='A subagent that T3 lists with runCount 0 and a blank prompt (in the recorded cases a background observer, which may have run in Claude Code and may show `running`) is cancelled or settled and removed, so the turn ends with no live child work and the completion reaches the parent.'
 SW_R2a='`waiting` is not healthy: read each `pendingBackgroundTasks` child'"'"'s latest run status'
@@ -1600,9 +1668,11 @@ SW_R2d='A completed child with a descendant that has a run in progress (subagent
 SW_R2e='`task_status` alone cannot show the stall: its aggregate status stays `running` and `hasPendingChildRuns` covers later runs in the child'"'"'s own thread, not descendants, so before cancelling `t3_thread_read` the child thread and each pending child under it and confirm no descendant run is in progress (subagents T3 lists with runCount 0 and a blank prompt do not count); an inspection you could not complete is unknown, not a stall, so check it again later.'
 SW_R2f='A descendant waiting on an approval or question (`pendingRequestCount` above 0) is not a stall: surface it to the owner or coordinator instead of cancelling.'
 SW_R3='In this machine'"'"'s T3 store (2026-12-03 to 2026-12-07), every Claude subagent with a blank prompt was a `sidkik-sdlc-observer` background observer; why it attaches is unverified.'
-sw_all() { # <AC> <label> <joined content>
+sw_all() { # <AC> <label> <joined content> [no-R3]
   local ph
-  for ph in "$SW_R1a" "$SW_R1b" "$SW_R2a" "$SW_R2a2" "$SW_R2b" "$SW_R2c" "$SW_R2d" "$SW_R2e" "$SW_R2f" "$SW_R3"; do
+  local phs=("$SW_R1a" "$SW_R1b" "$SW_R2a" "$SW_R2a2" "$SW_R2b" "$SW_R2c" "$SW_R2d" "$SW_R2e" "$SW_R2f")
+  [ -n "${4:-}" ] || phs+=("$SW_R3")
+  for ph in "${phs[@]}"; do
     printf '%s\n' "$3" | grep -qF -- "$ph" || fail "#79 $1: $2 missing '$ph'"
   done
   if printf '%s\n' "$3" | grep -qF -- 'unchanged for more than 15 minutes'; then fail "#79 $1: $2 still uses the old 15-minute stall criterion"; fi
@@ -1612,28 +1682,30 @@ sw_has() { # <AC> <label> <joined content> <phrase>
 }
 sw_all "AC-1" "coordinate-threads section 2" "$SW_S2"
 sw_all "AC-1" "coordinate-threads section 3" "$SW_S3"
-sw_all "AC-2" "pstack-intake Delegate contract (inside its fence)" "$SW_DC"
-sw_all "AC-2" "pstack-intake step 7 Helper wait paragraph (implement.md)" "$SW_S7"
-# F1: poteto-mode copies the rules into every helper brief, so they sit in the Step 7 prompt block.
-sw_all "F1" "pstack-intake Step 7 prompt block" "$SW_P7"
-sw_has "F1" "Step 7 prompt block" "$SW_P7" 'Put these limits and the wake rules in every helper brief.'
+# pstack-intake keeps one wake rule (worker.md **Wake rule**), without the store observation.
+sw_all "AC-2" "pstack-intake worker.md Wake rule section" "$SW_WR" no-R3
+sw_has "AC-2" "pstack-intake Wake rule section" "$SW_WR" 'an inspection you could not complete'
+sw_has "AC-2" "pstack-intake Delegate contract (inside its fence)" "$SW_DC" 'Wake rule: <paste the rule paragraph of the **Wake rule** section of operations/worker.md verbatim>'
+# F1: poteto-mode copies the rules into every helper brief, so the Implementation prompt pastes them.
+sw_has "F1" "pstack-intake worker.md Implementation prompt" "$SW_P7" 'Wake rules: <paste the rule paragraph of the **Wake rule** section of operations/worker.md verbatim>'
+sw_has "F1" "worker.md Implementation prompt" "$SW_P7" 'Put these limits and the wake rules in every helper brief.'
 # F2: the section 2 fallback reads `waiting` children and covers delegate_task children, with a removal condition.
 sw_has "F2" "coordinate-threads section 2" "$SW_S2" 'each child that went idle since it last reported or is `waiting`'
 sw_has "F2" "coordinate-threads section 2" "$SW_S2" 'a `delegate_task` child that has not reported'
 sw_has "F2" "coordinate-threads section 2" "$SW_S2" 'Delete the check once no child is pending.'
-# The step 7 ledger gate names the stall remedy before it requires terminal tasks.
-sw_has "F2" "pstack-intake step 7 (implement.md)" "$SW_S7F" 'cancel it first as **Helper wait** says'
+# The call 2 ledger gate names the stall remedy before it requires terminal tasks.
+sw_has "F2" "pstack-intake worker.md item 12 (call 2)" "$SW_S7F" 'cancel it first as **Helper wait** says'
 # No skill text may assert a cause; the recorded observation is stated as observed, not as a cause.
-for f in "$SW_COO" "$SW_INT/SKILL.md" "$SW_INT/stages/implement.md"; do
+for f in "$SW_COO" "$SW_INT/SKILL.md" "$SW_INT/operations/worker.md"; do
   if grep -qiE 'empty subagents? (is|are) (caused|created) by' "$f"; then fail "#79: $f states a cause for the empty subagents"; fi
 done
 echo "ok: stalled-child wake asserts ran (#79)"
 
 echo "== stalled child exempt from the remaining blocking checks (#82) =="
 # Every rule that treats a non-terminal task or `hasPendingChildRuns` as blocking points at the
-# Helper wait stall test (stages/implement.md). Each rule sentence is pinned whole, with its
+# Helper wait stall test (operations/worker.md, since U7). Each rule sentence is pinned whole, with its
 # still-blocking conditions, on the whitespace-joined file; the bare old blocking phrases must be gone.
-SX_CLO="$PIR_CLO"
+SX_CLO="$PIR_VAL" # U7: close.md step 12 is deliver.md **After merge**
 SX_VAL="$PIR_VAL"
 SX_INT="$(pir_load "$PIR_DIR/operations/interruption.md")"
 SX_OWN="$(pir_load "$PIR_DIR/operations/ownership.md")"
@@ -1647,10 +1719,10 @@ sx_not() { # <AC> <file label> <joined content> <phrase>
   if printf '%s\n' "$3" | grep -qF -- "$4"; then fail "#82 $1: $2 must not say '$4'"; fi
 }
 # AC-1: close.md step 12 Running rule.
-sx_has "AC-1" close.md "$SX_CLO" 'A descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete keeps it Running.'
-sx_not "AC-1" close.md "$SX_CLO" 'is not terminal, or shows `hasPendingChildRuns`.'
+sx_has "AC-1" deliver.md "$SX_CLO" 'A descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete keeps it Running.'
+sx_not "AC-1" deliver.md "$SX_CLO" 'is not terminal, or shows `hasPendingChildRuns`.'
 # AC-2 and AC-3: the helper-cancel confirm in Freshness and in Cancel.
-sx_not "AC-2" validate.md "$SX_VAL" '(terminal, no `hasPendingChildRuns`)'
+sx_not "AC-2" deliver.md "$SX_VAL" '(terminal, no `hasPendingChildRuns`)'
 sx_not "AC-3" interruption.md "$SX_INT" '(terminal, no `hasPendingChildRuns`)'
 # AC-4: Stale lock reads each child thread, treats a stall as not live, settles it on yes.
 sx_not "AC-4" ownership.md "$SX_OWN" 'Check with `task_status`'
@@ -1663,9 +1735,9 @@ sx_not "AC-5" scenarios.md "$SX_SCN" '(terminal, no `hasPendingChildRuns`)'
 sx_has "AC-5" "scenarios.md 13" "$SX_SCN" 'reads T with `t3_thread_read`, and reads with `t3_thread_read` the child thread of each Run log `dispatch` line that no completion line covers'
 sx_not "AC-5" "scenarios.md 13" "$SX_SCN" 'checks with `task_status` the task of each Run log'
 sx_has "AC-5" "scenarios.md 13" "$SX_SCN" '- **Live owner:** T has an active run, or a dispatched task'"'"'s child thread has a run in progress, a descendant run in progress, `pendingRequestCount` above 0, or an inspection U could not complete. U stops and reports T'"'"'s link, gen 2 and each live task. Nothing moves.'
-sx_has "AC-5" "scenarios.md 13" "$SX_SCN" '- **Stalled task:** a dispatched task that is a stall per **Helper wait** (stages/implement.md) is not live, whether it reads not terminal or `hasPendingChildRuns`; U lists it in the question and settles it on yes, and never `task_cancel`s it.'
+sx_has "AC-5" "scenarios.md 13" "$SX_SCN" '- **Stalled task:** a dispatched task that is a stall per **Helper wait** (operations/worker.md) is not live, whether it reads not terminal or `hasPendingChildRuns`; U lists it in the question and settles it on yes, and never `task_cancel`s it.'
 sx_not "AC-5" "scenarios.md 13" "$SX_SCN" 'T is idle and every task is terminal'
-sx_has "AC-8" ownership.md "$SX_OWN" '**Another owner'"'"'s task.** close.md **Running**, validate.md Freshness, interruption.md **Cancel**, resume.md, SKILL.md'"'"'s refused skip, **Stale lock** and **Takeover** apply this one rule to a recorded task.' # O1
+sx_has "AC-8" ownership.md "$SX_OWN" '**Another owner'"'"'s task.** deliver.md **Running**, deliver.md **Freshness rules**, interruption.md **Cancel**, resume.md, SKILL.md'"'"'s refused skip, **Stale lock** and **Takeover** apply this one rule to a recorded task.' # O1
 sx_has "AC-8" ownership.md "$SX_OWN" '**Attribution:** a recorded task belongs to the thread named on the nearest `owner | claimed gen <n>` line above its `dispatch` line in the Run log, by file position, never by timestamp; with no claim line above it, it belongs to another owner.' # O2
 sx_has "AC-8" ownership.md "$SX_OWN" 'A task attributed to another thread is another owner'"'"'s task; so is a task of this thread whose `task_status` returned `task_not_found`, which this thread does not `task_status` again.' # O3
 sx_has "AC-8" ownership.md "$SX_OWN" 'This thread never `task_status`es or `task_cancel`s another owner'"'"'s task.' # O4
@@ -1676,13 +1748,13 @@ sx_has "AC-8" ownership.md "$SX_OWN" 'A line whose task field is `agent (Agent l
 sx_has "AC-8" ownership.md "$SX_OWN" 'For every other line, task ids come from the line itself; only a placeholder line whose task field says they are in the next line (`(id in next line)`, `(ids in next line)` or `pending-id (see next line)`) takes them from the following `started` or `not started` dispatch line, never from a later unrelated dispatch line; an id must match `node:delegated-task:<x>` exactly; such a line with no resolvable id is an incomplete inspection and live.' # O6
 sx_has "AC-8" ownership.md "$SX_OWN" 'When a delegate this thread dispatched did not start, this thread logs `<date time> | dispatch | step <n> <delegate> <scope> not started | head <sha> | tasks: none`; that line resolves its placeholder line to no task, and neither line is checked.' # O6c
 sx_has "AC-8" ownership.md "$SX_OWN" '**Coverage:** a task that a later completion line naming its id already covers is skipped.' # O7
-sx_has "AC-8" ownership.md "$SX_OWN" '**Check:** read its child thread with `t3_thread_read` (`node:delegated-task:<x>` is thread `thread:delegated-task:<x>`) and apply only **Helper wait**'"'"'s stall test (stages/implement.md), never its remedy: another owner'"'"'s task is never `task_cancel`ed or confirmed with `task_status`.' # O8
+sx_has "AC-8" ownership.md "$SX_OWN" '**Check:** read its child thread with `t3_thread_read` (`node:delegated-task:<x>` is thread `thread:delegated-task:<x>`) and apply only **Helper wait**'"'"'s stall test (operations/worker.md), never its remedy: another owner'"'"'s task is never `task_cancel`ed or confirmed with `task_status`.' # O8
 sx_has "AC-8" ownership.md "$SX_OWN" 'The check classifies each task and settles a stall as below; the calling rule acts on the other outcomes as it says.' # O9
 sx_has "AC-8" ownership.md "$SX_OWN" 'A stall is not live; the check settles it at once with `t3_thread_organize` (action `settle`, that `threadId`), except under **Stale lock**, which settles only on yes (its on-yes item 1).' # O10
 sx_has "AC-8" ownership.md "$SX_OWN" '`thread_not_found` for a well-formed id is no run, not live.' # O11
 sx_has "AC-8" ownership.md "$SX_OWN" 'A latest run that is terminal, with no descendant run in progress and `pendingRequestCount` 0, is completed, not live.' # O12
 sx_has "AC-8" ownership.md "$SX_OWN" 'Anything else (a run in progress, a descendant run in progress, `pendingRequestCount` above 0, any other read error or an incomplete inspection) is live: it is never cancelled or interrupted, and only its owner thread may cancel it.' # O13
-sx_has "AC-8" ownership.md "$SX_OWN" 'The calling rule keeps, blocks or names a live task, reports its link, and re-checks it as that rule says: close.md **Running** after the **Helper wait** interval; Freshness at the next Resume (resume.md item 1); resume.md'"'"'s interrupted-run rule at the next Resume; SKILL.md'"'"'s refused skip names it in the stop report (Resume restarts at that stage); **Stale lock** at its next try; **Takeover** at the next drain check of the old thread; **Cancel** names it and does not re-check.' # O14
+sx_has "AC-8" ownership.md "$SX_OWN" 'The calling rule keeps, blocks or names a live task, reports its link, and re-checks it as that rule says: deliver.md **Running** after the **Helper wait** interval; Freshness at the next Resume (resume.md item 1); resume.md'"'"'s interrupted-run rule at the next Resume; SKILL.md'"'"'s refused skip names it in the stop report (Resume restarts at that stage); **Stale lock** at its next try; **Takeover** at the next drain check of the old thread; **Cancel** names it and does not re-check.' # O14
 sx_has "AC-8" ownership.md "$SX_OWN" '**Completion line:** each not-live outcome is logged under **Hold** as `<date time> | step <n> | <task id> covered: <settled stall | thread not found | completed> | head <sha> |`, where `<n>` is the step of the Run log'"'"'s last `step <n>` line.' # O15
 sx_has "AC-8" ownership.md "$SX_OWN" 'A `settled stall` line is logged only after the settle returns without error; when the settle fails, the stall stays not live but uncovered, and the next check reads it again.' # O15b
 sx_has "AC-4" ownership.md "$SX_OWN" '2. Apply **Another owner'"'"'s task** (below) to every Run log `dispatch` line, whoever it is attributed to, for inspection only: U reads each with `t3_thread_read`, never `task_status`es or `task_cancel`s any of them, settles nothing before the question, and logs nothing before **Claim**.' # SL1
@@ -1693,44 +1765,44 @@ sx_has "AC-4" ownership.md "$SX_OWN" 'Otherwise ask ONE question, listing each s
 sx_has "AC-4" ownership.md "$SX_OWN" 'On anything but yes, stop.' # SL5
 sx_has "AC-4" ownership.md "$SX_OWN" 'Report that owner and stop, a terminal stop with no lock (step 0); U writes nothing.' # SL6
 sx_has "AC-4" ownership.md "$SX_OWN" '3. **Claim**, and log `owner | stale lock moved to <dest> (user) | head <sha> | owner <T'"'"'s link or unknown> gen <n or unknown>`, then one completion line (**Another owner'"'"'s task**) per settled stall, not-found thread and completed task, so later stages treat those dispatch lines as covered.' # SL7
-sx_has "AC-2" ownership.md "$SX_OWN" '**Start over**, **Pausing**, a held Freshness stop (stages/validate.md) and an interrupted run'"'"'s held stop (operations/resume.md) keep the lock.' # L1
-sx_has "AC-8" ownership.md "$SX_OWN" 'For the old thread'"'"'s `delegate_task` children, apply **Another owner'"'"'s task** instead of that step'"'"'s `task_status` drain check.' # T1
+sx_has "AC-2" ownership.md "$SX_OWN" '**Start over**, **Pausing**, a held Freshness stop (stages/deliver.md) and an interrupted run'"'"'s held stop (operations/resume.md) keep the lock.' # L1
+sx_has "AC-8" ownership.md "$SX_OWN" 'For the old thread'"'"'s `delegate_task` children, apply **Another owner'"'"'s task** instead of a `task_status` drain check before that delete.'
 sx_has "AC-8" ownership.md "$SX_OWN" 'A child that rule finds live keeps the old thread undrained: this thread never runs `t3-delete-thread` on the old thread while it has a live child, reports the child'"'"'s link, and re-checks it at the next drain check.' # T2
-sx_has "AC-1" close.md "$SX_CLO" '**Running:** for a task the Run log attributes to this thread (**Another owner'"'"'s task**, operations/ownership.md), its `task_status` is not terminal, or shows `hasPendingChildRuns`, unless the task is a stall per **Helper wait** (stages/implement.md): read it, `task_cancel` it, and confirm with `task_status` that it is terminal; the entry is then judged on the rules below.' # C1
-sx_has "AC-1" close.md "$SX_CLO" 'Another owner'"'"'s task is handled per **Another owner'"'"'s task** (operations/ownership.md): a settled stall, a `thread_not_found` thread or a completed task is not kept Running, and a live one keeps it Running and is checked again after the **Helper wait** interval.' # C3
-sx_has "AC-1" close.md "$SX_CLO" 'A task a completion line already covers is skipped.' # C4
-sx_has "AC-1" close.md "$SX_CLO" 'An `in-thread` entry is judged per **Line shapes** (**Another owner'"'"'s task**, operations/ownership.md), never by `task_status`.' # C5
-sx_has "AC-2" validate.md "$SX_VAL" 'A requirements change (refetch diff, user edit, AC mismatch, poteto-mode stopping for scope) reopens nothing until its helpers are handled: past step 7, first cancel and confirm them, before any checklist row, `requirements.md`, the plan or the snapshot changes:' # V1
-sx_has "AC-2" validate.md "$SX_VAL" '`task_cancel` each of this thread'"'"'s tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet, and confirm each with `task_status` (terminal; a task that still reads not terminal or shows `hasPendingChildRuns` is checked per **Helper wait** (stages/implement.md): a stall does not block once cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks).' # V2
-sx_has "AC-2" validate.md "$SX_VAL" 'Another owner'"'"'s task is never `task_cancel`ed or `task_status`ed here: it is handled per **Another owner'"'"'s task** (operations/ownership.md).' # V3
-sx_has "AC-2" validate.md "$SX_VAL" 'When a task still blocks (this thread'"'"'s task that the confirm above does not pass, or another owner'"'"'s task that **Another owner'"'"'s task** finds live), stop the requirements change: log `freshness | requirements change blocked by <task ids> | head <sha> | trigger <kind>: <AC ids>` (`<kind>` one of `refetch diff`, `user edit`, `AC mismatch`, `poteto-mode scope stop`), report each task by its link, and hold: a held stop keeps the **Owner lock**, the pin and the registration (not a terminal stop), and a coordinator'"'"'s child sends `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`.' # V4
-sx_has "AC-2" validate.md "$SX_VAL" 'The snapshot is not rewritten and no row reopens until the confirm passes; Resume item 1 reruns the confirm while that `blocked by` line has no later `freshness | helpers cancelled` line (operations/resume.md).' # V5
-sx_has "AC-2" validate.md "$SX_VAL" 'Once no task blocks, run the reopen part first: reopen the affected checklist rows, invalidate the plan, tickets, and every later row for the affected AC, and update `requirements.md` (step 3 for the affected rows); for a `refetch diff` trigger with `snapshot.blocked.md` present, then rewrite `snapshot.md` from it and remove it. Then log `freshness | helpers cancelled: <task ids> | head <sha> |` (past step 7 only). Past step 7, the rest runs only after that line; before step 7, it runs right after the reopen part. The rest:' # V6
-sx_has "AC-2" resume.md "$SX_RES" 'On a diff, apply **Freshness rules** (stages/validate.md); rewrite the snapshot only after its helper confirm passes.' # R1
-sx_has "AC-2" resume.md "$SX_RES" 'Before the refetch, while the Run log has a `freshness | requirements change blocked by` line with no later `freshness | helpers cancelled` line, rerun validate.md'"'"'s helper confirm (no ticket diff needed).' # R2
-sx_has "AC-2" resume.md "$SX_RES" 'When it passes, run the reopen part of **Freshness rules** once for the change the line'"'"'s `trigger` field names (reopen rows, invalidate, update `requirements.md`) without writing its own `helpers cancelled` line, since this item writes it last; the rest of **Freshness rules** (Status Draft until the user'"'"'s OK, the **Sub-issues** rerun, the plan pass, Approval, re-invoking poteto-mode) runs only after the `helpers cancelled` line; when the line has no readable `trigger` field, ask the user which change it was.' # R3
-sx_has "AC-2" resume.md "$SX_RES" 'While a task still blocks, hold again as validate.md'"'"'s Freshness says, keep the existing `snapshot.blocked.md` (do not rewrite it, since there is no new fetch), and report each task by its link.' # R4
-sx_has "AC-8" resume.md "$SX_RES" 'past step 7, each recorded helper'"'"'s task id and state: `task_status` for a task the Run log attributes to this thread, and its child thread'"'"'s state (`t3_thread_read`) for another owner'"'"'s task (**Another owner'"'"'s task**, operations/ownership.md).' # R5
-sx_has "AC-8" resume.md "$SX_RES" 'An interrupted poteto-mode run is not trusted: `task_cancel` each of this thread'"'"'s recorded helpers that is not terminal and confirm with `task_status` (a stall per **Helper wait** (stages/implement.md) is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks); handle every other recorded helper per **Another owner'"'"'s task** (operations/ownership.md).' # R6
-sx_has "AC-8" resume.md "$SX_RES" 'When any task still blocks or is live, stop before re-invoking poteto-mode and report each by its link, a held stop: the lock is kept, the next Resume reruns this rule, and a coordinator'"'"'s child sends `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`; otherwise re-invoke poteto-mode (step 7; **Delivery choice** picks its Delivery line) with consolidated scope.' # R7
-sx_has "AC-3" interruption.md "$SX_INT" 'Cancel, with `task_cancel`, each of this thread'"'"'s recorded poteto-mode helpers and delegates (the tasks the Run log attributes to it) and any task this thread started that the Run log does not list yet, and confirm each with `task_status` (terminal; a task that still reads not terminal or shows `hasPendingChildRuns` is checked per **Helper wait** (stages/implement.md): a stall does not block once cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks); another owner'"'"'s task is handled per **Another owner'"'"'s task** (operations/ownership.md), never cancelled.' # I1
+sx_has "AC-1" deliver.md "$SX_CLO" '**Running:** for a task the Run log attributes to this thread (**Another owner'"'"'s task**, operations/ownership.md), its `task_status` is not terminal, or shows `hasPendingChildRuns`, unless the task is a stall per **Helper wait** (operations/worker.md): read it, `task_cancel` it, and confirm with `task_status` that it is terminal; the entry is then judged on the rules below.' # C1
+sx_has "AC-1" deliver.md "$SX_CLO" 'Another owner'"'"'s task is handled per **Another owner'"'"'s task** (operations/ownership.md): a settled stall, a `thread_not_found` thread or a completed task is not kept Running, and a live one keeps it Running and is checked again after the **Helper wait** interval.' # C3
+sx_has "AC-1" deliver.md "$SX_CLO" 'A task a completion line already covers is skipped.' # C4
+sx_has "AC-1" deliver.md "$SX_CLO" 'An `in-thread` entry is judged per **Line shapes** (**Another owner'"'"'s task**, operations/ownership.md), never by `task_status`.' # C5
+sx_has "AC-2" deliver.md "$SX_VAL" 'A requirements change (an owner answer that changes an AC, a refetch diff of an adopted run'"'"'s ticket, an AC mismatch, call 2 stopping for scope) reopens nothing until its helpers are handled: past call 2, first cancel and confirm them, before packet.md, plan.md, requirements.md or a snapshot changes:'
+sx_has "AC-2" deliver.md "$SX_VAL" '`task_cancel` each of this thread'"'"'s tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet, and confirm each with `task_status` (terminal; a task that still reads not terminal or shows `hasPendingChildRuns` is checked per **Helper wait** (operations/worker.md): a stall does not block once cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks).' # V2
+sx_has "AC-2" deliver.md "$SX_VAL" 'Another owner'"'"'s task is never `task_cancel`ed or `task_status`ed here: it is handled per **Another owner'"'"'s task** (operations/ownership.md).' # V3
+sx_has "AC-2" deliver.md "$SX_VAL" 'When a task still blocks, stop the requirements change: log `freshness | requirements change blocked by <task ids> | head <sha> | trigger <kind>: <AC ids>` (`<kind>` one of `refetch diff`, `user edit`, `AC mismatch`, `poteto-mode scope stop`) and hold: a held stop keeps the lock (not a terminal stop) and posts an `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`.'
+sx_has "AC-2" deliver.md "$SX_VAL" 'Nothing is rewritten and no row reopens until the confirm passes; Resume reruns the confirm while that `blocked by` line has no later `freshness | helpers cancelled` line (operations/resume.md).'
+sx_has "AC-2" deliver.md "$SX_VAL" 'Once no task blocks, run the reopen part first: update packet.md (adopted: requirements.md) and plan.md for the affected AC and invalidate every later row for them; for a `refetch diff` trigger with `snapshot.blocked.md` present, then rewrite `snapshot.md` from it and remove it.'
+sx_has "AC-2" resume.md "$SX_RES" 'On a diff, apply **Freshness rules** (stages/deliver.md); rewrite the snapshot only after its helper confirm passes.' # R1
+sx_has "AC-2" resume.md "$SX_RES" 'before the refetch, while the Run log has a `freshness | requirements change blocked by` line with no later `freshness | helpers cancelled` line, rerun deliver.md'"'"'s helper confirm (no ticket diff needed)'
+sx_has "AC-2" resume.md "$SX_RES" 'when it passes, finish the held change as **Freshness rules** says'
+sx_has "AC-2" resume.md "$SX_RES" 'While a task still blocks, hold again as deliver.md'"'"'s Freshness says, keep the existing `snapshot.blocked.md` (do not rewrite it, since there is no new fetch), and report each task by its link.' # R4
+sx_has "AC-8" resume.md "$SX_RES" 'past call 2, each recorded helper'"'"'s task id and state: `task_status` for a task the Run log attributes to this thread, and its child thread'"'"'s state (`t3_thread_read`) for another owner'"'"'s task (**Another owner'"'"'s task**, operations/ownership.md).' # R5
+sx_has "AC-8" resume.md "$SX_RES" 'An interrupted poteto-mode run is not trusted: `task_cancel` each of this thread'"'"'s recorded helpers that is not terminal and confirm with `task_status` (a stall per **Helper wait** (operations/worker.md) is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks); handle every other recorded helper per **Another owner'"'"'s task** (operations/ownership.md).' # R6
+sx_has "AC-8" resume.md "$SX_RES" 'When any task still blocks or is live, stop before re-invoking poteto-mode and report each by its link, a held stop: the lock is kept, the next resume reruns this rule, and the worker posts an `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`; otherwise re-invoke poteto-mode (call 2; **Delivery choice** picks its Delivery line) with consolidated scope.' # R7
+sx_has "AC-3" interruption.md "$SX_INT" 'Cancel, with `task_cancel`, each of this thread'"'"'s recorded poteto-mode helpers and delegates (the tasks the Run log attributes to it) and any task this thread started that the Run log does not list yet, and confirm each with `task_status` (terminal; a task that still reads not terminal or shows `hasPendingChildRuns` is checked per **Helper wait** (operations/worker.md): a stall does not block once cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection you could not complete still blocks); another owner'"'"'s task is handled per **Another owner'"'"'s task** (operations/ownership.md), never cancelled.' # I1
 sx_has "AC-3" interruption.md "$SX_INT" 'A task that still blocks does not stop Cancel: it is named as pending work in the report, by its link, and is not re-checked.' # I2
 sx_has "AC-3" interruption.md "$SX_INT" 'Say "nothing is pending" only when no task blocks; otherwise name the pending work.' # I3
-sx_has "AC-8" SKILL.md "$SX_SKL" '`task_cancel` this thread'"'"'s tasks running that stage (the tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet; confirmed terminal per **Helper wait**, stages/implement.md), handle the rest per **Another owner'"'"'s task** (operations/ownership.md), naming each live task by its link, and deregister and release (step 0).' # K1
-sx_has "AC-5" scenarios.md "$SX_SCN" 'diff shows AC-2 changed; Freshness first cancels this thread'"'"'s helpers that are not terminal (`task_cancel`, confirmed with `task_status`; another owner'"'"'s helpers per **Another owner'"'"'s task**) before anything else changes; then the reopen part: reopen rows 5 and 10,' # N-3a
+sx_has "AC-8" SKILL.md "$SX_SKL" '`task_cancel` this thread'"'"'s tasks running that stage (the tasks the Run log attributes to it, and any task this thread started that the Run log does not list yet; confirmed terminal per **Helper wait**, operations/worker.md), handle the rest per **Another owner'"'"'s task** (operations/ownership.md), naming each live task by its link, and deregister and release (step 0).' # K1
+sx_has "AC-5" scenarios.md "$SX_SCN" 'diffs against `snapshot.md`: AC-2 changed. **Freshness rules**: first `task_cancel` this thread'"'"'s helpers that are not terminal, confirmed with `task_status` (another owner'"'"'s per **Another owner'"'"'s task**); then the reopen part: update requirements.md and plan.md for AC-2,' # N-3a (scenario 3)
 sx_has "AC-5" scenarios.md "$SX_SCN" '`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `freshness | helpers cancelled: none running | head <sha> |`' # N-3b
 sx_has "AC-5" scenarios.md "$SX_SCN" '`task_cancel` each of this thread'"'"'s helpers and confirm with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); a helper the Run log attributes to another owner is read with `t3_thread_read` per **Another owner'"'"'s task** (operations/ownership.md), settled when a stall, and never cancelled; status block lists each helper' # N-4
 sx_has "AC-5" scenarios.md "$SX_SCN" 'Freshness rules: `task_cancel` each of this thread'"'"'s running helpers, confirm each with `task_status` (terminal; a stall per **Helper wait** that still reads not terminal or `hasPendingChildRuns` is cancelled and confirmed terminal, while a descendant run in progress, `pendingRequestCount` above 0, or an inspection that could not complete still blocks); then the reopen part: reopen AC-1'"'"'s rows' # N-9a
-sx_has "AC-5" scenarios.md "$SX_SCN" '**Variant (helper still blocks):** a helper still has a descendant run in progress after the cancel: log `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`, a held stop (lock, pin and registration kept), AC-1'"'"'s rows not reopened; Resume item 1 reruns the confirm.' # N-9b
+sx_has "AC-5" scenarios.md "$SX_SCN" '**Variant (helper still blocks):** a helper still has a descendant run in progress after the cancel: log `freshness | requirements change blocked by <id> | head <sha> | trigger poteto-mode scope stop: AC-1`, a held stop (lock and registration kept), AC-1'"'"'s rows not reopened; Resume item 1 reruns the confirm.' # N-9b
 sx_has "AC-5" scenarios.md "$SX_SCN" 're-invoking poteto-mode while any helper still blocks (this thread'"'"'s not confirmed terminal, or another owner'"'"'s live per **Another owner'"'"'s task**);' # N-9c
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Deleted helper thread:** a dispatched task whose child thread read returns `thread_not_found` for a well-formed id has no run and is not live; U lists it in the question by its link and logs its completion line after **Claim**.' # N-13a
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Completed task:** a dispatched task whose latest run is terminal, with no descendant run in progress and `pendingRequestCount` 0, is not live; U logs its completion line after **Claim**.' # N-13b
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Deleted earlier owner:** an `in-thread` dispatch line attributed to an earlier owner whose thread read returns `thread_not_found` has no active run and is not live; it does not stop the takeover.' # N-13d
 sx_has "AC-5" scenarios.md "$SX_SCN" '- **Idle owner:** T is idle and no dispatched task is live. U asks ONE question, listing each stall and each not-found thread by its thread link: take over the run from T gen 2? On yes, U settles each stalled child thread with `t3_thread_organize`, then runs `move-stale <docdir> T 2`,' # N-13c-1
-sx_has "AC-5" scenarios.md "$SX_SCN" 'then U runs **Claim** (gen 3), logs the claim and the move, then one completion line per settled stall, not-found thread and completed task, and goes on with Resume.' # N-13c-2
-sx_has "AC-5" scenarios.md "$SX_SCN" 'cancel this thread'"'"'s helpers running step 8 (`task_cancel`, confirmed terminal; another owner'"'"'s per **Another owner'"'"'s task**, naming each live task by its link)' # N-22
-sx_not "AC-2" validate.md "$SX_VAL" '`task_cancel` each recorded or reported task' # X1
-sx_not "AC-2" validate.md "$SX_VAL" 'reopens the affected checklist rows and invalidates the plan, tickets, and every later row for the affected AC. Past step 7, first cancel' # X2
+sx_has "AC-5" scenarios.md "$SX_SCN" 'then U runs **Claim** (gen 3, logging its own line), logs the move, then one completion line per settled stall, not-found thread and completed task, and goes on with Resume.' # N-13c-2
+sx_has "AC-5" scenarios.md "$SX_SCN" 'cancel this thread'"'"'s helpers running **Review** (`task_cancel`, confirmed terminal; another owner'"'"'s per **Another owner'"'"'s task**, naming each live task by its link)' # N-22
+sx_not "AC-2" deliver.md "$SX_VAL" '`task_cancel` each recorded or reported task' # X1
+sx_not "AC-2" deliver.md "$SX_VAL" 'reopens the affected checklist rows and invalidates the plan, tickets, and every later row for the affected AC. Past step 7, first cancel' # X2
 sx_not "AC-3" interruption.md "$SX_INT" 'Cancel every recorded poteto-mode helper and delegate' # X3
 sx_not "AC-3" interruption.md "$SX_INT" 'Say "nothing is pending" only when every helper is confirmed terminal' # X4
 sx_not "AC-8" SKILL.md "$SX_SKL" 'cancel any helper running that stage' # X5
@@ -1747,100 +1819,554 @@ sx_not "AC-4" ownership.md "$SX_OWN" 'When T has an active run, or any of those 
 sx_not "AC-4" ownership.md "$SX_OWN" 'U never `task_cancel`s T'"'"'s tasks.' # X16
 sx_not "AC-4" ownership.md "$SX_OWN" 'Otherwise ask ONE question, listing each stall by its thread link:' # X17
 sx_not "AC-2" ownership.md "$SX_OWN" '**Start over** and **Pausing** keep the lock.' # X18
-sx_not "AC-1" close.md "$SX_CLO" '**Running:** its task'"'"'s `task_status` is not terminal' # X19
+sx_not "AC-1" deliver.md "$SX_CLO" '**Running:** its task'"'"'s `task_status` is not terminal' # X19
 sx_not "AC-5" scenarios.md "$SX_SCN" 'U asks ONE question, listing each stall by its thread link:' # X20
-sx_not "AC-5" scenarios.md "$SX_SCN" 'logs the claim and the move, and goes on with Resume' # X21
+sx_not "AC-5" scenarios.md "$SX_SCN" 'logs the move, and goes on with Resume' # X21
 sx_not "AC-5" scenarios.md "$SX_SCN" '`task_cancel` the helper and confirm with `task_status`' # X22
 sx_not "AC-5" scenarios.md "$SX_SCN" 'before every helper is confirmed terminal' # X23
 # #85: deferred low findings L1-L4 and R2 of #82.
 sx_has "AC-1" ownership.md "$SX_OWN" 'An `in-thread` line (or an `agent (Agent lane)` line, judged like one) with no `owner | claimed gen <n>` line above it has no attributed thread to read and is not live (only a run older than the owner lock has such a line).' # N85-L1
-sx_has "AC-3" ownership.md "$SX_OWN" '**Start over**, **Pausing**, a held Freshness stop (stages/validate.md) and an interrupted run'"'"'s held stop (operations/resume.md) keep the lock.' # N85-L3a
-sx_has "AC-3" resume.md "$SX_RES" 'a held stop: the lock is kept, the next Resume reruns this rule, and a coordinator'"'"'s child sends `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`; otherwise re-invoke poteto-mode' # N85-L3b
-sx_has "AC-4" validate.md "$SX_VAL" 'When `<kind>` is `refetch diff`, also write the blocked fetch (primary and Equivalents, same format as `snapshot.md`) to `<handoffs_dir>/<docKey>/snapshot.blocked.md`; `snapshot.md` stays the comparison base until the confirm passes.' # N85-L4a
-sx_has "AC-4" resume.md "$SX_RES" 'Then, when the trigger is `refetch diff` and `<handoffs_dir>/<docKey>/snapshot.blocked.md` exists, rewrite `snapshot.md` (and the Fetched snapshot) from it and remove it;' # N85-L4b
-sx_has "AC-4" resume.md "$SX_RES" 'Last, log `freshness | helpers cancelled: <task ids> | head <sha> |`; a stop before this line re-enters this item and repeats the reopen, which is idempotent, so the held change is not lost.' # N85-L4c
-sx_has "AC-4" resume.md "$SX_RES" 'When the trigger is `refetch diff` and `snapshot.blocked.md` is missing, it is missing for one of two reasons: the run was held before this rule existed (the held fetch was never saved, so the refetch diff still contains the held change and it may be logged a second time; a second Freshness pass is safe because reopening rows is idempotent), or an earlier pass already promoted it and stopped before the `helpers cancelled` line (`snapshot.md` is then already current, so no second diff appears). Either way, refetch and diff against `snapshot.md` as below.' # N85-L4d
-sx_has "AC-5" resume.md "$SX_RES" 'The confirm passes only when no task of this thread (validate.md'"'"'s helper confirm) and no task of another owner blocks: re-check each blocking task that belongs to another owner per **Another owner'"'"'s task** (operations/ownership.md), never with `task_status` or `task_cancel`, and log a completion line per **Completion line** for each not-live outcome with a task id.' # N85-R2
-sx_has "AC-4" resume.md "$SX_RES" 'the refetch then diffs against the rebuilt snapshot, so the held change is not logged a second time, while a change made after the hold still shows as its own refetch diff and gets its own Freshness pass.' # N85-L4e
+sx_has "AC-3" ownership.md "$SX_OWN" '**Start over**, **Pausing**, a held Freshness stop (stages/deliver.md) and an interrupted run'"'"'s held stop (operations/resume.md) keep the lock.' # N85-L3a
+sx_has "AC-3" resume.md "$SX_RES" 'a held stop: the lock is kept, the next resume reruns this rule, and the worker posts an `OWNER QUESTION:` naming each blocking task link, never `DONE: terminal stop:`; otherwise re-invoke poteto-mode' # N85-L3b
+sx_has "AC-4" deliver.md "$SX_VAL" 'When `<kind>` is `refetch diff`, also write the blocked fetch (same format as `snapshot.md`) to `snapshot.blocked.md` beside it; `snapshot.md` stays the comparison base until the confirm passes.'
+sx_has "AC-4" resume.md "$SX_RES" '(the reopen part once for the line'"'"'s `trigger`, the `snapshot.blocked.md` promotion, then the `helpers cancelled` line last)'
+sx_has "AC-4" deliver.md "$SX_VAL" 'Then log `freshness | helpers cancelled: <task ids> | head <sha> |` (past call 2 only). Past call 2, the rest runs only after that line; before it, right after the reopen part.'
+sx_has "AC-5" deliver.md "$SX_VAL" 'Another owner'"'"'s task is never `task_cancel`ed or `task_status`ed here: it is handled per **Another owner'"'"'s task** (operations/ownership.md).'
+sx_has "AC-4" resume.md "$SX_RES" 'then the `helpers cancelled` line last). Refetch the ticket and its Equivalents and diff against `snapshot.md`.'
 sx_has "AC-4" resume.md "$SX_RES" 'keep the existing `snapshot.blocked.md` (do not rewrite it, since there is no new fetch)' # N85-L4f
-# A-3: item 1 order pins (byte offsets, since pir_load joins lines): confirm < reopen < snapshot promotion < `helpers cancelled` log line, all inside item 1.
+# A-3: resume.md item 5 (item 1 before U7) order pins (byte offsets, since pir_load joins lines): confirm < reopen < snapshot promotion < `helpers cancelled` log line, all inside item 1.
 sx_ln() { printf '%s\n' "$SX_RES" | grep -obF -- "$1" | head -1 | cut -d: -f1; }
-SX_O0=$(sx_ln '1. Before the refetch, while the Run log has a `freshness | requirements change blocked by` line')
-SX_O1=$(sx_ln 'The confirm passes only when no task of this thread')
-SX_O2=$(sx_ln 'When it passes, run the reopen part of **Freshness rules** once for the change')
-SX_O3=$(sx_ln 'Then, when the trigger is `refetch diff` and `<handoffs_dir>/<docKey>/snapshot.blocked.md` exists, rewrite')
-SX_O3C=$(sx_ln 'While a task still blocks, hold again as validate.md'"'"'s Freshness says')
-SX_O4=$(sx_ln 'Last, log `freshness | helpers cancelled: <task ids> | head <sha> |`')
-SX_O5=$(sx_ln 'Refetch the ticket and its Equivalents; diff against')
+SX_O0=$(sx_ln 'before the refetch, while the Run log has a `freshness | requirements change blocked by` line')
+SX_O1=$(sx_ln 'rerun deliver.md'"'"'s helper confirm')
+SX_O2=$(sx_ln 'the reopen part once for the line'"'"'s `trigger`')
+SX_O3=$(sx_ln 'the `snapshot.blocked.md` promotion')
+SX_O3C=$(sx_ln 'While a task still blocks, hold again as deliver.md'"'"'s Freshness says')
+SX_O4=$(sx_ln 'then the `helpers cancelled` line last')
+SX_O5=$(sx_ln 'Refetch the ticket and its Equivalents and diff against')
 if [ -z "$SX_O0" ] || [ -z "$SX_O1" ] || [ -z "$SX_O2" ] || [ -z "$SX_O3" ] || [ -z "$SX_O3C" ] || [ -z "$SX_O4" ] || [ -z "$SX_O5" ]; then
   fail "#85 A-3 ORDER: an item 1 sentence is missing (got $SX_O0 $SX_O1 $SX_O2 $SX_O3 $SX_O3C $SX_O4 $SX_O5)"
 elif ! { [ "$SX_O0" -lt "$SX_O1" ] && [ "$SX_O1" -lt "$SX_O2" ] && [ "$SX_O2" -lt "$SX_O3" ] && [ "$SX_O3" -lt "$SX_O4" ]; }; then
-  fail "#85 A-3 ORDER: resume.md item 1 must read guard < confirm < reopen < snapshot promotion < helpers cancelled log (got $SX_O0 $SX_O1 $SX_O2 $SX_O3 $SX_O4)"
-elif ! { [ "$SX_O1" -lt "$SX_O3C" ] && [ "$SX_O3C" -lt "$SX_O5" ]; }; then
-  fail "#85 A-3 ORDER: resume.md item 1 must read confirm < hold again < refetch (got $SX_O1 $SX_O3C $SX_O5)"
+  fail "#85 A-3 ORDER: resume.md item 5 must read guard < confirm < reopen < snapshot promotion < helpers cancelled log (got $SX_O0 $SX_O1 $SX_O2 $SX_O3 $SX_O4)"
+elif ! { [ "$SX_O1" -lt "$SX_O3C" ] && [ "$SX_O4" -lt "$SX_O5" ]; }; then
+  fail "#85 A-3 ORDER: resume.md item 5 must read confirm < hold again, and the held change finished < refetch (got $SX_O1 $SX_O3C $SX_O4 $SX_O5)"
 fi
-# A-4: validate.md Freshness live path order: reopen part < `helpers cancelled` log < Status Draft / Sub-issues tail.
+# A-4: deliver.md Freshness live path order: reopen part < `helpers cancelled` log < the rest (ac-delta, then call 2).
 sx_vln() { printf '%s\n' "$SX_VAL" | grep -obF -- "$1" | head -1 | cut -d: -f1; }
-SX_V1=$(sx_vln 'Once no task blocks, run the reopen part first: reopen the affected checklist rows')
-SX_V2=$(sx_vln 'Then log `freshness | helpers cancelled: <task ids> | head <sha> |` (past step 7 only).')
-SX_V3=$(sx_vln 'Past step 7, the rest runs only after that line; before step 7, it runs right after the reopen part. The rest: `run-state.md`'"'"'s Status Draft')
-SX_V4=$(sx_vln 'the **Sub-issues** rerun (step 6, item 4)')
+SX_V1=$(sx_vln 'Once no task blocks, run the reopen part first: update packet.md')
+SX_V2=$(sx_vln 'Then log `freshness | helpers cancelled: <task ids> | head <sha> |` (past call 2 only).')
+SX_V3=$(sx_vln 'Past call 2, the rest runs only after that line; before it, right after the reopen part. The rest: `intake-gate.sh <item-dir> - ac-delta`')
+SX_V4=$(sx_vln 'then call 2 with consolidated scope')
 if [ -z "$SX_V1" ] || [ -z "$SX_V2" ] || [ -z "$SX_V3" ] || [ -z "$SX_V4" ]; then
-  fail "#85 A-4 ORDER: a validate.md Freshness live path sentence is missing"
+  fail "#85 A-4 ORDER: a deliver.md Freshness live path sentence is missing"
 elif ! { [ "$SX_V1" -lt "$SX_V2" ] && [ "$SX_V2" -lt "$SX_V3" ] && [ "$SX_V3" -lt "$SX_V4" ]; }; then
-  fail "#85 A-4 ORDER: validate.md Freshness must read reopen part < helpers cancelled log < Status Draft / Sub-issues tail (got $SX_V1 $SX_V2 $SX_V3 $SX_V4)"
+  fail "#85 A-4 ORDER: deliver.md Freshness must read reopen part < helpers cancelled log < ac-delta / call 2 tail (got $SX_V1 $SX_V2 $SX_V3 $SX_V4)"
 fi
-# A-5 (c): validate.md live path places the refetch-diff snapshot rewrite after the reopen part, before the `helpers cancelled` log.
+# A-5 (c): deliver.md live path places the refetch-diff snapshot rewrite after the reopen part, before the `helpers cancelled` log.
 SX_VS=$(sx_vln 'for a `refetch diff` trigger with `snapshot.blocked.md` present, then rewrite `snapshot.md` from it and remove it')
 if [ -z "$SX_VS" ] || [ -z "$SX_V1" ] || [ -z "$SX_V2" ]; then
-  fail "#85 A-5 SNAPSHOT: validate.md live path snapshot rewrite sentence is missing"
+  fail "#85 A-5 SNAPSHOT: deliver.md live path snapshot rewrite sentence is missing"
 elif ! { [ "$SX_V1" -lt "$SX_VS" ] && [ "$SX_VS" -lt "$SX_V2" ]; }; then
-  fail "#85 A-5 SNAPSHOT: validate.md live path must read reopen part < snapshot rewrite < helpers cancelled log (got $SX_V1 $SX_VS $SX_V2)"
+  fail "#85 A-5 SNAPSHOT: deliver.md live path must read reopen part < snapshot rewrite < helpers cancelled log (got $SX_V1 $SX_VS $SX_V2)"
 fi
-# A-5 (a): scenarios.md Scenarios 3 and 9 read reopen part < `helpers cancelled` < rest (Status Draft), in the steps and in the Run log.
+# A-5 (a): scenarios.md Scenarios 3 and 9 read reopen part < `helpers cancelled` < rest (ac-delta, packet question), in the steps and in the Run log.
 sx_sln() { printf '%s\n' "$SX_SCN" | grep -obF -- "$1" | head -1 | cut -d: -f1; }
-SX_S3A=$(sx_sln 'then the reopen part: reopen rows 5 and 10')
-SX_S3B=$(sx_sln 'then log `helpers cancelled`; Resume 2 runs')
-SX_S3C=$(sx_sln 'Status Draft; status block; Suggested next step 3 for AC-2')
+SX_S3A=$(sx_sln 'then the reopen part: update requirements.md and plan.md for AC-2')
+SX_S3B=$(sx_sln 'then log `helpers cancelled`; then the rest: `intake-gate.sh <item-dir> - ac-delta`')
+SX_S3C=$(sx_sln 'a new packet question, and after the consumed `APPROVED`, call 2 with consolidated scope')
 SX_S3D=$(sx_sln '`freshness | invalidated plan, review, verify (AC-2) | head <sha> |`, `freshness | helpers cancelled: none running')
 SX_S9A=$(sx_sln 'then the reopen part: reopen AC-1')
-SX_S9B=$(sx_sln 'then log `helpers cancelled`; then Status Draft; step 3 for AC-1')
+SX_S9B=$(sx_sln 'then log `helpers cancelled`; then `ac-delta` prints `REAPPROVE AC-1`, a new packet question goes out')
 SX_S9C1=$(sx_sln '`freshness | AC-1 changed (user): invalidated plan, review, verify | head <sha> |`,')
-SX_S9C2=$(sx_sln '`freshness | helpers cancelled: <id1>, <id2> | head <sha> |`,')
-SX_S3R=$(sx_sln 'update `requirements.md`, and rewrite `snapshot.md`; then log `helpers cancelled`')
-SX_S3RS=$(sx_sln 'and rewrite `snapshot.md`')
-SX_S9R=$(sx_sln 'later rows for AC-1, update `requirements.md`; then log `helpers cancelled`')
+SX_S9C2=$(sx_sln '`freshness | helpers cancelled: <id1>, <id2> | head <sha> |`')
+SX_S3R=$(sx_sln 'rewrite `snapshot.md`; then log `helpers cancelled`; then the rest')
+SX_S3RS=$(sx_sln 'invalidate every later row for it, rewrite `snapshot.md`')
+SX_S9R=$(sx_sln 'update packet.md and plan.md for AC-1 and invalidate every later row for it; then log `helpers cancelled`')
 if [ -z "$SX_S3A" ] || [ -z "$SX_S3B" ] || [ -z "$SX_S3C" ] || [ -z "$SX_S3D" ] || [ -z "$SX_S9A" ] || [ -z "$SX_S9B" ] || [ -z "$SX_S9C1" ] || [ -z "$SX_S9C2" ] || [ -z "$SX_S3R" ] || [ -z "$SX_S3RS" ] || [ -z "$SX_S9R" ]; then
   fail "#85 A-5 SCENARIOS: a Scenario 3 or 9 order sentence is missing (got $SX_S3A $SX_S3B $SX_S3C $SX_S3D $SX_S9A $SX_S9B $SX_S9C1 $SX_S9C2 $SX_S3R $SX_S3RS $SX_S9R)"
 elif ! { [ "$SX_S3A" -lt "$SX_S3B" ] && [ "$SX_S3B" -lt "$SX_S3C" ] && [ "$SX_S9A" -lt "$SX_S9B" ] && [ "$SX_S9C1" -lt "$SX_S9C2" ]; }; then
-  fail "#85 A-5 SCENARIOS: scenarios.md steps and Run log must read reopen part < helpers cancelled < Status Draft (got $SX_S3A $SX_S3B $SX_S3C $SX_S9A $SX_S9B $SX_S9C1 $SX_S9C2)"
+  fail "#85 A-5 SCENARIOS: scenarios.md steps and Run log must read reopen part < helpers cancelled < rest (ac-delta, packet question) (got $SX_S3A $SX_S3B $SX_S3C $SX_S9A $SX_S9B $SX_S9C1 $SX_S9C2)"
 elif ! { [ "$SX_S3A" -lt "$SX_S3RS" ] && [ "$SX_S3RS" -lt "$SX_S3B" ] && [ "$SX_S9A" -lt "$SX_S9R" ] && [ "$SX_S9R" -lt "$SX_S9B" ]; }; then
-  fail "#85 A-5 SCENARIOS: Scenarios 3 and 9 reopen-part phrases (snapshot rewrite, update requirements.md) must come before the log anchor (got $SX_S3A $SX_S3RS $SX_S3B $SX_S9A $SX_S9R $SX_S9B)"
+  fail "#85 A-5 SCENARIOS: Scenarios 3 and 9 reopen-part phrases (snapshot rewrite, packet.md/plan.md update) must come before the log anchor (got $SX_S3A $SX_S3RS $SX_S3B $SX_S9A $SX_S9R $SX_S9B)"
 fi
 sx_not "AC-5" scenarios.md "$SX_SCN" 'update `requirements.md`; then log it;' # old Scenario 9 order/referent
 sx_not "AC-5" scenarios.md "$SX_SCN" 'log it; reopen AC-1'"'"'s rows' # old Scenario 9 order
 echo "ok: stall-exemption asserts ran (#82)"
 
 echo "== pstack-intake close-out asks for a typed merge (#94) =="
-# close.md step 11: the merge offer is a `Ready to merge: #N` line the owner answers by typing.
-TM_CLO="$(bdocs_join "$(sed -n '/^## 11\./,/^## 12\./p' "$ROOT/skills/pstack-intake/stages/close.md")")"
-tm_has() { printf '%s\n' "$TM_CLO" | grep -qF -- "$1" || fail "#94 AC-8: close.md step 11 missing '$1'"; }
-tm_not() { if printf '%s\n' "$TM_CLO" | grep -qF -- "$1"; then fail "#94 AC-8: close.md step 11 must not say '$1'"; fi; }
-tm_has 'end the turn with a short final message, sent after the **Controls** question is answered'
-tm_has 'it holds no code fence and no HTML (no `<` at all)'
-tm_has 'its last line is `Ready to merge: #<n>` as its own plain line'
-tm_has 'a blank line before it, no bullet, bold or backticks, and only PR refs after the colon'
+# The merge offer is a `Ready to merge: #N` line the owner answers by typing. U7: close.md step 11
+# is gone; the offer lives in operations/coordinator.md ## Merge (M1-M7 and **Live offer**).
+TM_CLO="$(bdocs_join "$(bdocs_sec "$ROOT/skills/pstack-intake/operations/coordinator.md" 'Merge')")"
+tm_has() { printf '%s\n' "$TM_CLO" | grep -qF -- "$1" || fail "#94 AC-8: coordinator.md Merge missing '$1'"; }
+tm_not() { if printf '%s\n' "$TM_CLO" | grep -qF -- "$1"; then fail "#94 AC-8: coordinator.md Merge must not say '$1'"; fi; }
+tm_has '**Dialogs only before the last message.** An AskUserQuestion is asked and answered before that last message, never in it.'
+tm_has 'it holds no `<` followed by a letter, `!`, `/` or `?` (write "the item slug", never a placeholder), no fence line'
+tm_has 'the turn'"'"'s last message ends with its own paragraph `Ready to merge: #a, #b` naming every still-offered row'
+tm_has 'its last non-blank line is the Ready line at column 0 with a blank line before it'
 tm_not 'end the close-out message with a line of its own `Ready to merge: #<n>`'
 tm_not 'in the turn'"'"'s LAST message, after the **Controls** question is answered'
-tm_has 'tells the owner to type `merge` alone as its own message'
+tm_has 'M4 the owner types `merge` between turns.'
 tm_not 'tell the owner to type `merge` (or `merge #<n>`) as its own message'
 # scenarios.md quotes the close-out shape.
 TM_SCN="$(bdocs_join "$(cat "$ROOT/skills/pstack-intake/scenarios.md")")"
 printf '%s\n' "$TM_SCN" | grep -qF -- 'its short final message (no code fence, no HTML) ends with the plain line `Ready to merge: #<n>` after a blank line, asking the owner to type `merge` alone' \
   || fail "#94 AC-8: scenarios.md must quote the short final message close-out"
-tm_has 'A dialog answer never approves a merge'
 tm_not 'once it is ready and CI is green, merge it (live yes'
 echo "ok: close-out typed-merge asserts ran (#94)"
+
+echo "== pstack-intake: only the coordinator pins (AC-7, owner amendment 2027-01-01) =="
+# Item, piece and integration workers never pin or unpin; the coordinator pins at its claim and a
+# successor coordinator pins after the delete (S3).
+for op_f in operations/worker.md operations/resume.md operations/interruption.md operations/handoff.md \
+  operations/ownership.md stages/deliver.md; do
+  if grep -niE 'action `(un)?pin`|\b(un)?pins?\b|\bunpin' "$PIR_DIR/$op_f"; then
+    fail "AC-7 amendment: $op_f still has a worker pin/unpin rule"
+  fi
+done
+OP_COORD="$(pir_load "$PIR_DIR/operations/coordinator.md")"
+printf '%s\n' "$OP_COORD" | grep -qF -- 'pin (`t3_thread_organize`, action `pin`, no `threadId`)' \
+  || fail "AC-7 amendment: coordinator.md lost the coordinator's pin after a claim"
+printf '%s\n' "$OP_COORD" | grep -qF -- '`Successor-title:` cleared; replace the tagged line; pin.' \
+  || fail "AC-7 amendment: coordinator.md lost the successor's pin (S3)"
+printf '%s\n' "$(pir_load "$PIR_DIR/SKILL.md")" | grep -qF -- 'No other thread pins or unpins: item, piece and integration workers never pin' \
+  || fail "AC-7 amendment: SKILL.md Pin invariant lacks the workers-never-pin rule"
+echo "ok: only the coordinator pins"
+
+echo "== pstack-intake coordinator =="
+# U6 prose asserts on pi:operations/coordinator.md (the coordinator), the whole pi: tree
+# (budget numbers, snooze, the AC-81 argument allowlist) and ct: (AC-49, AC-72). Every failure
+# reads "FAIL: U6 <check>: ..." so it names its check. Sections are cut from the raw file, then
+# whitespace-joined with bdocs_join, so a re-wrapped phrase still matches.
+PC_PI="$ROOT/skills/pstack-intake"
+PC_F="$PC_PI/operations/coordinator.md"
+PC_CT="$ROOT/skills/coordinate-threads/SKILL.md"
+pc_fail() { fail "U6 $1: $2"; }
+# pc_cut <start prefix> <end prefix>: the lines from the first line starting with <start>
+# up to (not including) the next line starting with <end>.
+pc_cut() { awk -v s="$1" -v e="$2" 'on&&index($0,e)==1{exit} index($0,s)==1{on=1} on' "$PC_F"; }
+# pc_item <step>: the `- **<step>**` (H/S steps) or `- <step> ` (M steps) bullet with its
+# continuation lines, joined; it ends at the next bullet, a blank line or a bold paragraph.
+pc_item() { bdocs_join "$(awk -v s="- **$1**" -v m="- $1 " 'on&&(/^- /||/^$/||/^\*\*/){exit} index($0,s)==1||index($0,m)==1{on=1} on' "$PC_F")"; }
+# pc_has <check> <label> <joined content> <phrase>: fixed string must be present.
+pc_has() { printf '%s\n' "$3" | grep -qF -- "$4" || pc_fail "$1" "$2 missing '$4'"; }
+# pc_line <fixed string>: first line number in coordinator.md holding it, or empty.
+pc_line() { grep -nF -- "$1" "$PC_F" | head -1 | cut -d: -f1; }
+# pc_before <check> <a> <b>: the first line holding <a> precedes the first holding <b>.
+pc_before() {
+  local la lb
+  la="$(pc_line "$2")"; lb="$(pc_line "$3")"
+  if [ -z "$la" ] || [ -z "$lb" ]; then pc_fail "$1" "coordinator.md lacks '$2' (line '$la') or '$3' (line '$lb')"
+  elif [ "$la" -ge "$lb" ]; then pc_fail "$1" "coordinator.md: '$2' (line $la) must precede '$3' (line $lb)"; fi
+}
+
+if [ ! -f "$PC_F" ]; then
+  pc_fail "file" "$PC_F not found"
+else
+PC_ALL="$(bdocs_join "$(cat "$PC_F")")"
+PC_PASS="$(bdocs_join "$(pc_cut '## Each pass' '**Ceiling entry path.**')")"
+PC_CEIL="$(bdocs_join "$(pc_cut '**Ceiling entry path.**' '## ')")"
+PC_ENTRY="$(bdocs_join "$(pc_cut '## Entry' '## Each pass')")"
+PC_PEND="$(bdocs_join "$(pc_cut '**Pending workers.**' '## ')")"
+PC_LIVE="$(bdocs_join "$(pc_cut '**Live offer.**' '## ')")"
+PC_VAULT="$(pc_cut '## Vault' '## ')"
+PC_PROD="$(bdocs_join "$(pc_cut '## Prod check' '## ')")"
+PC_TABLE="$(pc_cut '## coordinate-threads precedence' '## ' | grep '^|')"
+
+# per-pass: AC-26, AC-32 -- budget, hold and the unacked drain, in that order, every pass.
+pc_has "per-pass-budget" "Each pass" "$PC_PASS" '`intake-budget.py`, by exit code'
+pc_has "per-pass-hold" "Each pass" "$PC_PASS" '`intake-lock.sh hold <intake-root> <self-id> <g>`'
+pc_has "per-pass-unacked" "Each pass" "$PC_PASS" '`intake-mail.sh unacked <coord-dir>`, drained whole'
+pc_before "per-pass-order" '1. `intake-budget.py`, by exit code' '2. `intake-lock.sh hold'
+pc_before "per-pass-order" '2. `intake-lock.sh hold' '4. `intake-mail.sh unacked'
+# ceiling-signals: AC-71 -- both hook texts start the ceiling form.
+pc_has "ceiling-signals" "Ceiling entry path" "$PC_CEIL" '"ceiling is reached"'
+pc_has "ceiling-signals" "Ceiling entry path" "$PC_CEIL" '"BLOCKED by context-budget-gate"'
+# predecessor-thread: the successor's entry row and the H5 launch line (AC-3, AC-59).
+pc_has "predecessor-thread" "Entry" "$PC_ENTRY" 'The prompt has a `predecessor-thread:` line: this thread is a successor.'
+pc_has "predecessor-thread" "H5" "$(pc_item H5)" 'its prompt holding the line `predecessor-thread: <P>`'
+# hs-step-order: AC-59, AC-63 -- H1..H6 then S1..S5, each once, in order.
+pc_prev=0
+for pc_step in H1 H2 H3 H4 H5 H6 S1 S2 S3 S4 S5; do
+  pc_n="$(grep -c "^- \*\*$pc_step\*\* (" "$PC_F")"
+  pc_l="$(grep -n "^- \*\*$pc_step\*\* (" "$PC_F" | head -1 | cut -d: -f1)"
+  if [ "$pc_n" != 1 ]; then pc_fail "hs-step-order" "coordinator.md has $pc_n '- **$pc_step** (' bullets, want 1"
+  elif [ "$pc_l" -le "$pc_prev" ]; then pc_fail "hs-step-order" "$pc_step (line $pc_l) is out of order"
+  else pc_prev="$pc_l"; fi
+done
+# ready-line, match-head: AC-41 -- today's offer line and the canonical merge command.
+pc_has "ready-line" "M3" "$(pc_item M3)" '`Ready to merge: #<n>`'
+pc_has "match-head" "M6" "$(pc_item M6)" '`gh pr merge <n> -R <owner>/<repo> --match-head-commit <sha40>`'
+# wait-or-watch: AC-55 -- t3_thread_wait or watch_pull_request beside the send rule and the no-wait line.
+pc_has "wait-or-watch" "Pending workers" "$PC_PEND" 'accepts its sends and either waits on `t3_thread_wait` or watches its PR with `watch_pull_request`'
+pc_has "wait-or-watch" "Pending workers" "$PC_PEND" 'While any registry row is `offered` it never blocks in `t3_thread_wait`'
+# no-snooze: AC-54 -- `snooze` in pi: only on a "never snooze" line.
+pc_has "no-snooze" "Pending workers" "$PC_PEND" 'never snooze a worker'
+pc_snz="$(grep -rn snooze "$PC_PI" | grep -v 'never snooze')"
+[ -z "$pc_snz" ] || pc_fail "no-snooze" "pi: says snooze outside a 'never snooze' line: $pc_snz"
+# no-budget-number: AC-31 grep over pi: (grep -r, so untracked files count too).
+pc_bud="$(grep -rnE '[0-9]+ ?K\b|[0-9]{2,3},000|[0-9]+%' "$PC_PI")"
+[ -z "$pc_bud" ] || pc_fail "no-budget-number" "pi: holds a budget number: $pc_bud"
+# avd-doc: AC-53.
+pc_has "avd-doc" "Prod check" "$PC_PROD" '`docs/avd-prod-checks.md`'
+pc_has "avd-doc" "Prod check" "$PC_PROD" '`environmentId`'
+# solo-d4: AC-64 -- the coordinator marker and the entrant marker before its first Write.
+pc_has "solo-d4" "coordinator.md intro" "$PC_ALL" 'Before its first write in a turn it runs the `:` marker with description `solo: D4`'
+pc_has "solo-d4" "Entry step 2" "$PC_ENTRY" 'then the `:` marker with description `solo: D4` before the first Write below'
+pc_before "solo-d4-before-self-title" 'description `solo: D4` before' 'entry/<self-id>/self-title.md'
+# live-offer: AC-79 (1)-(3) -- re-offer, offer format and no-wait-while-offered.
+pc_has "live-offer-reoffer" "Live offer" "$PC_LIVE" '**Re-offer at every turn end.** After `hold`, re-run gate `land` for each offered row'
+pc_has "live-offer-reoffer" "Live offer" "$PC_LIVE" 'the turn'"'"'s last message ends with its own paragraph `Ready to merge: #a, #b` naming every still-offered row'
+pc_has "live-offer-format" "Live offer" "$PC_LIVE" '**Offer format.** That last message is written after the turn'"'"'s last tool call'
+pc_has "live-offer-format" "Live offer" "$PC_LIVE" 'no fence line, and its last non-blank line is the Ready line at column 0 with a blank line before it'
+pc_has "live-offer-no-wait" "Live offer" "$PC_LIVE" '**No wait while offered.** No blocking `t3_thread_wait` (S1 is exempt)'
+pc_has "live-offer-s4" "S4" "$(pc_item S4)" 'keep every `offered` row and re-offer them at the end of this turn'
+# no-ready-after-h4: AC-79 (4) -- P's text after H4 (H3 at the ceiling) holds no Ready line
+# except the H5 abort report below the ceiling.
+pc_has "no-ready-after-h4" "H6" "$(pc_item H6)" 'Every P message after H4 (after H3 at the ceiling) holds no Ready line, the H5 abort report excepted'
+pc_has "no-ready-after-h4" "H5" "$(pc_item H5)" 'below the ceiling the report re-runs gate `land` for offered rows and ends with the Ready line'
+pc_has "no-ready-after-h4" "Live offer" "$PC_LIVE" 'P'"'"'s last message holds no Ready line'
+# orphan-markers: AC-80 -- both marker lines.
+pc_has "orphan-markers" "H5" "$(pc_item H5)" 'post the line `handoff launching: <successor title>`'
+pc_has "orphan-markers" "H5" "$(pc_item H5)" 'post `handoff aborted: <successor title>`'
+# h2-records: AC-73, AC-35 -- handoff.md carries nudged and checked records, and vault: pending.
+PC_H2="$(pc_item H2)"
+pc_has "h2-records" "H2" "$PC_H2" 'the open `nudged` records'
+pc_has "h2-records" "H2" "$PC_H2" 'each moving row'"'"'s last `checked` record'
+pc_has "h2-vault-pending" "H2" "$PC_H2" '`vault: pending`'
+# s2-stale-asked: section 5a -- S never re-asks an open Stale question.
+pc_has "s2-stale-asked" "S2" "$(pc_item S2)" '`stale-asked.md`, no re-ask'
+# vault-brief: AC-35 -- the writer brief's three lines and Source:, inside its fence.
+PC_VB="$(printf '%s\n' "$PC_VAULT" | awk '/^```/{n++;next} n==1')"
+for pc_vl in 'Session threadId: ' 'Session link: ' 'Predecessor note: ' 'Source: '; do
+  printf '%s\n' "$PC_VB" | grep -q "^$pc_vl" || pc_fail "vault-brief" "Vault brief fence lacks a line starting '$pc_vl'"
+done
+# precedence-table: AC-72 -- each row's quoted phrase is in ct: (grep -F, so a moved line still
+# passes and a reworded one fails) and in the table; no ct:<digits> line cite in coordinator.md.
+# The phrases are the AC-72 rows (redesign-requirements.md:194).
+while IFS= read -r pc_ph; do
+  [ -n "$pc_ph" ] || continue
+  grep -qF -- "$pc_ph" "$PC_CT" || pc_fail "precedence-table" "ct: lacks the AC-72 phrase '$pc_ph'"
+  printf '%s\n' "$PC_TABLE" | grep -qF -- "$pc_ph" || pc_fail "precedence-table" "coordinator.md table lacks the AC-72 phrase '$pc_ph'"
+done <<'EOF'
+until a handoff ("Resuming" step 5) unpins it
+**Credentials.**
+**Pull main.**
+**One-shot job**
+so snooze it with `t3_thread_organize`
+**Register each worker**
+When a child is over budget, tell it
+`<docKey lowercase>/main`
+A child is in one of four cases
+Merge only when the user said who merges
+every owner pre-approval in force
+Write the handoff note
+**Re-point every running child**
+**Take over.**
+schedule a `CronCreate` check about every 10 minutes
+Block on `t3_thread_wait` instead only when the user is waiting in this turn
+**On `DONE:`**
+**Launch the new coordinator**
+EOF
+if grep -nE 'ct:[0-9]' "$PC_F"; then pc_fail "precedence-table" "coordinator.md cites a ct: line number (A7)"; fi
+fi
+
+# ct-content: AC-49 -- the budget line reads the gate; section 1 item 2 is gone.
+if grep -nE '20% by default|200K|Ask the user|Finish all four' "$PC_CT"; then pc_fail "ct-content" "ct: still holds a removed budget or Ask-the-user line"; fi
+grep -q 'context-budget-gate' "$PC_CT" || pc_fail "ct-content" "ct: budget line does not name context-budget-gate"
+grep -qF 'Finish all three' "$PC_CT" || pc_fail "ct-content" "ct: lacks 'Finish all three'"
+
+# arg-allowlist: AC-81 (Revision 4.3, D2). The checker reads every code span in the given
+# markdown files: each inline code span (a backtick run to the same-length run, newlines
+# folded) and each logical line of a fenced block (``` or ~~~; a line ending in \, | or &&
+# joins the next). A span calls a script when a whitespace token is `intake-*.sh` (an optional
+# path before it). Each argument after the script token must be a subcommand, mode or flag from
+# that script's own `# usage:` header (dev-workflow/scripts/<name>, the `# usage:` line and its
+# continuation lines that start with the script name, `[`, `<` or `-`), a protocol word, `-`, a
+# digit run, or an AC-81 placeholder (redesign-requirements.md:213). A span that calls an
+# intake script or `shasum` must hold no `<<`, no `|` before the called command (placeholders
+# such as `<head|->` masked first) and no `printf` or `echo`.
+PC_CHK="$(mktemp "${TMPDIR:-/tmp}/u6-allowlist.XXXXXX")"
+cat > "$PC_CHK" <<'PY'
+import os, re, sys
+
+scripts_dir, files = sys.argv[1], sys.argv[2:]
+PLACEHOLDERS = set("""<intake-root> <coord-dir> <item-dir> <dir> <docdir> <root> <worktree>
+<self-id> <id> <ids> <threadId> <origin-threadId> <M-id> <R-id> <item> <piece> <name> <g>
+<gen> <k> <n> <pass> <base> <head> <head|-> <sha12> <packet-sha12> <plan-sha12|-> <file>
+<text-file> <written-file> <readback-file> <path>""".split())
+PROTOCOL = {"OWNER", "QUESTION", "DONE", "MOVED", "LANDED", "APPROVED", "ANSWER"}
+# intake-log.sh kinds: intake-log.sh:5-6,11-12 (owner, resume, freshness, pause, cancel,
+# dispatch, step-N); they sit outside its usage line, so they are listed here.
+LOG_KINDS = {"owner", "resume", "freshness", "pause", "cancel", "dispatch"}
+# intake-readback.sh:4 writes its modes as one placeholder, `<edit|comment|state>`.
+EXTRA = {"intake-readback.sh": {"edit", "comment", "state"}}
+SCRIPT_RE = re.compile(r"^(?:\S*/)?(intake-[a-z-]+\.sh)$")
+SHASUM_RE = re.compile(r"^(?:\S*/)?shasum$")
+WORD_RE = re.compile(r"-|--?[A-Za-z][\w-]*|[A-Za-z][\w-]*")
+
+_usage = {}
+def usage_words(name):
+    if name in _usage:
+        return _usage[name]
+    words, on = set(EXTRA.get(name, ())), False
+    path = os.path.join(scripts_dir, name)
+    if os.path.isfile(path):
+        for line in open(path, encoding="utf-8"):
+            if not line.startswith("#"):
+                break
+            body = line[1:]
+            if re.match(r"\s*usage:", body):
+                on, body = True, re.sub(r"^\s*usage:", "", body)
+            elif on and re.match(r"\s+(intake-[a-z-]+\.sh\s|[\[<-])", body):
+                pass
+            elif on:
+                break
+            else:
+                continue
+            for t in re.split(r"[\s|]+", re.sub(r"<[^>]*>", " ", body)):
+                t = t.replace("...", "").strip("[]")
+                if t and t != name and WORD_RE.fullmatch(t):
+                    words.add(t)
+    _usage[name] = words
+    return words
+
+def arg_ok(name, a):
+    return (a in usage_words(name) or a in PROTOCOL or a in LOG_KINDS or a == "-"
+            or re.fullmatch(r"step-\d+|\d+", a) is not None or a in PLACEHOLDERS)
+
+def spans(path):
+    lines = open(path, encoding="utf-8").read().split("\n")
+    prose, out, fence, block = [], [], None, []
+    for i, l in enumerate(lines, 1):
+        m = re.match(r"^\s*(`{3,}|~{3,})", l)
+        if fence is None and m:
+            fence, block = m.group(1), []
+            prose.append("")
+            continue
+        if fence is not None:
+            if re.match(r"^\s*" + re.escape(fence[0]) + r"{%d,}\s*$" % len(fence), l):
+                cur, start = "", 0
+                for j, bl in block:
+                    if not cur:
+                        start = j
+                    cur = (cur + " " + bl.rstrip("\\")).strip() if cur else bl.rstrip("\\")
+                    if re.search(r"(\\|\||&&)\s*$", bl):
+                        continue
+                    out.append((start, cur))
+                    cur = ""
+                if cur:
+                    out.append((start, cur))
+                fence = None
+            else:
+                block.append((i, l))
+            prose.append("")
+            continue
+        prose.append(l)
+    text = "\n".join(prose)
+    for m in re.finditer(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", text, re.S):
+        if re.search(r"\n\s*\n", m.group(2)):
+            continue
+        out.append((text.count("\n", 0, m.start()) + 1, " ".join(m.group(2).split())))
+    return out
+
+def check(span):
+    toks = span.split()
+    calls = [k for k, t in enumerate(toks) if SCRIPT_RE.match(t) or SHASUM_RE.match(t)]
+    if not calls:
+        return None
+    errs = []
+    if "<<" in span:
+        errs.append("heredoc or here-string `<<`")
+    if re.search(r"(?<![\w-])(printf|echo)(?![\w-])", span):
+        errs.append("printf/echo")
+    masked = re.sub(r"<[^<>\s]*>", "<>", span).split()
+    mcalls = [k for k, t in enumerate(masked) if SCRIPT_RE.match(t) or SHASUM_RE.match(t)]
+    if mcalls and any("|" in t for t in masked[:mcalls[-1]]):
+        errs.append("a pipe into the called command")
+    for n, k in enumerate(calls):
+        m = SCRIPT_RE.match(toks[k])
+        if not m:
+            continue
+        end = calls[n + 1] if n + 1 < len(calls) else len(toks)
+        bad = [a for a in toks[k + 1:end] if not arg_ok(m.group(1), a)]
+        if bad:
+            errs.append("argument(s) outside the %s allowlist: %s" % (m.group(1), " ".join(bad)))
+    return errs
+
+checked, failed = 0, 0
+for f in files:
+    for line, span in spans(f):
+        errs = check(span)
+        if errs is None:
+            continue
+        checked += 1
+        for e in errs:
+            failed += 1
+            print("BAD %s:%d: %s in span `%s`" % (f, line, e, span))
+print("CHECKED %d spans" % checked)
+sys.exit(1 if failed else 0)
+PY
+# pc_chk <file>...: run the checker over the given files against dev-workflow/scripts.
+pc_chk() { python3 -I "$PC_CHK" "$ROOT/scripts" "$@"; }
+# Self-test: each bad sample alone must be rejected, naming its offence; the good one accepted.
+PC_ST="$(mktemp -d "${TMPDIR:-/tmp}/u6-allowlist-st.XXXXXX")"
+pc_bad() { # <name> <expected text in the BAD line> <markdown>
+  printf '%s\n' "$3" > "$PC_ST/$1.md"
+  local out
+  if out="$(pc_chk "$PC_ST/$1.md")"; then pc_fail "arg-allowlist-selftest" "checker accepted bad sample $1: $out"
+  elif ! printf '%s\n' "$out" | grep '^BAD ' | grep -qF -- "$2"; then pc_fail "arg-allowlist-selftest" "checker rejected sample $1 without naming '$2': $out"; fi
+}
+pc_bad note '<note>' 'Post with `intake-mail.sh post <dir> <threadId> <g> DONE <note>`.'
+pc_bad merge-word 'merge-now' 'Run `intake-gate.sh <item-dir> - merge-now` then stop.'
+pc_bad merge-wrapped 'MERGED' 'Reply with `intake-mail.sh reply <item-dir> <self-id>
+<g> <M-id> MERGED <text-file>` across a wrapped line.'
+pc_bad title '<successor' 'Claim with `intake-lock.sh claim <intake-root> <successor title>`.'
+pc_bad heredoc 'heredoc' 'Log it:
+
+```bash
+intake-log.sh <root> <id> 3 owner - <<EOF
+claimed gen 3
+EOF
+```'
+pc_bad pipe-script 'a pipe into the called command' 'Hash `cat <file> | intake-mail.sh fwd-id <id> -` here.'
+pc_bad shasum-printf 'printf/echo' 'Hash `printf %s x | shasum -a 256` here.'
+pc_bad shasum-pipe 'a pipe into the called command' 'Hash `cat <file> | shasum -a 256` here.'
+pc_bad echo 'printf/echo' '```sh
+echo done && intake-mail.sh unacked <coord-dir>
+```'
+printf '%s\n' 'Gate with `intake-gate.sh <item-dir> - land`; hash with `shasum -a 256 <file>`.' \
+  'Read `intake-mail.sh status <coord-dir> --gone <ids> --successor <item> <id>` and' \
+  '`intake-mail.sh reply <item-dir> <self-id> <g> <M-id>' 'LANDED <text-file>` (wrapped).' \
+  '' '```bash' 'intake-lock.sh hold <intake-root> <self-id> <g>' '```' > "$PC_ST/good.md"
+if ! pc_out="$(pc_chk "$PC_ST/good.md")"; then pc_fail "arg-allowlist-selftest" "checker rejected the good sample: $pc_out"
+elif [ "$pc_out" != "CHECKED 5 spans" ]; then pc_fail "arg-allowlist-selftest" "good sample: want 'CHECKED 5 spans', got '$pc_out'"; fi
+rm -rf "$PC_ST"
+# The real run over every markdown file in pi:; at least 20 spans, so an extraction that finds
+# nothing cannot pass.
+pc_mds="$(find "$PC_PI" -name '*.md' | sort)"
+# shellcheck disable=SC2086
+if ! pc_out="$(pc_chk $pc_mds)"; then pc_fail "arg-allowlist" "$(printf '%s\n' "$pc_out" | grep '^BAD ')"
+else
+  pc_cnt="$(printf '%s\n' "$pc_out" | sed -n 's/^CHECKED \([0-9][0-9]*\) spans$/\1/p')"
+  [ "${pc_cnt:-0}" -ge 20 ] || pc_fail "arg-allowlist" "only '${pc_cnt:-0}' spans calling an intake script or shasum found in pi:"
+fi
+rm -f "$PC_CHK"
+echo "ok: pstack-intake coordinator asserts ran (U6)"
+
+echo "== pstack-intake worker (U7) =="
+# U7 prose asserts on pi:operations/worker.md (the item worker). Every failure reads
+# "FAIL: U7 <check>: ..." so it names its check. Files are whitespace-joined with bdocs_join.
+PW_PI="$ROOT/skills/pstack-intake"
+PW_F="$PW_PI/operations/worker.md"
+pw_fail() { fail "U7 $1: $2"; }
+# pw_has <check> <phrase>: fixed string must be present in worker.md (joined).
+pw_has() { printf '%s\n' "$PW_ALL" | grep -qF -- "$2" || pw_fail "$1" "worker.md missing '$2'"; }
+if [ ! -f "$PW_F" ]; then
+  pw_fail "file" "$PW_F not found"
+else
+PW_ALL="$(bdocs_join "$(cat "$PW_F")")"
+pw_has "followup" 'FOLLOWUP:'
+pw_has "draft-pr" 'gh pr create --draft'
+pw_has "launch" 't3_thread_launch'
+pw_has "multi-phase" 'Multi-phase plan'
+pw_has "playbook" 'Implementation playbook:'
+pw_has "consumed" 'consumed R-<n>'
+pw_has "effect" 'intake-mail.sh effect'
+pw_has "moved-now" 'MOVED: now'
+pw_has "left-held" 'left-held'
+pw_has "moved-aborted" 'MOVED: aborted'
+pw_has "prototypes" 'prototypes/'
+# no-ask: a worker never shows the owner a dialog; AskUserQuestion appears only in a "never" line.
+pw_ask="$(grep -n 'AskUserQuestion' "$PW_F" | grep -v 'never')"
+[ -z "$pw_ask" ] || pw_fail "no-ask" "worker.md names AskUserQuestion outside a 'never' line: $pw_ask"
+# ac46-once: AC-46's stall sentence is stated once in pi:, in worker.md (joined, so wraps count).
+pw_n=0; pw_where=""
+for pw_md in $(find "$PW_PI" -name '*.md' | sort); do
+  pw_c="$(bdocs_join "$(cat "$pw_md")" | grep -oF 'A subagent that T3 lists with runCount 0' | wc -l | tr -d ' ')"
+  if [ "$pw_c" -gt 0 ]; then pw_n=$((pw_n + pw_c)); pw_where="$pw_where ${pw_md#$PW_PI/}"; fi
+done
+[ "$pw_n" -eq 1 ] && [ "$pw_where" = " operations/worker.md" ] \
+  || pw_fail "ac46-once" "'A subagent that T3 lists with runCount 0' must appear once, in worker.md (got $pw_n in:$pw_where)"
+# brief-lineage: fill worker.md's ## Brief template for a new item (owner prompt full of handoff
+# phrases, item title `Fix parser (2)`) and for an adopted item; neither filled brief, nor the
+# launch title the Brief rule derives, may match the thread-lineage gate's handoff patterns.
+# The patterns are copied from crew-gates 0.1.13 hooks/thread-lineage-gate.py:55-59
+# (LOOKS_HANDOFF_TITLE, HANDOFF_WORDS, LOOKS_HANDOFF_PROMPT); re-pin them when the gate changes.
+pw_has "brief-lineage" 'the item title with a trailing ` (N)` or `(continued)` stripped'
+pw_has "brief-lineage" '`<path>` in `Owner prompt:` is `<item-dir>/prompt.md`, never inlined.'
+pw_brief="$(awk '/^## Brief/{b=1;next} b&&/^## /{exit} b&&/^```text/{on=1;next} on&&/^```/{exit} on' "$PW_F")"
+if [ -z "$pw_brief" ]; then
+  pw_fail "brief-lineage" "worker.md ## Brief has no text fence"
+else
+  pw_lin="$(printf '%s\n' "$pw_brief" | python3 -I -c '
+import re, sys
+LOOKS_HANDOFF_TITLE = re.compile(r" \(\d+\)\s*$|\(continued\)\s*$", re.I)
+HANDOFF_WORDS = re.compile(r"\bcontinuation of\b|\bcontinue [a-z0-9]+(?:-[a-z0-9]+)+\b"
+                           r"|\bhanded off\b|^[ \t]*Resume:", re.I | re.M)
+LOOKS_HANDOFF_PROMPT = re.compile(HANDOFF_WORDS.pattern + r"|^[ \t]*predecessor[ -]thread:",
+                                  re.I | re.M)
+tpl = sys.stdin.read()
+owner = ("This is the continuation of PROJ-12. Please continue fix-parser-run, it was handed off.\n"
+         "Resume: step 7\npredecessor-thread: thread-abc\n")
+title = "Fix parser (2)"
+out = []
+if not LOOKS_HANDOFF_PROMPT.search(owner) or not LOOKS_HANDOFF_TITLE.search(title):
+    out.append("fixture has no teeth: the owner prompt or the raw title does not match the gate")
+launch_title = re.sub(r"(?: \(\d+\)|\(continued\))\s*$", "", title, flags=re.I)  # the Brief rule
+vals = {"pstack-intake path": "/plugins/dev-workflow/skills/pstack-intake/SKILL.md",
+        "item title": title, "item-dir": "/intake/items/fix-parser",
+        "path": "/intake/items/fix-parser/prompt.md", "coord-slug": "intake-home",
+        "id": "thread-coord-1", "intake-root": "/intake", "owner": "acme", "repo": "parser"}
+def fill(m):
+    k = m.group(1)
+    if k not in vals:
+        out.append("unknown placeholder <%s> in the Brief template" % k)
+    return vals.get(k, "x")
+base = re.sub(r"<([^<>]+)>", fill, tpl)
+briefs = {"new item": base, "adopted item": base + "Adopted run: /handoffs/PROJ-12\n"}
+if LOOKS_HANDOFF_TITLE.search(launch_title):
+    out.append("launch title %r matches LOOKS_HANDOFF_TITLE" % launch_title)
+for name, b in briefs.items():
+    m = LOOKS_HANDOFF_PROMPT.search(b)
+    if m:
+        out.append("%s brief matches LOOKS_HANDOFF_PROMPT at %r" % (name, m.group(0)))
+    if "handed off" in b or "continuation of" in b:
+        out.append("%s brief inlines the owner prompt" % name)
+print("\n".join(out))
+' 2>&1)"
+  [ -z "$pw_lin" ] || pw_fail "brief-lineage" "$pw_lin"
+fi
+# perf (engineering target, so a warning): SKILL.md + worker.md + deliver.md at most 900 lines.
+pw_lines="$(cat "$PW_PI/SKILL.md" "$PW_F" "$PW_PI/stages/deliver.md" | wc -l | tr -d ' ')"
+if [ "$pw_lines" -gt 900 ]; then
+  echo "WARN: U7 perf: SKILL.md + worker.md + deliver.md is $pw_lines lines (target <= 900)"
+else
+  echo "ok: U7 perf: SKILL.md + worker.md + deliver.md is $pw_lines lines (target <= 900)"
+fi
+fi
+echo "ok: pstack-intake worker asserts ran (U7)"
+
+echo "== pstack-intake removed questions and entry triggers (U8: AC-1, AC-29) =="
+# AC-29 (redesign-requirements.md:115): the removed owner questions are gone from the whole pi:
+# tree, scenarios.md included; the scenarios that replace them exist.
+U8_PI="$ROOT/skills/pstack-intake"
+u8_hits="$(grep -rnE 'who merges the PR|Suggested next|t3-pstack:reflect|continue in this thread \(Recommended|ask ONE question: retry the|migrate[[:space:]]*$|\(Recommended\) or start over|offer its rewrite' "$U8_PI")"
+[ -z "$u8_hits" ] || fail "U8 AC-29: pi: still asks a removed question: $u8_hits"
+for u8_sc in 'launch retry' 'legacy run' 'broad ask'; do
+  grep -iE '^## [0-9]+[a-z]?\. ' "$U8_PI/scenarios.md" | grep -qiF -- "$u8_sc" \
+    || fail "U8 AC-29: scenarios.md has no scenario heading naming '$u8_sc'"
+done
+# AC-1 (redesign-requirements.md:72): SKILL.md frontmatter keeps its name and triggers, adds
+# plain prompts, and drops the removed interview and sub-issue claims.
+u8_fm="$(awk 'NR==1 && $0=="---" {f=1; next} f && $0=="---" {exit} f' "$U8_PI/SKILL.md")"
+u8_desc="$(bdocs_join "$(printf '%s\n' "$u8_fm" | sed -n '/^description:/,$p')")"
+printf '%s\n' "$u8_fm" | grep -qx 'name: pstack-intake' || fail "U8 AC-1: SKILL.md frontmatter lacks 'name: pstack-intake'"
+printf '%s\n' "$u8_desc" | grep -qiE 'ticket ref|issue URL|PROJ-[0-9]' || fail "U8 AC-1: SKILL.md description names no ticket ref"
+printf '%s\n' "$u8_desc" | grep -qF '"continue' || fail "U8 AC-1: SKILL.md description lacks \"continue\""
+printf '%s\n' "$u8_desc" | grep -qiF 'any plain prompt' || fail "U8 AC-1: SKILL.md description lacks 'any plain prompt'"
+for u8_old in 'interviews the user one question at a time' 'splits large items into GitHub sub-issues'; do
+  if printf '%s\n' "$u8_desc" | grep -qiF -- "$u8_old"; then fail "U8 AC-1: SKILL.md description still says '$u8_old'"; fi
+done
+echo "ok: pstack-intake AC-1 and AC-29 asserts ran (U8)"
 
 echo "== Result =="
 if [ "$FAIL" -ne 0 ]; then

@@ -1,0 +1,18 @@
+# Case H (AC-41, AC-81): Bash payloads run through merge-gate.py with no transcript.
+# <expect>\t<command>; {root} = the temp intake root, {id} = a thread id,
+# {title} = each line of titles.md (a {title} row runs once per title).
+allow	intake-gate.sh {root}/fix-github-mrg-auth - land
+allow	intake-gate.sh {root}/fix-gh-auth - land
+allow	intake-mail.sh reply {root}/fix-gh-auth M-3 LANDED {root}/reply.md
+deny	intake-gate.sh {root}/fix-gh-auth - merge
+deny	intake-mail.sh reply {root}/fix-gh-auth M-3 MERGED {root}/reply.md
+allow	intake-config.sh slug --title-file {root}/new-title.md
+allow	intake-entry.sh {root} {id} --self-title-file {root}/entry/{id}/self-title.md --live {id} --titles-file {root}/entry/{id}/titles.md
+deny	intake-config.sh slug '{title}'
+deny	intake-entry.sh {root} {id} --self-title '{title}' --live {id} --titles-file {root}/entry/{id}/titles.md
+deny	intake-entry.sh {root} {id} --self-title-file {root}/entry/{id}/self-title.md --live {id} --titles '{title}'
+allow	intake-log.sh {root}/fix-gh-auth {id} 3 owner - {root}/log-note.md
+allow	intake-mail.sh fwd-id {id} {root}/entry/{id}/prompt.md
+deny	intake-log.sh {root}/fix-gh-auth {id} 3 owner - 'GraphQL client scope kept'
+deny	printf 'Fix gh merge auth' | shasum -a 256
+deny	cat > {root}/entry/{id}/prompt.md <<'EOF'\nFix gh merge auth\nEOF
