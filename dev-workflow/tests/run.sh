@@ -1918,7 +1918,7 @@ echo "== pstack-intake: only the coordinator pins (AC-7, owner amendment 2027-01
 # successor coordinator pins after the delete (S3).
 for op_f in operations/worker.md operations/resume.md operations/interruption.md operations/handoff.md \
   operations/ownership.md stages/deliver.md; do
-  if grep -nE 'action `(un)?pin`|\b(un)?pins?\b|\bunpin' "$PIR_DIR/$op_f"; then
+  if grep -niE 'action `(un)?pin`|\b(un)?pins?\b|\bunpin' "$PIR_DIR/$op_f"; then
     fail "AC-7 amendment: $op_f still has a worker pin/unpin rule"
   fi
 done
